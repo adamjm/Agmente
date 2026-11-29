@@ -7,11 +7,12 @@ import Foundation
 extension ServerViewModel {
     /// The `_meta` of a session/new: the start mode (FR-34), the MCP key when a set was chosen, and the runner
     /// key when a runner other than the project's own was chosen.
-    func gatewayCreateMeta(forCwd cwd: String, mcpIDs: [String]?, runner: String? = nil) async -> [String: ACP.Value] {
+    func gatewayCreateMeta(forCwd cwd: String, mcpIDs: [String]?, runner: String? = nil, autoApprove: Bool? = nil) async -> [String: ACP.Value] {
         let start = await gatewayStartMeta(forCwd: cwd)
         let mcp = GatewayMCPChoice.sessionNewMeta(isGateway: isGatewayServer, enabledIDs: mcpIDs)
         let runnerMeta = GatewayRunnerMeta.sessionNewMeta(isGateway: isGatewayServer, runner: runner)
-        return start.merging(mcp) { _, new in new }.merging(runnerMeta) { _, new in new }
+        let autoApproveMeta = GatewayAutoApproveMeta.sessionNewMeta(isGateway: isGatewayServer, enabled: autoApprove)
+        return start.merging(mcp) { _, new in new }.merging(runnerMeta) { _, new in new }.merging(autoApproveMeta) { _, new in new }
     }
 
     /// Remembers the set a new gateway session took. The gateway does not report a session's set, so the

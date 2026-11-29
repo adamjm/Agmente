@@ -73,13 +73,13 @@ final class GatewaySessionRunnerRulesTests: XCTestCase {
         XCTAssertFalse(state.worktree, "choosing another runner does not turn it on")
         state.setWorktree(true)
         XCTAssertTrue(state.worktree)
-        XCTAssertEqual(state.choice, GatewayNewSessionChoice(runner: "codex", worktree: true))
+        XCTAssertEqual(state.choice(), GatewayNewSessionChoice(runner: "codex", worktree: true))
 
         state.select(runner: "bob")
         XCTAssertFalse(state.worktree, "back to the project's own runner resets it")
         state.select(runner: "codex")
         XCTAssertFalse(state.worktree, "and it stays off when the other runner is chosen again")
-        XCTAssertEqual(state.choice, GatewayNewSessionChoice(runner: "codex", worktree: false))
+        XCTAssertEqual(state.choice(), GatewayNewSessionChoice(runner: "codex", worktree: false))
     }
 
     func testChoosingAnotherProjectResetsThePickerAndTheToggle() {
@@ -94,7 +94,7 @@ final class GatewaySessionRunnerRulesTests: XCTestCase {
 
     func testTheProjectsOwnRunnerSendsNoRunnerAndNoWorktree() {
         let state = GatewayNewSessionRunnerState(runners: [bob, codex], defaultRunner: "bob", project: siteProject)
-        XCTAssertEqual(state.choice, .projectDefault)
+        XCTAssertEqual(state.choice(), .projectDefault)
     }
 
     func testAnOldGatewayChangesNothing() {
@@ -104,10 +104,10 @@ final class GatewaySessionRunnerRulesTests: XCTestCase {
         XCTAssertNil(state.selectedRunner)
         state.select(runner: "codex")
         state.setWorktree(true)
-        XCTAssertEqual(state.choice, .projectDefault)
+        XCTAssertEqual(state.choice(), .projectDefault)
         let single = GatewayNewSessionRunnerState(runners: [bob], defaultRunner: "bob", project: siteProject)
         XCTAssertFalse(single.offersRunner)
-        XCTAssertEqual(single.choice, .projectDefault)
+        XCTAssertEqual(single.choice(), .projectDefault)
     }
 
     func testTheSessionLabelShowsRunnerAndBranchOnlyWithTwoOrMoreRunners() {

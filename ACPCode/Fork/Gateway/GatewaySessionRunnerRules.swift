@@ -8,9 +8,44 @@ struct GatewayNewSessionChoice: Equatable {
     var runner: String?
     /// True when the session starts in a new git worktree of the project.
     var worktree: Bool
+    /// The session's auto-approve (D-128): nil is "Use project setting" (inherit), true is On, false is Off.
+    var autoApprove: Bool? = nil
 
-    /// What a session without a runner choice sends: the project's runner, no worktree.
-    static let projectDefault = GatewayNewSessionChoice(runner: nil, worktree: false)
+    /// What a session without a runner choice sends: the project's runner, no worktree, the project's setting.
+    static let projectDefault = GatewayNewSessionChoice(runner: nil, worktree: false, autoApprove: nil)
+}
+
+/// The auto-approve choice of the new-session sheet (D-128). Pure, so the rules are tested without a view.
+enum GatewayAutoApproveChoice: CaseIterable, Hashable {
+    case useProject
+    case on
+    case off
+
+    var title: String {
+        switch self {
+        case .useProject: "Use project setting"
+        case .on: "On"
+        case .off: "Off"
+        }
+    }
+
+    /// The value sent on the wire: nil is inherit.
+    var value: Bool? {
+        switch self {
+        case .useProject: nil
+        case .on: true
+        case .off: false
+        }
+    }
+
+    /// Choosing On asks first, with the same kind of wording as the project toggle (the owner accepts the risk).
+    var needsConfirmation: Bool { self == .on }
+
+    /// The label of a session's effective value in the header: On when the session's own setting or, with
+    /// inherit, its project's switch is on.
+    static func effectiveLabel(sessionSetting: Bool?, projectOn: Bool) -> String {
+        (sessionSetting ?? projectOn) ? "Auto-approve on" : "Auto-approve off"
+    }
 }
 
 /// The rules of the runner picker and the "Separate worktree" toggle on the new-session sheet.
@@ -100,12 +135,13 @@ struct GatewayNewSessionRunnerState: Equatable {
         worktree = on && offersWorktree
     }
 
-    /// What the sheet sends. A runner is named only when it differs from the project's own.
-    var choice: GatewayNewSessionChoice {
+    /// What the sheet sends. A runner is named only when it differs from the project's own. The auto-approve
+    /// choice is independent of the runner (D-128).
+    func choice(autoApprove: GatewayAutoApproveChoice = .useProject) -> GatewayNewSessionChoice {
         guard offersRunner,
               GatewaySessionRunnerRules.differsFromProject(selected: selectedRunner, project: project, defaultRunner: defaultRunner)
-        else { return .projectDefault }
-        return GatewayNewSessionChoice(runner: selectedRunner, worktree: worktree && offersWorktree)
+        else { return GatewayNewSessionChoice(runner: nil, worktree: false, autoApprove: autoApprove.value) }
+        return GatewayNewSessionChoice(runner: selectedRunner, worktree: worktree && offersWorktree, autoApprove: autoApprove.value)
     }
 }
 

@@ -271,6 +271,11 @@ func (s *Server) serveCreate(who audit.Who, id, params *jsonv.Value, reply func(
 		reply(id, nil, rerr)
 		return
 	}
+	autoApprove, rerr := autoApproveValue(params.Get("autoApprove")) // D-124 amended: absent or null is inherit
+	if rerr != nil {
+		reply(id, nil, rerr)
+		return
+	}
 	project, err := s.projectForCwd(s.pushCtx, cwd)
 	if err != nil {
 		reply(id, nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"})
@@ -291,16 +296,22 @@ func (s *Server) serveCreate(who audit.Who, id, params *jsonv.Value, reply func(
 			newParams.Set(k, v)
 		}
 	}
-	if runner != "" {
-		// The runner goes into the session/new's _meta, so route() picks the agent as for a socket's own
-		// session/new. The phone's _meta is copied, not edited.
+	if runner != "" || autoApprove != nil {
+		// The runner and the auto-approve go into the session/new's _meta, so route() picks the agent as
+		// for a socket's own session/new, and the success branch records the auto-approve. The phone's
+		// _meta is copied, not edited.
 		meta := jsonv.Obj()
 		if old := params.Get("_meta"); old != nil && old.Kind == jsonv.Object {
 			for _, k := range old.Keys {
 				meta.Set(k, old.Obj[k])
 			}
 		}
-		meta.Set(runnerMetaKey, jsonv.Str(runner))
+		if runner != "" {
+			meta.Set(runnerMetaKey, jsonv.Str(runner))
+		}
+		if autoApprove != nil {
+			meta.Set(autoApproveMetaKey, &jsonv.Value{Kind: jsonv.Bool, B: *autoApprove})
+		}
 		newParams.Set("_meta", meta)
 	}
 	seq := gatewayCallSeq.Add(1)

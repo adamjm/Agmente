@@ -426,6 +426,7 @@ private extension CodexSessionDetailView {
         ChatTranscriptContainerView(
             state: transcriptState,
             messages: sessionViewModel.chatMessages,
+            revision: sessionViewModel.chatRevision,
             contentInsets: .zero,
             actionHandlers: ChatEntryActionHandlers(
                 onACPPermissionResponse: { requestId, optionId in

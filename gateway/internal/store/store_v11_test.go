@@ -9,10 +9,13 @@ import (
 )
 
 // dropV11Columns takes the schema 11 columns off a database, so a test can rebuild the shape of
-// an older schema and then reopen it.
+// an older schema and then reopen it. It also takes off the schema 12 column (sessions.auto_approve):
+// reopening re-runs every migration above the recorded version, so a column left behind would make
+// the schema 12 step fail with "duplicate column name".
 func dropV11Columns(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for _, q := range []string{
+		`ALTER TABLE sessions DROP COLUMN auto_approve`,
 		`ALTER TABLE sessions DROP COLUMN runner`,
 		`ALTER TABLE projects DROP COLUMN parent_id`,
 		`ALTER TABLE projects DROP COLUMN branch`,

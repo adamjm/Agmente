@@ -116,6 +116,22 @@ final class GatewayHomeModel: ObservableObject {
         }
     }
 
+    /// Sets one session's auto-approve (D-128): true, false, or nil for inherit. The stored row is updated with the
+    /// gateway's answer, as `setAutoApprove` does for a project. Only the session row changes.
+    func setSessionAutoApprove(sessionId: String, enabled: Bool?) async {
+        guard let client = clientProvider?() else { return }
+        let mine = generation
+        do {
+            let answer = try await client.setSessionAutoApprove(sessionId: sessionId, enabled: enabled)
+            guard mine == generation, let index = sessions.firstIndex(where: { $0.sessionId == sessionId }) else { return }
+            sessions[index] = sessions[index].withAutoApprove(answer.enabled)
+            errorMessage = nil
+        } catch {
+            guard mine == generation else { return }
+            errorMessage = (error as? GatewayError)?.message ?? error.localizedDescription
+        }
+    }
+
     /// Reloads projects and sessions. An answer that arrives after `configure` changed the server is ignored.
     func refresh() async {
         guard let client = clientProvider?() else { return }

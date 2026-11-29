@@ -53,7 +53,23 @@ func scopeDenial(scope, method string, params *jsonv.Value) *rpcError {
 	if (method == "session/new" || method == "_acpcode/sessions/create") && !params.Get("mcpServers").IsNull() {
 		return &rpcError{Code: rpcForbidden, Message: "this token may not pass mcpServers"}
 	}
+	// Setting auto-approve at creation is full scope only (D-124 amended), as the session setting is.
+	if method == "_acpcode/sessions/create" && !params.Get("autoApprove").IsNull() {
+		return &rpcError{Code: rpcForbidden, Message: "this token may not set autoApprove"}
+	}
+	if method == "session/new" && !metaAutoApprove(params).IsNull() {
+		return &rpcError{Code: rpcForbidden, Message: "this token may not set autoApprove"}
+	}
 	return nil
+}
+
+// metaAutoApprove is params._meta["acpcode/autoApprove"], or nil when there is none.
+func metaAutoApprove(params *jsonv.Value) *jsonv.Value {
+	meta := params.Get("_meta")
+	if meta == nil || meta.Kind != jsonv.Object {
+		return nil
+	}
+	return meta.Obj[autoApproveMetaKey]
 }
 
 func forbidden(method string) *rpcError {

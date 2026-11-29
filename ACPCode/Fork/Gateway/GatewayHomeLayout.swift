@@ -35,15 +35,16 @@ enum GatewayHomeLayout {
             return (session.title ?? "New Chat").localizedCaseInsensitiveContains(query)
                 || (project?.name ?? "Other").localizedCaseInsensitiveContains(query)
         }
+        // Each date is parsed once per call (D-131); the comparators used to parse on every comparison.
         func ordered(_ list: [GatewaySession]) -> [GatewaySession] {
-            list.sorted { lhs, rhs in
-                switch (lhs.lastActivityDate, rhs.lastActivityDate) {
+            list.map { (session: $0, date: $0.lastActivityDate) }.sorted { lhs, rhs in
+                switch (lhs.date, rhs.date) {
                 case let (l?, r?) where l != r: return l > r
                 case (_?, nil): return true
                 case (nil, _?): return false
-                default: return lhs.sessionId < rhs.sessionId
+                default: return lhs.session.sessionId < rhs.session.sessionId
                 }
-            }
+            }.map(\.session)
         }
 
         let byProject = Dictionary(grouping: sessions, by: \.projectId)
@@ -53,14 +54,14 @@ enum GatewayHomeLayout {
             if kept.isEmpty && !query.isEmpty { continue }
             result.append(GatewayProjectSection(project: project, sessions: kept))
         }
-        result.sort { lhs, rhs in
-            switch (lhs.lastActivity, rhs.lastActivity) {
+        result = result.map { (section: $0, date: $0.lastActivity) }.sorted { lhs, rhs in
+            switch (lhs.date, rhs.date) {
             case let (l?, r?) where l != r: return l > r
             case (_?, nil): return true
             case (nil, _?): return false
-            default: return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            default: return lhs.section.title.localizedCaseInsensitiveCompare(rhs.section.title) == .orderedAscending
             }
-        }
+        }.map(\.section)
         let known = Set(projects.map(\.id))
         let orphans = ordered(sessions.filter { !known.contains($0.projectId) && matches($0, project: nil) })
         if !orphans.isEmpty {

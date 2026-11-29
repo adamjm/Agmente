@@ -22,6 +22,9 @@ private extension ChatTranscriptInsets {
 struct ChatTranscriptContainerView: UIViewRepresentable {
     let state: ChatTranscriptState
     let messages: [ChatMessage]
+    /// `ACPSessionViewModel.chatRevision` for `messages`. When set, `updateUIView` compares this number instead of
+    /// the whole array (text-performance-plan P2.2). Leave nil to keep the whole-array compare.
+    var revision: UInt64? = nil
     let contentInsets: ChatTranscriptInsets
     let actionHandlers: ChatEntryActionHandlers
     var onAtBottomChanged: ((Bool) -> Void)?
@@ -30,6 +33,7 @@ struct ChatTranscriptContainerView: UIViewRepresentable {
     final class Coordinator {
         var hasRendered = false
         var lastMessages: [ChatMessage] = []
+        var lastRevision: UInt64?
         var lastInsets: ChatTranscriptInsets = .zero
         var onAtBottomChanged: ((Bool) -> Void)?
     }
@@ -64,7 +68,13 @@ struct ChatTranscriptContainerView: UIViewRepresentable {
             uiView.updateContentInsets(contentInsets.platformInsets)
             context.coordinator.lastInsets = contentInsets
         }
-        if !context.coordinator.hasRendered || context.coordinator.lastMessages != messages {
+        if ChatTranscriptRenderDecision.shouldRender(
+            hasRendered: context.coordinator.hasRendered,
+            revision: revision,
+            lastRevision: context.coordinator.lastRevision,
+            messages: messages,
+            lastMessages: context.coordinator.lastMessages
+        ) {
             let shouldAnimateScrollToBottom = shouldAnimateScrollToBottom(
                 from: context.coordinator.lastMessages,
                 to: messages,
@@ -76,6 +86,7 @@ struct ChatTranscriptContainerView: UIViewRepresentable {
                 scrollToBottomAnimated: shouldAnimateScrollToBottom
             )
             context.coordinator.lastMessages = messages
+            context.coordinator.lastRevision = revision
             context.coordinator.hasRendered = true
         }
         state.listView = uiView
@@ -100,6 +111,8 @@ import AppKit
 struct ChatTranscriptContainerView: View {
     let state: ChatTranscriptState
     let messages: [ChatMessage]
+    /// Accepted so call sites compile on both platforms; the SwiftUI fallback has no render pass to skip.
+    var revision: UInt64? = nil
     let contentInsets: ChatTranscriptInsets
     let actionHandlers: ChatEntryActionHandlers
     var onAtBottomChanged: ((Bool) -> Void)?

@@ -98,6 +98,8 @@ struct ContentView: View {
             ApprovalLiveActivityCoordinator.shared.setForeground(newPhase == .active)
             if newPhase == .active {
                 model.resumeConnectionIfNeeded()
+            } else {
+                model.flushChatPersistence() // a pending coalesced chat write must not be lost to a suspend or kill
             }
         }
         .onAppear {

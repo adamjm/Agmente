@@ -340,6 +340,10 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     private var chatCache: [UUID: [String: [ChatMessage]]] = [:] // serverId -> sessionId -> messages
     private var stopReasonCache: [UUID: [String: String]] = [:] // serverId -> sessionId -> stopReason
     private var updatesCache: [UUID: [LogLine]] = [:]
+    /// Sessions whose gateway replay already has its one Server Logs line (D-131).
+    private var gatewayReplayLogged: Set<String> = []
+    /// Skips repeat session bumps while a reply streams (text-performance-plan P1.4).
+    private(set) var sessionBumpThrottle = SessionBumpThrottle()
     private var sessionSummaryCache: [UUID: [SessionSummary]] = [:]
     private var initializationCache: [UUID: String] = [:]
     private var initializedServers: Set<UUID> = []
@@ -349,6 +353,11 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     @Published private(set) var isInitialAppLaunch: Bool = true
 
     private let storage: SessionStorage
+
+    /// Coalesces the chat writes to local storage while a reply streams (text-performance-plan P1.1).
+    private(set) lazy var chatPersistence = ChatPersistenceScheduler { [weak self] serverId, sessionId in
+        self?.writeChatToStorage(serverId: serverId, sessionId: sessionId)
+    }
 
     private func startupLog(_ message: String) {
         print("[APP][STARTUP] \(message)")
@@ -1513,8 +1522,23 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         storage.saveSession(storedInfo, forServerId: serverId)
     }
 
-    private func bumpSessionTimestamp(sessionId: String, cwd: String? = nil, timestamp: Date = Date()) {
+    /// Moves the session to the top of the list and stamps its activity time. While a reply streams this is called
+    /// per chunk, so a repeat for the session that is already first is skipped for `SessionBumpThrottle.defaultInterval`
+    /// (text-performance-plan P1.4). `force` always runs it (the end of a gateway replay).
+    private func bumpSessionTimestamp(sessionId: String, cwd: String? = nil, timestamp: Date = Date(), force: Bool = false) {
         guard let serverId = selectedServerId else { return }
+        guard sessionBumpThrottle.shouldPerform(
+            serverId: serverId,
+            sessionId: sessionId,
+            isFirstInList: sessionSummaries.first?.id == sessionId,
+            now: timestamp,
+            force: force
+        ) else {
+            ChatPerf.event("session bump skipped")
+            return
+        }
+        let bumpState = ChatPerf.begin("session bump")
+        defer { ChatPerf.end("session bump", bumpState) }
         let configuredCwd = sessionSummaries.first(where: { $0.id == sessionId })?.cwd ?? cwd ?? resolvedWorkingDirectory
         let resolvedCwd = effectiveWorkingDirectory(configuredCwd)
         let storedCwd = redactedWorkingDirectoryForStorage(resolvedCwd)
@@ -1538,10 +1562,24 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         storage.updateSession(sessionId: sessionId, forServerId: serverId, title: nil, touchUpdatedAt: touchLocalTimestamp)
     }
 
-    /// Persist chat messages to Core Data for a session.
+    /// Persist chat messages to Core Data for a session. While the last message streams, writes are coalesced to
+    /// one per `ChatPersistenceScheduler.defaultInterval`; at a turn boundary (nothing streaming) the write is immediate.
     func persistChatToStorage(serverId: UUID, sessionId: String) {
-        // Only persist non-streaming, completed messages
-        let messagesToStore = sessionViewModel?.chatMessages.filter { !$0.isStreaming } ?? []
+        let isStreaming = chatCache[serverId]?[sessionId]?.last?.isStreaming ?? false
+        chatPersistence.request(serverId: serverId, sessionId: sessionId, immediate: !isStreaming)
+    }
+
+    /// Writes any pending chat of the app to storage now (the app is leaving the foreground).
+    func flushChatPersistence() {
+        chatPersistence.flushAll()
+    }
+
+    private func writeChatToStorage(serverId: UUID, sessionId: String) {
+        let writeState = ChatPerf.begin("write chat to storage")
+        defer { ChatPerf.end("write chat to storage", writeState) }
+        // Only persist non-streaming, completed messages. The cache holds the latest messages of the session
+        // (`saveChatState` stores them just before it asks for the write), also when another session is on screen now.
+        let messagesToStore = chatCache[serverId]?[sessionId]?.filter { !$0.isStreaming } ?? []
         guard !messagesToStore.isEmpty else { return }
 
         let title = (sessionSummaryCache[serverId] ?? sessionSummaries).first(where: { $0.id == sessionId })?.title
@@ -1557,6 +1595,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
 
     /// Load chat messages from Core Data for a session.
     func loadChatFromStorage(sessionId: String, serverId: UUID) -> [ChatMessage] {
+        chatPersistence.flush(serverId: serverId, sessionId: sessionId)
         let storedMessages = storage.fetchMessages(forSessionId: sessionId, serverId: serverId)
         return storedMessages.map { ChatMessage(from: $0) }
     }
@@ -1912,12 +1951,12 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
 
     /// A new gateway session with the MCP servers the new-session sheet chose (D-107). Nil sends no key.
     /// `runner` is a runner id other than the project's own, or nil.
-    func sendNewGatewaySession(workingDirectory: String, mcpEnabledIDs: [String]?, runner: String? = nil) {
+    func sendNewGatewaySession(workingDirectory: String, mcpEnabledIDs: [String]?, runner: String? = nil, autoApprove: Bool? = nil) {
         guard let serverViewModel = selectedServerViewModel else {
             sendNewSession(workingDirectory: workingDirectory)
             return
         }
-        serverViewModel.startNewSession(workingDirectory: workingDirectory, mcpEnabledIDs: mcpEnabledIDs, runner: runner)
+        serverViewModel.startNewSession(workingDirectory: workingDirectory, mcpEnabledIDs: mcpEnabledIDs, runner: runner, autoApprove: autoApprove)
     }
 
     /// Starts a gateway session from the new-session sheet, with the runner and worktree choice. With a worktree,
@@ -1933,7 +1972,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 if let child { self?.gatewayHome.select(projectId: child.id) }
             },
             begin: { [weak self] cwd, runner in
-                self?.sendNewGatewaySession(workingDirectory: cwd, mcpEnabledIDs: mcpIDs, runner: runner)
+                self?.sendNewGatewaySession(workingDirectory: cwd, mcpEnabledIDs: mcpIDs, runner: runner, autoApprove: choice.autoApprove)
             }
         )
     }
@@ -2209,6 +2248,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
 
     private func migrateStoredSession(for serverId: UUID, from placeholderId: String, to resolvedId: String) {
         guard placeholderId != resolvedId else { return }
+        chatPersistence.flush(serverId: serverId, sessionId: placeholderId)
 
         let placeholderSession = storage.fetchSessions(forServerId: serverId).first(where: { $0.sessionId == placeholderId })
         if let placeholderSession {
@@ -2649,11 +2689,21 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         serverViewModels[serverId]?.updateAgentInfo(agentInfo)
     }
 
+    /// The last history event of a gateway replay was applied: bump the session in the list once, which the
+    /// per-event path skipped (text-performance-plan P1.3).
+    func finishGatewayReplay(sessionId: String) {
+        ChatPerf.replayFinished(sessionId)
+        gatewayReplayLogged.remove(sessionId)
+        bumpSessionTimestamp(sessionId: sessionId, force: true)
+    }
+
     func handleChatUpdate(_ params: ACP.Value?) {
         guard let updateSessionId = ACPSessionUpdateHandler.sessionId(from: params),
               updateSessionId == sessionId else { return }
 
-        bumpSessionTimestamp(sessionId: updateSessionId)
+        if selectedServerViewModel?.isReplayingGatewayHistory(sessionId: updateSessionId) != true {
+            bumpSessionTimestamp(sessionId: updateSessionId)
+        }
 
         // Session events are now routed through sessionViewModel
         // which notifies back via ACPSessionEventDelegate
@@ -2751,6 +2801,8 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     }
 
     private func logWire(_ direction: String, message: ACPWireMessage) {
+        let perfState = ChatPerf.begin("logWire")
+        defer { ChatPerf.end("logWire", perfState) }
         let label: String?
         switch message {
         case .request(let request): label = request.method
@@ -2770,6 +2822,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 )
             }
         }
+        // D-131: a gateway history event is not encoded. Thousands of them used to be encoded twice (JSONEncoder and a
+        // JSONSerialization round trip) on the main thread, for a log that keeps 500 lines.
+        if summarizeGatewayReplayEvent(message) { return }
         if shouldSummarizeServerLog(method: label) {
             append(summarizedServerLogLine(direction: direction, label: label))
             return
@@ -2819,6 +2874,23 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         }
     }
 
+    /// True for an `_acpcode/event` of a session whose gateway replay is running. The first one writes a single
+    /// summary line, the rest write nothing. A live event (no replay running for its session) is logged in full.
+    private func summarizeGatewayReplayEvent(_ message: ACPWireMessage) -> Bool {
+        guard case .notification(let notification) = message,
+              notification.method == GatewayEvent.method,
+              let eventSessionId = notification.params.objectValue?["sessionId"]?.stringValue else { return false }
+        guard let server = selectedServerViewModel,
+              server.isReplayingGatewayHistory(sessionId: eventSessionId) || server.isGatewayReplayPending(sessionId: eventSessionId) else {
+            gatewayReplayLogged.remove(eventSessionId)
+            return false
+        }
+        if gatewayReplayLogged.insert(eventSessionId).inserted {
+            append("← \(GatewayEvent.method) [\(eventSessionId.prefix(8))]: history replay, events not listed in Server Logs")
+        }
+        return true
+    }
+
     private func shouldSummarizeServerLog(method: String?) -> Bool {
         guard currentConnectedProtocol == .codexAppServer,
               let method else { return false }
@@ -2846,11 +2918,22 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         }
     }
 
+    /// The log keeps the newest `maxUpdateLogLines` lines; older ones are dropped (text-performance-plan P1.4).
+    static let maxUpdateLogLines = 500
+
     private func append(_ text: String) {
         let now = Date()
         let log = LogLine(id: UUID(), timestamp: now, message: text)
         updates.append(log)
+        if updates.count > Self.maxUpdateLogLines {
+            updates.removeFirst(updates.count - Self.maxUpdateLogLines)
+        }
         cacheUpdates()
+    }
+
+    /// Adds a log line. Tests use it to fill the log.
+    func appendLogLineForTesting(_ text: String) {
+        append(text)
     }
 
     func stateLabel(_ state: ACPConnectionState) -> String {
@@ -3025,6 +3108,7 @@ extension AppViewModel {
     }
 
     func clearCache(for serverId: UUID, sessionId: String) {
+        chatPersistence.cancel(serverId: serverId, sessionId: sessionId)
         var serverChats = chatCache[serverId] ?? [:]
         serverChats.removeValue(forKey: sessionId)
         chatCache[serverId] = serverChats
@@ -3035,6 +3119,7 @@ extension AppViewModel {
     }
 
     func clearCache(for serverId: UUID) {
+        chatPersistence.cancelAll(serverId: serverId)
         chatCache.removeValue(forKey: serverId)
         stopReasonCache.removeValue(forKey: serverId)
     }

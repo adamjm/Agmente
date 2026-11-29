@@ -226,6 +226,9 @@ struct GatewayNewSessionSheet: View {
     let defaultRunner: String?
     @State private var selection: String?
     @State private var runnerState: GatewayNewSessionRunnerState
+    /// The session's auto-approve choice (D-128). Defaults to the project's setting.
+    @State private var autoApproveChoice: GatewayAutoApproveChoice = .useProject
+    @State private var confirmingAutoApprove = false
     @State private var startMessage: String?
     @State private var isStarting = false
     @StateObject private var mcp: GatewayMCPCatalogModel
@@ -282,6 +285,7 @@ struct GatewayNewSessionSheet: View {
                 if runnerState.offersRunner {
                     runnerSection
                 }
+                autoApproveSection
                 if mcp.showsSection {
                     GatewayMCPSessionSection(model: mcp)
                 }
@@ -319,7 +323,7 @@ struct GatewayNewSessionSheet: View {
                     Button("Create") {
                         if let project = chosen, gatewayNewSessionCwd(selectedProjectPath: project.path) != nil {
                             let ids = mcp.idsToSend
-                            let choice = runnerState.choice
+                            let choice = runnerState.choice(autoApprove: autoApproveChoice)
                             isStarting = true
                             startMessage = nil
                             Task {
@@ -332,6 +336,35 @@ struct GatewayNewSessionSheet: View {
                     .accessibilityIdentifier("gatewayCreateSession")
                 }
             }
+        }
+    }
+
+    /// The auto-approve choice for the new session (D-128). "On" asks first; the choice is kept only after the owner
+    /// confirms it. Shown on every gateway sheet, since every gateway session can be set.
+    @ViewBuilder
+    private var autoApproveSection: some View {
+        Section {
+            Picker("Auto-approve", selection: Binding(
+                get: { autoApproveChoice },
+                set: { newValue in
+                    if newValue.needsConfirmation {
+                        confirmingAutoApprove = true
+                    } else {
+                        autoApproveChoice = newValue
+                    }
+                }
+            )) {
+                ForEach(GatewayAutoApproveChoice.allCases, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .accessibilityIdentifier("newSessionAutoApprove")
+        } footer: {
+            Text("Auto-approve answers this session's tool calls without asking your phone. It is the same power as the project switch.")
+        }
+        .confirmationDialog("Auto-approve every tool call in this session?", isPresented: $confirmingAutoApprove, titleVisibility: .visible) {
+            Button("Turn on auto-approve", role: .destructive) { autoApproveChoice = .on }
+            Button("Cancel", role: .cancel) {}
         }
     }
 

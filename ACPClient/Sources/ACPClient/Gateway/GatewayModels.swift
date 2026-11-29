@@ -103,6 +103,34 @@ extension GatewaySessionStatus: Codable {
     }
 }
 
+/// The gateway's answer to `_acpcode/sessions/setAutoApprove` (D-124 amended): the session's stored value and the
+/// value that applies now. `enabled` is nil when the session inherits its project's switch.
+public struct GatewaySessionAutoApprove: Codable, Equatable, Hashable, Sendable {
+    public let sessionId: String
+    /// The stored setting: true, false, or nil for inherit.
+    public let enabled: Bool?
+    /// The setting that applies to the next request: the stored value, else the project's switch.
+    public let effective: Bool
+
+    public init(sessionId: String, enabled: Bool?, effective: Bool) {
+        self.sessionId = sessionId
+        self.enabled = enabled
+        self.effective = effective
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, enabled, effective
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        // A null `enabled` decodes to nil (inherit), so decodeIfPresent is used for it.
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled)
+        effective = try container.decode(Bool.self, forKey: .effective)
+    }
+}
+
 public struct GatewaySession: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let sessionId: String
     public let projectId: String
@@ -118,13 +146,17 @@ public struct GatewaySession: Codable, Equatable, Hashable, Sendable, Identifiab
     /// The id of the runner the session runs on (the session's own, else its project's). Nil when the gateway
     /// sends none or an empty string, as an older gateway does.
     public let runner: String?
+    /// The session's own auto-approve setting (D-124 amended). Nil means inherit: the session follows its project's
+    /// switch. True or false is the session's own choice, which overrides the project. Nil when an older gateway
+    /// does not send the field.
+    public let autoApprove: Bool?
 
     public var id: String { sessionId }
 
     /// True when the gateway flags this session as stalled (D-106).
     public var isStalled: Bool { stalled == true }
 
-    public init(sessionId: String, projectId: String, title: String?, status: GatewaySessionStatus, lastActivity: String, headSeq: Int, unread: Int, stalled: Bool? = nil, runner: String? = nil) {
+    public init(sessionId: String, projectId: String, title: String?, status: GatewaySessionStatus, lastActivity: String, headSeq: Int, unread: Int, stalled: Bool? = nil, runner: String? = nil, autoApprove: Bool? = nil) {
         self.sessionId = sessionId
         self.projectId = projectId
         self.title = title
@@ -134,10 +166,11 @@ public struct GatewaySession: Codable, Equatable, Hashable, Sendable, Identifiab
         self.unread = unread
         self.stalled = stalled
         self.runner = runner
+        self.autoApprove = autoApprove
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionId, projectId, title, status, lastActivity, headSeq, unread, stalled, runner
+        case sessionId, projectId, title, status, lastActivity, headSeq, unread, stalled, runner, autoApprove
     }
 
     public init(from decoder: Decoder) throws {
@@ -151,17 +184,41 @@ public struct GatewaySession: Codable, Equatable, Hashable, Sendable, Identifiab
         unread = try container.decode(Int.self, forKey: .unread)
         stalled = try container.decodeIfPresent(Bool.self, forKey: .stalled)
         runner = try container.decodeIfPresent(String.self, forKey: .runner).flatMap { $0.isEmpty ? nil : $0 }
+        autoApprove = try container.decodeIfPresent(Bool.self, forKey: .autoApprove)
     }
 
     /// `lastActivity` as a date, or nil when it is not in the gateway's format.
     public var lastActivityDate: Date? { GatewayDates.parse(lastActivity) }
+
+    /// A copy with the session's own auto-approve replaced (D-128). Every other field is kept.
+    public func withAutoApprove(_ value: Bool?) -> GatewaySession {
+        GatewaySession(sessionId: sessionId, projectId: projectId, title: title, status: status, lastActivity: lastActivity,
+                       headSeq: headSeq, unread: unread, stalled: stalled, runner: runner, autoApprove: value)
+    }
 }
 
 enum GatewayDates {
+    /// One formatter for every parse: building an `ISO8601DateFormatter` per call dominated the home's session sort
+    /// (D-131). A lock guards it, so no claim about the formatter's own thread safety is needed.
+    private final class SharedFormatter: @unchecked Sendable {
+        private let lock = NSLock()
+        private let formatter: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter
+        }()
+
+        func date(from text: String) -> Date? {
+            lock.lock()
+            defer { lock.unlock() }
+            return formatter.date(from: text)
+        }
+    }
+
+    private static let shared = SharedFormatter()
+
     static func parse(_ text: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: text)
+        shared.date(from: text)
     }
 }
 

@@ -643,6 +643,16 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 			return
 		}
 	}
+	var autoApprove *bool // session/new: the session's auto-approve, read before the key is removed
+	if method == "session/new" {
+		// The auto-approve key is checked before routing, so a bad value starts no agent (D-124 amended).
+		v, rerr := requestAutoApprove(msg.Get("params"))
+		if rerr != nil {
+			reply(id, nil, rerr)
+			return
+		}
+		autoApprove = v
+	}
 	a, rerr := s.route(ctx, c, msg, method)
 	if rerr != nil {
 		s.audit.Log("route_refused", with(who, audit.Fields{Method: method, Reason: rerr.Message}))
@@ -651,6 +661,7 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 	}
 	if method == "session/new" {
 		dropRunnerKey(msg.Get("params")) // the gateway's own _meta key: the agent never sees it
+		dropAutoApproveKey(msg.Get("params"))
 	}
 	c.setProject(a)
 	s.audit.Log("rpc", with(who, audit.Fields{Dir: "in", Method: method, Project: a.id}))
@@ -662,7 +673,7 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 	if method == "session/load" || method == "session/resume" || method == "session/new" {
 		sid = "" // attached when the agent's response succeeds
 	}
-	if rerr := a.forward(c, msg, method, !id.IsNull(), sid, reopen); rerr != nil {
+	if rerr := a.forward(c, msg, method, !id.IsNull(), sid, reopen, autoApprove); rerr != nil {
 		reply(id, nil, rerr)
 	}
 }

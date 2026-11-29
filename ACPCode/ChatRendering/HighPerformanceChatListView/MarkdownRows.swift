@@ -7,6 +7,7 @@ final class MarkdownRowView: BaseRowView {
     private let style: MarkdownStyle
     private weak var boundScrollView: UIScrollView?
     private var renderedToken: String?
+    private let showMoreButton = ShowMoreControl.makeButton()
 
     private let backgroundCard = UIView()
     private let markdownView: MarkdownTextView = {
@@ -35,6 +36,7 @@ final class MarkdownRowView: BaseRowView {
         backgroundCard.backgroundColor = style.backgroundColor
         rowContainer.addSubview(backgroundCard)
         backgroundCard.addSubview(markdownView)
+        backgroundCard.addSubview(showMoreButton)
 
         copyController.attachContextMenu(to: backgroundCard)
         copyController.attachAccessibility(to: markdownView)
@@ -45,7 +47,19 @@ final class MarkdownRowView: BaseRowView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func setMarkdown(_ content: MarkdownTextView.PreprocessedContent, theme: MarkdownTheme, renderToken: String) {
+    /// `onShowMore` is non-nil when the text is a cut prefix of a long entry. The row then shows "Show more".
+    func setMarkdown(
+        _ content: MarkdownTextView.PreprocessedContent,
+        theme: MarkdownTheme,
+        renderToken: String,
+        onShowMore: (() -> Void)? = nil
+    ) {
+        let showsButton = onShowMore != nil
+        showMoreButton.action = onShowMore
+        if showMoreButton.isHidden == showsButton {
+            showMoreButton.isHidden = !showsButton
+            setNeedsLayout()
+        }
         guard renderedToken != renderToken else { return }
         renderedToken = renderToken
         // The view must carry the same theme as the content, or it draws with the library default.
@@ -55,10 +69,26 @@ final class MarkdownRowView: BaseRowView {
         markdownView.setMarkdown(content)
     }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        showMoreButton.action = nil
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         backgroundCard.frame = rowContainer.bounds
-        markdownView.frame = backgroundCard.bounds.insetBy(dx: style.horizontalPadding, dy: style.verticalPadding)
+        var markdownFrame = backgroundCard.bounds.insetBy(dx: style.horizontalPadding, dy: style.verticalPadding)
+        if !showMoreButton.isHidden {
+            let buttonHeight = ShowMoreControl.height()
+            markdownFrame.size.height = max(0, markdownFrame.height - buttonHeight)
+            showMoreButton.frame = CGRect(
+                x: style.horizontalPadding,
+                y: markdownFrame.maxY,
+                width: markdownFrame.width,
+                height: buttonHeight
+            )
+        }
+        markdownView.frame = markdownFrame
         let scrollView = superListView
         if boundScrollView !== scrollView {
             boundScrollView = scrollView
@@ -80,6 +110,7 @@ final class ThoughtRowView: BaseRowView {
         view.throttleInterval = 1 / 60
         return view
     }()
+    private let showMoreButton = ShowMoreControl.makeButton()
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let chevronView = UIImageView()
@@ -116,6 +147,7 @@ final class ThoughtRowView: BaseRowView {
 
         contentContainer.clipsToBounds = true
         contentContainer.addSubview(markdownView)
+        contentContainer.addSubview(showMoreButton)
 
         rowContainer.addSubview(chip)
         chip.addSubview(iconView)
@@ -131,8 +163,11 @@ final class ThoughtRowView: BaseRowView {
         renderToken: String,
         isExpanded: Bool,
         isStreaming _: Bool,
+        onShowMore: (() -> Void)? = nil,
         onToggle: @escaping () -> Void
     ) {
+        showMoreButton.action = onShowMore
+        showMoreButton.isHidden = onShowMore == nil
         if markdownView.theme != theme {
             markdownView.theme = theme
         }
@@ -185,6 +220,7 @@ final class ThoughtRowView: BaseRowView {
     override func prepareForReuse() {
         super.prepareForReuse()
         onToggle = nil
+        showMoreButton.action = nil
     }
 
     override func layoutSubviews() {
@@ -235,7 +271,18 @@ final class ThoughtRowView: BaseRowView {
                 width: max(0, chip.bounds.width - (Self.horizontalPadding * 2)),
                 height: max(0, chip.bounds.height - headerHeight - Self.contentSpacing - Self.bottomPadding)
             )
-            markdownView.frame = contentContainer.bounds
+            var markdownFrame = contentContainer.bounds
+            if !showMoreButton.isHidden {
+                let buttonHeight = ShowMoreControl.height()
+                markdownFrame.size.height = max(0, markdownFrame.height - buttonHeight)
+                showMoreButton.frame = CGRect(
+                    x: 0,
+                    y: markdownFrame.maxY,
+                    width: markdownFrame.width,
+                    height: buttonHeight
+                )
+            }
+            markdownView.frame = markdownFrame
             let scrollView = superListView
             if boundScrollView !== scrollView {
                 boundScrollView = scrollView

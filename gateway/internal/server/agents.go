@@ -19,6 +19,72 @@ import (
 // it and removes it, so the agent never sees it (as mcpEnabledKey is, mcp_servers.go).
 const runnerMetaKey = "acpcode/runner"
 
+// autoApproveMetaKey is the _meta key of a session/new that sets the session's auto-approve (D-124
+// amended). The gateway reads it and removes it, so the agent never sees it, as runnerMetaKey.
+const autoApproveMetaKey = "acpcode/autoApprove"
+
+// requestAutoApprove reads the optional auto-approve of a session/new from
+// params._meta["acpcode/autoApprove"]. Absent or null is inherit (nil). A boolean is on or off. Any
+// other type is refused with -32602 before anything starts.
+func requestAutoApprove(params *jsonv.Value) (*bool, *rpcError) {
+	meta := params.Get("_meta")
+	if meta == nil || meta.Kind != jsonv.Object {
+		return nil, nil
+	}
+	v := meta.Obj[autoApproveMetaKey]
+	if v.IsNull() {
+		return nil, nil
+	}
+	if v.Kind != jsonv.Bool {
+		return nil, invalidParams("autoApprove must be true, false or null")
+	}
+	b := v.B
+	return &b, nil
+}
+
+// autoApproveValue checks the optional `autoApprove` of `_acpcode/sessions/create`: absent or null is
+// inherit (nil); a boolean is on or off; any other type is -32602, as the _meta key is.
+func autoApproveValue(v *jsonv.Value) (*bool, *rpcError) {
+	if v.IsNull() {
+		return nil, nil
+	}
+	if v.Kind != jsonv.Bool {
+		return nil, invalidParams("autoApprove must be true, false or null")
+	}
+	b := v.B
+	return &b, nil
+}
+
+// dropAutoApproveKey removes the gateway's auto-approve key from a session/new, so the agent never
+// sees it. An _meta left empty goes too, as dropRunnerKey does.
+func dropAutoApproveKey(params *jsonv.Value) {
+	meta := params.Get("_meta")
+	if meta == nil || meta.Kind != jsonv.Object {
+		return
+	}
+	if _, ok := meta.Obj[autoApproveMetaKey]; !ok {
+		return
+	}
+	delete(meta.Obj, autoApproveMetaKey)
+	keys := make([]string, 0, len(meta.Keys))
+	for _, k := range meta.Keys {
+		if k != autoApproveMetaKey {
+			keys = append(keys, k)
+		}
+	}
+	meta.Keys = keys
+	if len(keys) == 0 {
+		delete(params.Obj, "_meta")
+		pk := make([]string, 0, len(params.Keys))
+		for _, k := range params.Keys {
+			if k != "_meta" {
+				pk = append(pk, k)
+			}
+		}
+		params.Keys = pk
+	}
+}
+
 // errRunnerUnknown is the refusal for a runner id the config does not list.
 func errRunnerUnknown() *rpcError {
 	return invalidParams("runner must be the id of one of the gateway's runners")

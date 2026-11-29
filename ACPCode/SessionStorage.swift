@@ -367,8 +367,23 @@ final class SessionStorage {
     
     // MARK: - Message Operations
     
-    /// Save messages for a session. Replaces all existing messages.
-    func saveMessages(_ messages: [StoredMessageInfo], forSessionId sessionId: String, serverId: UUID) {
+    /// What one `saveMessages` call changed (text-performance-plan P1.2).
+    struct SaveMessagesResult: Equatable {
+        var inserted = 0
+        var updated = 0
+        var deleted = 0
+        var unchanged = 0
+    }
+
+    /// Save messages for a session. After the call the session holds exactly `messages`, in that order.
+    /// Rows are matched by `messageId`: a row that is already identical is left untouched, a row that differs is
+    /// updated in place, a new message is inserted, and a stored row with no matching message is deleted.
+    /// (This used to delete every row and re-insert all of them on each call.) Runs on the main-thread `viewContext`.
+    @discardableResult
+    func saveMessages(_ messages: [StoredMessageInfo], forSessionId sessionId: String, serverId: UUID) -> SaveMessagesResult {
+        let saveState = ChatPerf.begin("storage save messages")
+        defer { ChatPerf.end("storage save messages", saveState) }
+        var result = SaveMessagesResult()
         // First find the session
         let sessionRequest = NSFetchRequest<StoredSession>(entityName: "StoredSession")
         sessionRequest.predicate = NSPredicate(
@@ -379,32 +394,60 @@ final class SessionStorage {
         
         do {
             guard let session = try viewContext.fetch(sessionRequest).first else {
-                return
+                return result
             }
             
-            let existingMessages = try viewContext.fetch(storedMessageRequest(for: session))
-            for message in existingMessages {
-                viewContext.delete(message)
+            // Stored rows by messageId. A list per id so duplicate ids (never produced today) still map one to one.
+            var existingById: [UUID: [StoredMessage]] = [:]
+            var orphans: [StoredMessage] = []
+            for stored in try viewContext.fetch(storedMessageRequest(for: session)) {
+                if let id = stored.messageId {
+                    existingById[id, default: []].append(stored)
+                } else {
+                    orphans.append(stored)
+                }
             }
             
             let messageSet = session.mutableSetValue(forKey: "messages")
 
-            // Add new messages
             for (index, messageInfo) in messages.enumerated() {
+                let orderIndex = Int32(index)
+                if var candidates = existingById[messageInfo.messageId], !candidates.isEmpty {
+                    let stored = candidates.removeFirst()
+                    existingById[messageInfo.messageId] = candidates
+                    var changed = false
+                    if stored.role != messageInfo.role { stored.role = messageInfo.role; changed = true }
+                    if stored.content != messageInfo.content { stored.content = messageInfo.content; changed = true }
+                    if stored.createdAt != messageInfo.createdAt { stored.createdAt = messageInfo.createdAt; changed = true }
+                    if stored.orderIndex != orderIndex { stored.orderIndex = orderIndex; changed = true }
+                    if stored.segmentsData != messageInfo.segmentsData { stored.segmentsData = messageInfo.segmentsData; changed = true }
+                    if changed { result.updated += 1 } else { result.unchanged += 1 }
+                    continue
+                }
                 guard let stored = insertStoredMessage() else { continue }
                 stored.messageId = messageInfo.messageId
                 stored.role = messageInfo.role
                 stored.content = messageInfo.content
                 stored.createdAt = messageInfo.createdAt
-                stored.orderIndex = Int32(index)
+                stored.orderIndex = orderIndex
                 stored.segmentsData = messageInfo.segmentsData
                 stored.session = session
                 messageSet.add(stored)
+                result.inserted += 1
+            }
+
+            // Whatever was not matched no longer exists.
+            for stored in orphans + existingById.values.flatMap({ $0 }) {
+                viewContext.delete(stored)
+                result.deleted += 1
             }
             
-            try viewContext.save()
+            if viewContext.hasChanges {
+                try viewContext.save()
+            }
         } catch {
         }
+        return result
     }
     
     /// Fetch all messages for a session, ordered by creation.

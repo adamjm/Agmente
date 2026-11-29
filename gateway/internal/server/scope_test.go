@@ -123,7 +123,7 @@ func TestFullScopeTokenIsAllowedEverything(t *testing.T) {
 	methods := []string{
 		"initialize", "session/new", "session/load", "session/list", "session/prompt", "session/cancel",
 		"_acpcode/sessions/create", "_acpcode/sessions/prompt", "_acpcode/projects/create", "_acpcode/projects/setAutoApprove",
-		"_acpcode/connector/approve", "_acpcode/connector/revoke", "_acpcode/git/push", "", "some/other",
+		"_acpcode/connector/approve", "_acpcode/connector/revoke", "_acpcode/git/push", "_acpcode/sessions/setAutoApprove", "", "some/other",
 	}
 	mcp, err := jsonv.Parse([]byte(`{"mcpServers":[]}`))
 	if err != nil {
@@ -190,5 +190,19 @@ func TestOnlyFullScopeMaySetAutoApprove(t *testing.T) {
 		if rerr := scopeDenial(scope, "_acpcode/projects/setAutoApprove", nil); rerr == nil || rerr.Code != rpcForbidden {
 			t.Fatalf("scope %q was not refused setAutoApprove: %+v", scope, rerr)
 		}
+	}
+}
+
+// D-124 amended: the same rule for the per-session setting. Intent and connector tokens are refused
+// it, and an empty or unknown scope is refused too.
+func TestOnlyFullScopeMaySetSessionAutoApprove(t *testing.T) {
+	const method = "_acpcode/sessions/setAutoApprove"
+	for _, scope := range []string{config.ScopeIntent, config.ScopeConnector, "", "unknown"} {
+		if rerr := scopeDenial(scope, method, nil); rerr == nil || rerr.Code != rpcForbidden {
+			t.Fatalf("scope %q was not refused sessions/setAutoApprove: %+v", scope, rerr)
+		}
+	}
+	if rerr := scopeDenial(config.ScopeFull, method, nil); rerr != nil {
+		t.Fatalf("full scope refused sessions/setAutoApprove: %s", rerr.Message)
 	}
 }

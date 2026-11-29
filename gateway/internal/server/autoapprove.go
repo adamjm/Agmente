@@ -37,9 +37,20 @@ func allowOutcome(options *jsonv.Value) *jsonv.Value {
 	return nil
 }
 
-// autoApproves reports whether the project's switch is on. Any error means no: the request goes to
-// the phones.
-func (s *Server) autoApproves(ctx context.Context, projectID string) bool {
+// autoApproves reports whether a permission request in the session is answered automatically. The
+// session's own setting wins when it is set (D-124 amended); when it is inherit (NULL), the
+// project's switch decides. An empty session id uses the project's switch. Any read error means no:
+// the request goes to the phones.
+func (s *Server) autoApproves(ctx context.Context, projectID, sessionID string) bool {
+	if sessionID != "" {
+		v, err := s.store.SessionAutoApprove(ctx, sessionID)
+		if err != nil {
+			return false
+		}
+		if v != nil {
+			return *v
+		}
+	}
 	p, err := s.store.ProjectByID(ctx, projectID)
 	return err == nil && p != nil && p.AutoApprove
 }
@@ -49,7 +60,7 @@ func (s *Server) autoApproves(ctx context.Context, projectID string) bool {
 // like any other (answered_by "auto"), and subscribers get approval_answered, so the phone shows
 // what happened. No push is sent: nobody has to act.
 func (s *Server) tryAutoApprove(a *projectAgent, proc *agentProcess, agentID *jsonv.Value, sessionID string, params *jsonv.Value) bool {
-	if !s.autoApproves(context.Background(), a.id) {
+	if !s.autoApproves(context.Background(), a.id, sessionID) {
 		return false
 	}
 	outcome := allowOutcome(params.Get("options"))
@@ -88,4 +99,62 @@ func (s *Server) setAutoApprove(ctx context.Context, who audit.Who, params *json
 	}
 	s.audit.Log("project_updated", with(who, audit.Fields{Project: id, Reason: reason}))
 	return map[string]any{"project": toProjectJSON(*p)}, nil
+}
+
+// recordSessionAutoApprove stores the auto-approve a session was created with, once the agent has
+// accepted the session (D-124 amended). The agent already has the session, so a store error is
+// audited and does not fail it; the session then reads as inherit.
+func (s *Server) recordSessionAutoApprove(sid string, on bool) {
+	if err := s.store.SetSessionAutoApprove(context.Background(), sid, &on); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "session_auto_approve"})
+	}
+}
+
+// setSessionAutoApprove answers `_acpcode/sessions/setAutoApprove {sessionId, enabled}` (D-124
+// amended). enabled is true (on), false (off) or null (inherit the project's switch). The result
+// gives the stored tri-state and the effective value. Full scope only (scope.go).
+func (s *Server) setSessionAutoApprove(ctx context.Context, who audit.Who, params *jsonv.Value) (any, *rpcError) {
+	sid, ok := params.Get("sessionId").StringValue()
+	if !ok || sid == "" {
+		return nil, invalidParams("sessionId is required")
+	}
+	v := params.Get("enabled")
+	if v == nil {
+		// An absent key is refused: a client that drops it must not silently reset the owner's choice.
+		return nil, invalidParams("enabled is required: true, false or null")
+	}
+	var val *bool
+	switch {
+	case v.IsNull():
+		val = nil // inherit, sent as an explicit null
+	case v.Kind == jsonv.Bool:
+		b := v.B
+		val = &b
+	default:
+		return nil, invalidParams("enabled must be true, false or null")
+	}
+	pid, err := s.store.SessionProject(ctx, sid)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read sessions"}
+	}
+	if pid == "" {
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown session", Data: map[string]string{"reason": "unknown_session"}}
+	}
+	if err := s.store.SetSessionAutoApprove(ctx, sid, val); err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot save the session"}
+	}
+	reason := "session_inherit"
+	if val != nil {
+		reason = "session_auto_approve_off"
+		if *val {
+			reason = "session_auto_approve_on"
+		}
+	}
+	s.audit.Log("session_updated", with(who, audit.Fields{Project: pid, Reason: reason}))
+	stored := any(nil)
+	if val != nil {
+		stored = *val
+	}
+	effective := s.autoApproves(ctx, pid, sid)
+	return map[string]any{"sessionId": sid, "enabled": stored, "effective": effective}, nil
 }

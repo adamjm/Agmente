@@ -1939,3 +1939,114 @@ Not run or not built:
   - `initialize` listed `bob`, `claude` and `omp`, default `bob`.
 - **Side effects found:** a test agent kept retrying a failed model call and had to be stopped by hand. The sandbox cannot read `~/.local/bin`, so the omp binary was copied to `~/acpcode/tools/omp`.
 - **Not run:** a tool call that asks for approval under any of the three runners; the app on a device against this config; two runners in one project on the live gateway; a worktree on the live gateway; a soak under the new config.
+
+## 2026-11-28: per-session auto-approve, sub-tasks 1 to 4 (D-128, amends D-124)
+
+Environment for all runs: the sandbox cannot run `ps`, cannot write the Xcode `xcrun` cache or the Swift module cache, and `/usr/bin/git` is the `xcrun` shim. Where a result needed real git, it was run with `PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH`. Failures were checked against an untouched `HEAD` copy of `gateway/`.
+
+**Gateway, static:**
+- `go vet ./...`: exit 0. `gofmt -l`: empty.
+
+**Gateway, Go tests (`go test ./... -race`):**
+- Pass: `cmd/acpcode-gateway`, `audit`, `config`, `connector`, `jsonv`, `mcpconf`, `mcpservers`, `push`, `store`. The store package includes the six new auto-approve tests and the V11 migration test.
+- Fixed before the run: 8 store tests failed with `duplicate column name: auto_approve`. The test helper `dropV11Columns` did not drop the V12 column. Fixed in the helper; no assertion changed.
+- `internal/server` with CLT git: all new and D-124 tests pass. Two tests fail, and both also fail on untouched `HEAD`: `TestSignalTreeSkipsAReusedPid` and `TestReapOrphansKillsOnlyThoseInTheProject`. They call `/bin/ps`, which this sandbox blocks.
+- With the `xcrun` shim (not a code problem): five more `internal/server` tests fail on the shim and pass with CLT git. They are git-init, worktree create, worktree remove, snapshot of a worktree, and push-config in a worktree.
+
+**Gateway, wire (`node --test`, built binary):**
+- `approvals.test.mjs` (the D-124 wire test): 7 of 7 pass.
+- `session-autoapprove.test.mjs` (new, sub-tasks 2 and 3): 7 of 7 pass. Covers created on in an off project (answered `auto`), created off in an on project (the phone is asked), `session/new` `_meta` on, the key never reaching the agent and a bad type refused, intent-token refusal, `setAutoApprove` results and `unknown_session`, and session on over project off and session off over project on.
+- The full wire suite: 381 tests, 371 pass, 8 fail. The same 8 fail on untouched `HEAD` with the same names (FR-24 idle close twice; T-29 secret file; "full ACP round trip"; the git push-config test and the secret-scan push test, each at 30 s; and three initialize and runner tests). None is new.
+- Mutation checks were not run.
+
+**App client (sub-task 4), Swift: NOT RUN.** `swift test` in `ACPClient/` could not start:
+- The SwiftPM manifest and the Swift standard library module could not be built, because the toolchain's module cache is not writable in the sandbox (`failed to build module 'Swift'`, `Operation not permitted`). It failed the same way with the cache under `TMPDIR`, with `--disable-sandbox`, and with a project-local scratch path.
+- The code and `ACPClientTests/GatewaySessionAutoApproveTests.swift` are written but have not been compiled. Status: BLOCKED (needs a machine where the Swift toolchain can write its cache).
+
+**Sub-task 5 (UI), written, NOT COMPILED.** Picker on the new-session sheet (On confirmed first), session menu, header badge `gatewayAutoApprove.<sessionId>`, `GatewayHomeModel.setSessionAutoApprove`. App tests in `ACPCodeTests/GatewaySessionAutoApproveTests.swift` are written and not run.
+
+**Critical review (one reviewer agent, static read):** it found two Swift compile breaks and a few gateway points. Fixed:
+- `GatewayAutoApproveChoice` is now `Hashable` (the Picker `tag` needs it).
+- `state.choice` became `state.choice()` in `GatewaySessionRunnerTests.swift` (three sites).
+- An absent `enabled` in `_acpcode/sessions/setAutoApprove` was a silent reset to inherit. It is now `-32602`. Regression test added: `TestSetSessionAutoApproveNeedsTheKeyNotJustNull`. An explicit `null` still means inherit.
+
+Verified after the fixes: `go vet ./...` and `gofmt` clean; the auto-approve Go tests (12) pass; the wire file `session-autoapprove.test.mjs` (7) and `approvals.test.mjs` (7) pass.
+
+**Open, by the spec as written:** a permission request that carries no `sessionId` is decided by the project's switch, so a session set off does not block it. An ACP agent sends `sessionId` on `session/request_permission`, so this needs a non-conforming agent. The review said so with medium confidence. Changing it would break the D-124 empty-session rule, so it is for the owner to decide.
+
+**Not verified:** the `SessionDetailView` and `GatewayHomeView` view code beyond the grep checks; the review did not read those files in full. Nothing Swift has been compiled.
+
+**Not done:** the `ACPClient` Swift tests and the `ACPCodeTests` suite, which need the Swift toolchain and `xcodebuild`.
+
+**Known wire failures, pre-existing:** the FR-24 idle-close test fails on `HEAD` as well, so it was not fixed here.
+
+## 2026-11-28 (later): per-session auto-approve, full run on the Mac (D-128, amends D-124)
+
+This run was on the Mac with the Swift toolchain, `xcodebuild` and `ps` available (not the sandbox of the entry above). Real git was `/Library/Developer/CommandLineTools/usr/bin/git` on PATH. It supersedes the "NOT RUN" and "NOT COMPILED" lines above.
+
+**Gateway:** `go vet ./...` exit 0; `gofmt -l .` empty; `go test ./... -race -count=1` passes in every package, including `internal/server` (the two `/bin/ps` tests pass here) and `internal/store`. Four Go tests were added to `internal/server/session_autoapprove_test.go`: `TestRequestAutoApprove` (the `_meta` reader), `TestAutoApproveValue` (the create input), `TestDropAutoApproveKey` (the stripper) and `TestScopeRefusesAutoApproveAtCreation` (intent and connector tokens, both paths).
+
+**Wire (`npm test`, built binary):** 381 tests, 376 pass, 5 fail. All 5 also fail on a clean `HEAD` worktree, so none is from this change:
+- `agent.test.mjs` "a full ACP round trip" (`default` vs `bob-shell`)
+- `runners.test.mjs` "initialize lists the runners and the default"
+- `runner-apple.test.mjs` "the error for an unknown runner kind names apple too"
+- `supervisor.test.mjs` "the gateway answers initialize itself, with the captured agent capabilities"
+- `git.test.mjs` T-29: the commit is blocked by the IBM Vault Radar hook on this machine.
+The FR-24 idle-close failure seen in the sandbox did not occur here. `session-autoapprove.test.mjs` (7) and `approvals.test.mjs` (7) pass.
+
+**App client:** `swift test` in `ACPClient/`: 336 XCTest tests and 10 Swift Testing tests, 0 failures, including `GatewaySessionAutoApproveTests`.
+
+**App:** `xcodebuild -project ACPCode.xcodeproj -scheme ACPCode -destination 'id=<iPhone 17 simulator>' -only-testing:ACPCodeTests test`: TEST SUCCEEDED, 662 XCTest tests, 0 failures. This covers `GatewaySessionAutoApproveTests.swift` (choice rules, new-session state, session copy) and a new `GatewayHomeModelTests.testSetSessionAutoApproveUpdatesOnlyThatSessionAndAFailureKeepsTheOldValue` (on, inherit, refusal keeps the old value, other session untouched). The code compiles with the UI changes in `GatewayHomeView` and `SessionDetailView`.
+
+**Not done:** the on-device check (marked verify in D-128): create a session with On in a project that is off, see a tool call answered with no prompt; switch to Off mid-session and see the next tool call reach the phone. The UI tests (`ACPCodeUITests`) were not run.
+
+## 2026-11-28 (later): large-text performance work (D-129, `docs/design/text-performance-plan.md`)
+
+**Not measured on a device.** Every claim about speed below is from code reading, or from XCTest `measure` blocks on the iPhone simulator with synthetic transcripts. No Instruments trace was recorded (P0.3 is open).
+
+**App:** `xcodebuild -project ACPCode.xcodeproj -scheme ACPCode -destination 'id=<iPhone 17 simulator>' -only-testing:ACPCodeTests test`: TEST SUCCEEDED, 741 XCTest tests, 0 failures (it was 679 before this work). The Swift Testing run reports 247 tests in 30 suites passed. No new compiler warnings in the files changed.
+
+**New tests (this work):** `ChatPersistenceSchedulerTests`, `ChatPersistenceThrottleTests` (real `AppViewModel`, in-memory Core Data), `LatestWinsGateTests`, `GatewayReplayWindowTests`, `SessionStorageIncrementalSaveTests`, `SessionBumpThrottleTests`, `ChatRevisionTests`, `ChatEntryMapperIncrementalTests` (150 seeds x 40 mutation steps against the full mapping), `LongMessageCutTests`, `ChatCacheBoundsTests`, and the benchmarks `ChatRenderingPerformanceTests` and `ChatIncrementalPerformanceTests`. No existing test was edited.
+
+**Benchmarks (XCTest `measure`, iPhone 17 simulator, wall clock, synthetic):**
+| Case | Before | After |
+| --- | --- | --- |
+| 20 streamed chunks on a 1,001-message transcript, mapping | 0.205 s | 0.023 s (per-message memo, primed) |
+| `updateUIView` decision, 500-pair deep copy | about 0.002 s (array compare), noisy | under 0.0005 s (revision), noisy |
+| HTML fence check on a 200 KB message with no html fence, x10 | 0.010 s | 0.007 s |
+| Cold map of 1,001 messages | 0.011 s | 0.012 s (no gain when cold, as expected) |
+
+`ChatRenderingPerformanceTests` now reports memoized numbers on later `measure` iterations, so it is not a cold-start baseline. There is no baseline for the persistence write path or for replay: the tests there count writes (500 chunks give 0 writes before the interval and 1 after; 50 chunks give 1 bump and 49 skips; 100 replayed saves give 0 and then 1), not time.
+
+**Gateway gate (`scripts/check.sh`):** exit 1 in "Gateway wire tests". The 5 failing wire tests are the same 5 listed in the entry above ("per-session auto-approve, full run on the Mac"), which also fail on a clean `HEAD`: `agent.test.mjs` round trip, `runners.test.mjs`, `runner-apple.test.mjs`, `supervisor.test.mjs`, and `git.test.mjs` T-29 (blocked by the Vault Radar hook). No gateway file was changed by this work, so the gate is not clean and this work did not cause it. The Go steps before it (vet, unit tests, build) passed in that run.
+
+**Not done:** P0.3 device trace, P0.4 (Litext off-main safety; dropping local persistence for gateway sessions), P2.4, P3.2, P3.4 and Phase 4.
+
+## 2026-11-29: N1 finish the instrumentation (D-130, `docs/design/text-performance-next-steps.md`)
+
+**Not measured.** The intervals are code only; no test reads them back, and no Instruments trace was recorded (that is N2).
+
+**Change:** signposts only, no behaviour change. Subsystem `com.acpcode.app`, category `Chat`. Intervals added: `heightFor` (per row), `render diff` (`ChatRenderDiff.make`), `storage save messages` (`SessionStorage.saveMessages`), `write chat to storage`, `session bump` (run path), `gateway replay` (subscribe answer to last history event, end message is the event count), `markdown parse on main`. Events added: `session bump skipped`, `render pass dropped` (`LatestWinsGate.isCurrent`). Files: `Fork/Perf/ChatPerf.swift` (helpers), `Fork/Perf/LatestWinsGate.swift`, `Fork/Gateway/AppViewModel+Gateway.swift`, `ChatRendering/ChatRenderDiff.swift`, `ChatRendering/ChatMarkdownPackageCache.swift`, `ChatRendering/HighPerformanceChatListView/HighPerformanceChatListView.swift`, `AppViewModel.swift`, `SessionStorage.swift`, `ServerViewModel.swift` (one hook, `gatewayReplayStarted`).
+
+**App:** `xcodebuild build-for-testing` (iPhone 17 simulator): TEST BUILD SUCCEEDED, no Swift errors. `ACPCodeTests` (`test-without-building -only-testing:ACPCodeTests`): 744 tests, 0 failures. No existing test was edited.
+
+**Gateway gate (`scripts/check.sh`):** exit 1 in "Gateway wire tests against the Go gateway". The 5 failures are the known pre-existing set: "a full ACP round trip works through the gateway", "T-29: a changed secret file shows by name", "the error for an unknown runner kind names apple too", "initialize lists the runners and the default, and a project names its runner", "the gateway answers initialize itself, with the captured agent capabilities and its own _meta". The steps after the wire tests (dry run, secret scan, docs cross-check, Swift package tests) did not run because the script stops on the first failure (`set -e`). No gateway file was changed.
+
+**Not done:** device trace (N2); the intervals are unverified in Instruments until then.
+
+## 2026-11-29: D-131 main-thread fixes from the iPhone Air trace (`logWire`, session date parse)
+
+**Speed gain: expected, not measured.** No trace was recorded after the change. The evidence for the change is the earlier trace (Release, iPhone Air, 67 s, 32,669 main-thread samples, 35 hangs from 250 ms to 11.9 s): `AppViewModel.logWire` about 68% inclusive, `GatewayHomeLayout.sections` about 15.5%.
+
+**Change:**
+- `AppViewModel.logWire` (ACP overload): an `_acpcode/event` of a session with a pending or running gateway replay is not encoded; the first writes one Server Logs line, the rest nothing. Live events and every other method are logged as before. New `ServerViewModel.isGatewayReplayPending`; a failed subscribe clears the replay window. New `ChatPerf` interval `logWire`.
+- `GatewayDates.parse` uses one `ISO8601DateFormatter` behind a lock. `GatewayHomeLayout.sections` parses each date once per call.
+- New tests: `ACPCodeTests/WireLogCostTests.swift` (millisecond format, nil for other formats, 400 concurrent parses, unchanged section and session order, one summary line for 3 history events, a live event logged in full, an event with no replay logged in full). No existing test was edited.
+
+**App:** `xcodebuild build-for-testing` (iPhone 17 simulator): TEST BUILD SUCCEEDED. `ACPCodeTests`: 750 tests, 0 failures (the N1 count of 744 plus the 6 new tests in `WireLogCostTests.swift`).
+
+**ACPClient package:** `swift test`: 336 XCTest tests, 0 failures; the Swift Testing run (10 tests) passed. `GatewayClientTests` "the gateway's millisecond ISO format parses" passes.
+
+**Gateway gate (`scripts/check.sh`):** exit 1 at "Gateway wire tests", the same 5 failures as the N1 entry (a full ACP round trip, T-29, unknown runner kind, runners list in initialize, initialize with captured capabilities). Two are the known set; the other three are **not confirmed as pre-existing** against `HEAD`. No gateway file was changed by this work. The steps after the wire tests did not run.
+
+**Not done:** a post-change device trace; the `.trace` file at the repo root is untracked and needs a `.gitignore` entry or a move.

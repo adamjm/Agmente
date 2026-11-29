@@ -82,7 +82,13 @@ final class ACPSessionViewModel: ObservableObject {
     @Published var selectedCommandName: String?
     @Published private(set) var attachedImages: [ImageAttachment] = []
     @Published private(set) var supportsImageAttachment: Bool = false
-    @Published private(set) var chatMessages: [ChatMessage] = []
+    /// Every write to `chatMessages` (any mutator, in place or whole-array) runs this `didSet`, which stamps a new
+    /// revision (text-performance-plan P2.2). It must not read `oldValue`: that would copy the array on every token.
+    @Published private(set) var chatMessages: [ChatMessage] = [] {
+        didSet { chatRevision = ChatRevision.next() }
+    }
+    /// Changes on every write to `chatMessages`. Unique across view models. Deliberately not `@Published`.
+    private(set) var chatRevision: UInt64 = ChatRevision.next()
     @Published private(set) var stopReason: String = ""
 
     weak var cacheDelegate: ACPSessionCacheDelegate?
@@ -103,6 +109,10 @@ final class ACPSessionViewModel: ObservableObject {
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
     }
+
+    /// True while a gateway replay applies history. `saveChatState` waits until it ends, then saves once
+    /// (docs/design/text-performance-plan.md, P1.3).
+    var isReplayingHistory = false
 
     func resetStreamingState() {
         streamingMessageId = nil
@@ -1248,16 +1258,19 @@ final class ACPSessionViewModel: ObservableObject {
 
     /// Save current chat messages and stop reason to cache.
     func saveChatState() {
+        guard !isReplayingHistory else { return }
         guard let serverId = currentServerId, let sessionId = currentSessionId, !sessionId.isEmpty else { return }
 
-        // Save to cache via delegate
-        cacheDelegate?.saveMessages(chatMessages, for: serverId, sessionId: sessionId)
-        if !stopReason.isEmpty {
-            cacheDelegate?.saveStopReason(stopReason, for: serverId, sessionId: sessionId)
-        }
+        ChatPerf.interval("saveChatState") {
+            // Save to cache via delegate
+            cacheDelegate?.saveMessages(chatMessages, for: serverId, sessionId: sessionId)
+            if !stopReason.isEmpty {
+                cacheDelegate?.saveStopReason(stopReason, for: serverId, sessionId: sessionId)
+            }
 
-        // Persist to storage if needed (for agents without session/load support)
-        cacheDelegate?.persistChatToStorage(serverId: serverId, sessionId: sessionId)
+            // Persist to storage if needed (for agents without session/load support)
+            cacheDelegate?.persistChatToStorage(serverId: serverId, sessionId: sessionId)
+        }
     }
 
     /// Load chat messages and stop reason from cache or storage.

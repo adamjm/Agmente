@@ -1,22 +1,64 @@
 import Foundation
 
 struct ChatEntryMapper {
+    /// Per-message memo (text-performance-plan P2.3). nil maps every message on every call.
+    /// A message is a hit only when it `==` the message that was mapped, so the output never differs from a full map.
+    private let cache: ChatEntryMappingCache?
+
+    init() {
+        self.cache = ChatEntryMappingCache()
+    }
+
+    init(cache: ChatEntryMappingCache?) {
+        self.cache = cache
+    }
+
     func entries(from messages: [ChatMessage]) -> [ChatEntry] {
+        guard let cache else { return entriesUncached(from: messages) }
+
+        let known = cache.snapshot()
+        var kept: [UUID: ChatEntryMappingCache.Item] = [:]
+        kept.reserveCapacity(messages.count)
         var entries: [ChatEntry] = []
         entries.reserveCapacity(messages.count * 2)
 
         for message in messages {
-            switch message.role {
-            case .user:
-                mapUserMessage(message, into: &entries)
-            case .assistant:
-                mapAssistantMessage(message, into: &entries)
-            case .system:
-                mapSystemMessage(message, into: &entries)
+            if let item = known[message.id], item.message == message {
+                entries.append(contentsOf: item.entries)
+                kept[message.id] = item
+                continue
             }
+            var mapped: [ChatEntry] = []
+            mapMessage(message, into: &mapped)
+            entries.append(contentsOf: mapped)
+            kept[message.id] = ChatEntryMappingCache.Item(message: message, entries: mapped)
+        }
+
+        cache.replace(with: kept)
+        return entries
+    }
+
+    /// The reference mapping: every message, no memo. The golden tests compare `entries(from:)` against this.
+    func entriesUncached(from messages: [ChatMessage]) -> [ChatEntry] {
+        var entries: [ChatEntry] = []
+        entries.reserveCapacity(messages.count * 2)
+
+        for message in messages {
+            mapMessage(message, into: &entries)
         }
 
         return entries
+    }
+
+    private func mapMessage(_ message: ChatMessage, into entries: inout [ChatEntry]) {
+        switch message.role {
+        case .user:
+            mapUserMessage(message, into: &entries)
+        case .assistant:
+            mapAssistantMessage(message, into: &entries)
+        case .system:
+            mapSystemMessage(message, into: &entries)
+        }
     }
 
     private func mapUserMessage(_ message: ChatMessage, into entries: inout [ChatEntry]) {
@@ -49,7 +91,8 @@ struct ChatEntryMapper {
                 guard !text.isEmpty else { continue }
                 entries.append(.assistantMarkdown(messageId: message.id, segmentId: segment.id, text: text))
                 // PLAN 5.4: a fenced html block gets its own row with the "HTML preview" button, after the text.
-                for (index, html) in HTMLFenceScanner.htmlBlocks(in: text).enumerated() {
+                let htmlBlocks = HTMLFencePrefilter.mayContainHTMLFence(text) ? HTMLFenceScanner.htmlBlocks(in: text) : []
+                for (index, html) in htmlBlocks.enumerated() {
                     entries.append(.media(
                         messageId: message.id,
                         segmentId: segment.id,

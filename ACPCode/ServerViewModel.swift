@@ -163,6 +163,43 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         gatewaySequences[sessionId]?.lastSeq ?? 0
     }
 
+    /// The replay span of each subscribed session (text-performance-plan P1.3).
+    private var gatewayReplayWindows: [String: GatewayReplayWindow] = [:]
+
+    /// The subscribe answered with `headSeq`: events up to it are history. Until the last of them is applied the
+    /// session skips its per-event saves.
+    private func gatewayReplayStarted(_ id: String, head: Int) {
+        var window = gatewayReplayWindows[id] ?? GatewayReplayWindow()
+        window.setHead(head)
+        gatewayReplayWindows[id] = window
+        if !window.isOver(lastSeq: gatewayLastSeq(for: id)) {
+            sessionViewModels[id]?.isReplayingHistory = true
+            ChatPerf.replayStarted(id)
+        }
+    }
+
+    /// Ends the replay when the last history event has been applied. Returns true once, at that moment, after
+    /// saving the chat; the caller then does its own one-time work (the session list bump).
+    func gatewayReplayAppliedEvent(sessionId id: String) -> Bool {
+        guard let viewModel = sessionViewModels[id], viewModel.isReplayingHistory,
+              gatewayReplayWindows[id]?.isOver(lastSeq: gatewayLastSeq(for: id)) == true else { return false }
+        viewModel.isReplayingHistory = false
+        viewModel.saveChatState()
+        return true
+    }
+
+    /// True from a subscribe until the last history event is applied, including the time before the subscribe's
+    /// answer carries the head (D-131: the Server Logs skip such events' payloads).
+    func isGatewayReplayPending(sessionId id: String) -> Bool {
+        guard let window = gatewayReplayWindows[id] else { return false }
+        return !window.isOver(lastSeq: gatewayLastSeq(for: id))
+    }
+
+    /// True while the session applies history from a replay.
+    func isReplayingGatewayHistory(sessionId id: String) -> Bool {
+        sessionViewModels[id]?.isReplayingHistory ?? false
+    }
+
     /// Opens a session on the gateway by subscribing with `afterSeq` (FR-19). The first time in this run
     /// (nothing applied yet) the chat is cleared and the whole log is replayed; after that it continues
     /// from the last event applied, so a reconnect or a switch back misses nothing and repeats nothing.
@@ -172,6 +209,8 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
             return
         }
         let after = gatewayLastSeq(for: id)
+        gatewayReplayWindows[id] = GatewayReplayWindow()
+        sessionViewModels[id]?.isReplayingHistory = false
         if after == 0 {
             gatewaySequences[id] = GatewaySequence()
             currentSessionViewModel?.setChatMessages([])
@@ -181,8 +220,11 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         pendingSessionLoad = nil
         Task { @MainActor in
             do {
-                try await client.subscribe(sessionId: id, afterSeq: after)
+                let head = try await client.subscribe(sessionId: id, afterSeq: after)
+                gatewayReplayStarted(id, head: head)
             } catch {
+                gatewayReplayWindows[id] = nil // no head will come: the Server Logs go back to full lines (D-131)
+                sessionViewModels[id]?.isReplayingHistory = false
                 connectionManager.markSessionUnmaterialized(id)
                 currentSessionViewModel?.loadChatState(serverId: self.id, sessionId: id, canLoadFromStorage: true)
                 if GatewayUnknownSession.isUnknown(error), let onGatewaySessionUnknown {
@@ -236,6 +278,8 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     private var pendingLocalSessionMCPIDs: [String: [String]] = [:]
     /// The runner a new gateway session was started with, by placeholder id. Absent: the project's own runner.
     private var pendingLocalSessionRunners: [String: String] = [:]
+    /// The auto-approve a new gateway session was given on the new-session sheet (D-128). Absent means inherit.
+    private var pendingLocalSessionAutoApprove: [String: Bool] = [:]
     private var pendingLocalSessionNewCwds: [String: Bool] = [:]
     private var creatingSessionTasks: [String: Task<Void, Never>] = [:]
     // Note: Unlike AppViewModel which uses (serverId: UUID, sessionId: String)? tuple,
@@ -997,7 +1041,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     /// Create a new session. `mcpEnabledIDs` is the gateway MCP set the new-session sheet chose (D-107).
     /// Nil sends no MCP key, so the gateway uses its defaults. `runner` is a runner id other than the
     /// project's own; nil (or empty) sends no runner key, so the project's runner is used.
-    func startNewSession(workingDirectory: String?, mcpEnabledIDs: [String]?, runner: String? = nil) {
+    func startNewSession(workingDirectory: String?, mcpEnabledIDs: [String]?, runner: String? = nil, autoApprove: Bool? = nil) {
         // FR-26: a gateway session starts in a registered project. A blank path is never sent as "/".
         if gatewayNewSessionBlocked(isGateway: isGatewayServer, selectedProjectPath: workingDirectory) {
             appendClosure("Pick a project on the gateway to start a session.")
@@ -1034,6 +1078,9 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if let runner, !runner.isEmpty {
             pendingLocalSessionRunners[pendingId] = runner
         }
+        if let autoApprove {
+            pendingLocalSessionAutoApprove[pendingId] = autoApprove
+        }
 
         pendingLocalSessions.insert(pendingId)
         setActiveSession(pendingId, cwd: sanitizedCwd)
@@ -1054,10 +1101,11 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                 self.pendingLocalSessionNewCwds[pendingId] = (self.pendingLocalSessionNewCwds[pendingId] == true) || newCwdAdded
                 let mcpIDs = self.pendingLocalSessionMCPIDs.removeValue(forKey: pendingId)
                 let runner = self.pendingLocalSessionRunners.removeValue(forKey: pendingId)
+                let autoApprove = self.pendingLocalSessionAutoApprove.removeValue(forKey: pendingId)
                 let payload = ACPSessionCreatePayload(
                     workingDirectory: creationCwd,
                     mcpServers: self.mcpServersForSession(),
-                    meta: await self.gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner)
+                    meta: await self.gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner, autoApprove: autoApprove)
                 )
 
                 do {
@@ -1459,10 +1507,11 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
 
                     let mcpIDs = pendingLocalSessionMCPIDs.removeValue(forKey: placeholderId)
                     let runner = pendingLocalSessionRunners.removeValue(forKey: placeholderId)
+                    let autoApprove = pendingLocalSessionAutoApprove.removeValue(forKey: placeholderId)
                     let payload = ACPSessionCreatePayload(
                         workingDirectory: creationCwd,
                         mcpServers: self.mcpServersForSession(),
-                        meta: await gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner)
+                        meta: await gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner, autoApprove: autoApprove)
                     )
 
                     do {

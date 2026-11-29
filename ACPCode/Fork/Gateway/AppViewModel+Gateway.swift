@@ -69,6 +69,11 @@ extension AppViewModel {
         case .other(let method):
             handleGatewayElicitationEvent(event, method: method, server: server) // FR-44, PLAN 6C.3
         }
+
+        ChatPerf.replayEventApplied(event.sessionId)
+        if server.gatewayReplayAppliedEvent(sessionId: event.sessionId) {
+            finishGatewayReplay(sessionId: event.sessionId)
+        }
     }
 
     /// Refreshes the approval inbox after a permission request arrived on the live connection. An approval that

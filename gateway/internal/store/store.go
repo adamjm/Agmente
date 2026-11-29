@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is stored in PRAGMA user_version.
-const SchemaVersion = 11
+const SchemaVersion = 12
 
 var schemaV1 = []string{
 	`CREATE TABLE projects (
@@ -117,6 +117,14 @@ var schemaV11 = []string{
 	`ALTER TABLE projects ADD COLUMN branch TEXT`,
 }
 
+// schemaV12 adds the per-session auto-approve setting (D-124 amended). sessions.auto_approve is
+// NULL to inherit the project's switch, 1 to answer the session's permission requests with an
+// allow option, and 0 to ask the phone even when the project is on. Every session made before
+// this version reads as inherit.
+var schemaV12 = []string{
+	`ALTER TABLE sessions ADD COLUMN auto_approve INTEGER`,
+}
+
 // schemaV5 adds a project's watcher skip list (D-065): a JSON array, NULL when none.
 var schemaV5 = []string{
 	`ALTER TABLE projects ADD COLUMN watch_skip TEXT`,
@@ -205,7 +213,7 @@ func (s *Store) migrate() error {
 	steps := []struct {
 		version int
 		stmts   []string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}}
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}}
 	for _, step := range steps {
 		if version >= step.version {
 			continue
@@ -522,6 +530,40 @@ func (s *Store) SessionRunner(ctx context.Context, sessionID string) (string, er
 		return "", nil
 	}
 	return r.String, err
+}
+
+// SetSessionAutoApprove records a session's auto-approve setting (D-124 amended). A nil v clears
+// it back to inherit, so the session follows its project's switch again. The caller checks that
+// the session exists.
+func (s *Store) SetSessionAutoApprove(ctx context.Context, sessionID string, v *bool) error {
+	var val sql.NullInt64
+	if v != nil {
+		val = sql.NullInt64{Valid: true, Int64: 0}
+		if *v {
+			val.Int64 = 1
+		}
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET auto_approve = ? WHERE session_id = ?`, val, sessionID)
+	return err
+}
+
+// SessionAutoApprove returns a session's auto-approve setting: nil when it inherits the project's
+// switch (NULL), including when the session has no row. Any read error is returned to the caller,
+// which must then ask the phone.
+func (s *Store) SessionAutoApprove(ctx context.Context, sessionID string) (*bool, error) {
+	var v sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT auto_approve FROM sessions WHERE session_id = ?`, sessionID).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !v.Valid {
+		return nil, nil
+	}
+	on := v.Int64 == 1
+	return &on, nil
 }
 
 // SetSessionTitle records the title the agent gave a session.

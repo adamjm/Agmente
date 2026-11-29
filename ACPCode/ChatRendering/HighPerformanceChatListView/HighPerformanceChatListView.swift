@@ -59,13 +59,19 @@ final class HighPerformanceChatListView: UIView {
     static let rowInsets = UIEdgeInsets(top: 0, left: 14, bottom: 12, right: 14)
     private static let thoughtExpandedHashSalt = 0x5F3759DF
     private let updateQueue = DispatchQueue(label: "acpcode.chat.render.queue", qos: .userInteractive)
+    /// Drops a render pass that a newer `render` call has replaced (text-performance-plan P2.1).
+    private let renderGate = LatestWinsGate()
 
     private lazy var listView: ListViewKit.ListView = .init()
     private lazy var dataSource: ListViewDiffableDataSource<ChatEntry> = .init(listView: listView)
 
     private let mapper = ChatEntryMapper()
-    private let markdownCache = ChatMarkdownPackageCache()
+    /// Which long entries show only a cut prefix and which the person expanded (text-performance-plan P3.1).
+    private let longMessages: LongMessagePolicy
+    private let markdownCache: ChatMarkdownPackageCache
     private let heightCache = ChatHeightCache()
+    /// The entry ids of the last completed render, so caches are pruned only when an id went away (P3.3).
+    private var lastLiveEntryIds: Set<String> = []
 
     private lazy var sizingLabel: UILabel = {
         let label = UILabel()
@@ -94,6 +100,12 @@ final class HighPerformanceChatListView: UIView {
     var config: ChatRendererConfig = .default {
         didSet {
             autoScrollTolerance = config.autoScrollTolerance
+            if longMessages.limit != config.maxMarkdownCharacters {
+                longMessages.limit = config.maxMarkdownCharacters
+                markdownCache.removeAll()
+                heightCache.removeAll()
+                listView.reloadData()
+            }
         }
     }
 
@@ -126,6 +138,9 @@ final class HighPerformanceChatListView: UIView {
     }
 
     override init(frame: CGRect) {
+        let longMessages = LongMessagePolicy()
+        self.longMessages = longMessages
+        self.markdownCache = ChatMarkdownPackageCache(longMessages: longMessages)
         super.init(frame: frame)
         backgroundColor = .clear
 
@@ -176,9 +191,10 @@ final class HighPerformanceChatListView: UIView {
         let theme = self.theme
         let thoughtTheme = currentThoughtTheme()
         let version = themeVersion
+        let ticket = renderGate.begin()
         updateQueue.async { [weak self] in
-            guard let self else { return }
-            let newEntries = mapper.entries(from: messages)
+            guard let self, self.renderGate.isCurrent(ticket) else { return } // a newer pass will run with newer messages
+            let newEntries = ChatPerf.interval("map entries") { self.mapper.entries(from: messages) }
 
             for entry in newEntries where entry.kind == .assistantMarkdown || entry.kind == .assistantThought || entry.kind == .assistantPlan {
                 guard !entry.text.isEmpty else { continue }
@@ -187,9 +203,10 @@ final class HighPerformanceChatListView: UIView {
             }
 
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.renderGate.isCurrent(ticket) else { return }
                 self.rawEntries = newEntries
                 self.pruneExpandedThoughtState(using: newEntries)
+                self.pruneCaches(using: newEntries)
                 let visibleEntries = self.visibleEntries(from: newEntries)
                 let diff = ChatRenderDiff.make(old: self.renderedEntries, new: visibleEntries)
                 if diff.isEmpty {
@@ -254,15 +271,56 @@ final class HighPerformanceChatListView: UIView {
         expandedThoughtEntryIds.formIntersection(validIds)
     }
 
+    /// Drops cached packages, heights and "Show more" state of entry ids that left the transcript (P3.3).
+    /// Runs only when an id went away, so a streaming chunk (no id change) pays one set comparison.
+    private func pruneCaches(using entries: [ChatEntry]) {
+        let liveIds = Set(entries.map(\.id))
+        defer { lastLiveEntryIds = liveIds }
+        guard !lastLiveEntryIds.isSubset(of: liveIds) else { return }
+        longMessages.prune(keeping: liveIds)
+        markdownCache.prune(keeping: liveIds)
+        heightCache.prune(keeping: liveIds)
+    }
+
+    private func isLongMessageKind(_ kind: ChatEntry.Kind) -> Bool {
+        kind == .assistantMarkdown || kind == .assistantThought || kind == .assistantPlan
+    }
+
     private func visibleEntries(from rawEntries: [ChatEntry]) -> [ChatEntry] {
         rawEntries.map { entry in
-            guard entry.kind == .assistantThought else { return entry }
-            let expanded = isThoughtExpanded(for: entry)
-            if expanded {
-                return entry.withContentHashSalt(Self.thoughtExpandedHashSalt)
+            var visible = entry
+            if entry.kind == .assistantThought, isThoughtExpanded(for: entry) {
+                visible = visible.withContentHashSalt(Self.thoughtExpandedHashSalt)
             }
-            return entry
+            // An expanded long entry changes its hash, so the diff, the caches and the row token all see the change.
+            if isLongMessageKind(entry.kind), longMessages.isExpandedLong(id: entry.id, text: entry.text) {
+                visible = visible.withContentHashSalt(LongMessagePolicy.expandedHashSalt)
+            }
+            return visible
         }
+    }
+
+    /// The height of the "Show more" control when the entry shows only a cut prefix, else zero.
+    private func showMoreHeight(for entry: ChatEntry) -> CGFloat {
+        longMessages.isTruncated(id: entry.id, text: entry.text) ? ShowMoreControl.height() : 0
+    }
+
+    /// The row's "Show more" handler when the entry shows only a cut prefix, else nil.
+    private func showMoreHandler(for entry: ChatEntry) -> (() -> Void)? {
+        guard longMessages.isTruncated(id: entry.id, text: entry.text) else { return nil }
+        let entryId = entry.id
+        return { [weak self] in self?.expandLongMessage(entryId: entryId) }
+    }
+
+    /// Shows the whole text of one long entry. The state is per entry id and outlives re-renders and theme changes.
+    private func expandLongMessage(entryId: String) {
+        guard longMessages.expand(entryId) else { return }
+        // The entry grows downward from where the person tapped, so do not jump to the bottom of a long text.
+        isAutoScrollingToBottom = false
+        let visibleEntries = visibleEntries(from: rawEntries)
+        let diff = ChatRenderDiff.make(old: renderedEntries, new: visibleEntries)
+        guard !diff.isEmpty else { return }
+        applyEntries(visibleEntries, animated: false, scrollToBottomAnimated: false)
     }
 
     private func toggleThoughtExpansion(entryId: String) {
@@ -305,7 +363,9 @@ final class HighPerformanceChatListView: UIView {
         pendingScrollToBottomAnimated = false
         renderedEntries = visibleEntries
         entries = visibleEntries
-        dataSource.applySnapshot(using: visibleEntries, animatingDifferences: animated)
+        ChatPerf.interval("apply snapshot") {
+            dataSource.applySnapshot(using: visibleEntries, animatingDifferences: animated)
+        }
         if isAutoScrollingToBottom {
             scrollToBottom(animated: scrollToBottomAnimated)
         }
@@ -449,6 +509,10 @@ extension HighPerformanceChatListView: ListViewAdapter {
     }
 
     func listView(_ listView: ListViewKit.ListView, heightFor item: ItemType, at index: Int) -> CGFloat {
+        ChatPerf.interval("heightFor") { rowHeight(for: item, in: listView) }
+    }
+
+    private func rowHeight(for item: ItemType, in listView: ListViewKit.ListView) -> CGFloat {
         guard let entry = item as? ChatEntry else {
             return 44
         }
@@ -458,7 +522,8 @@ extension HighPerformanceChatListView: ListViewAdapter {
             return 0
         }
 
-        if let cached = heightCache.height(for: entry, width: width) {
+        let sizeCategory = traitCollection.preferredContentSizeCategory.rawValue
+        if let cached = heightCache.height(for: entry, width: width, sizeCategory: sizeCategory) {
             return cached
         }
 
@@ -479,7 +544,7 @@ extension HighPerformanceChatListView: ListViewAdapter {
             sizingMarkdownView.setMarkdownManually(package)
             let markdownWidth = max(0, width - (MarkdownStyle.assistant.horizontalPadding * 2))
             let size = sizingMarkdownView.boundingSize(for: markdownWidth)
-            height = ceil(size.height) + (MarkdownStyle.assistant.verticalPadding * 2)
+            height = ceil(size.height) + (MarkdownStyle.assistant.verticalPadding * 2) + showMoreHeight(for: entry)
 
         case .assistantPlan:
             sizingMarkdownView.theme = theme
@@ -487,7 +552,7 @@ extension HighPerformanceChatListView: ListViewAdapter {
             sizingMarkdownView.setMarkdownManually(package)
             let markdownWidth = max(0, width - (MarkdownStyle.plan.horizontalPadding * 2))
             let size = sizingMarkdownView.boundingSize(for: markdownWidth)
-            height = ceil(size.height) + (MarkdownStyle.plan.verticalPadding * 2)
+            height = ceil(size.height) + (MarkdownStyle.plan.verticalPadding * 2) + showMoreHeight(for: entry)
 
         case .assistantThought:
             let isExpanded = isThoughtExpanded(for: entry)
@@ -498,7 +563,7 @@ extension HighPerformanceChatListView: ListViewAdapter {
                 sizingMarkdownView.setMarkdownManually(package)
                 let markdownWidth = max(0, width - (ThoughtRowView.horizontalPadding * 2))
                 let markdownSize = sizingMarkdownView.boundingSize(for: markdownWidth)
-                height = ThoughtRowView.collapsedHeight + ThoughtRowView.contentSpacing + ceil(markdownSize.height) + ThoughtRowView.bottomPadding
+                height = ThoughtRowView.collapsedHeight + ThoughtRowView.contentSpacing + ceil(markdownSize.height) + ThoughtRowView.bottomPadding + showMoreHeight(for: entry)
             } else {
                 height = ThoughtRowView.collapsedHeight
             }
@@ -522,7 +587,7 @@ extension HighPerformanceChatListView: ListViewAdapter {
         }
 
         let finalHeight = height + Self.rowInsets.bottom
-        heightCache.store(height: finalHeight, for: entry, width: width)
+        heightCache.store(height: finalHeight, for: entry, width: width, sizeCategory: sizeCategory)
         return finalHeight
     }
 
@@ -540,7 +605,12 @@ extension HighPerformanceChatListView: ListViewAdapter {
 
         case let row as MarkdownRowView:
             let package = markdownCache.package(for: entry, theme: theme, themeVersion: themeVersion)
-            row.setMarkdown(package, theme: theme, renderToken: "\(entry.id)#\(entry.contentHash)")
+            row.setMarkdown(
+                package,
+                theme: theme,
+                renderToken: "\(entry.id)#\(entry.contentHash)",
+                onShowMore: showMoreHandler(for: entry)
+            )
 
         case let row as ThoughtRowView:
             let thoughtTheme = currentThoughtTheme()
@@ -551,6 +621,7 @@ extension HighPerformanceChatListView: ListViewAdapter {
                 renderToken: "\(entry.id)#\(entry.contentHash)",
                 isExpanded: isThoughtExpanded(for: entry),
                 isStreaming: entry.isStreaming,
+                onShowMore: showMoreHandler(for: entry),
                 onToggle: { [weak self] in
                     self?.toggleThoughtExpansion(entryId: entry.id)
                 }

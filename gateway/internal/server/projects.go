@@ -124,6 +124,8 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 		return s.addProjectList(ctx, who, params, "watchSkip")
 	case "_acpcode/projects/setAutoApprove":
 		return s.setAutoApprove(ctx, who, params)
+	case "_acpcode/sessions/setAutoApprove":
+		return s.setSessionAutoApprove(ctx, who, params)
 	case "_acpcode/sessions/index":
 		return s.sessionIndex(ctx, who, params)
 	case "_acpcode/sessions/read":
