@@ -2825,6 +2825,14 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         // D-131: a gateway history event is not encoded. Thousands of them used to be encoded twice (JSONEncoder and a
         // JSONSerialization round trip) on the main thread, for a log that keeps 500 lines.
         if summarizeGatewayReplayEvent(message) { return }
+        // D-132: an outgoing subscribe, or any request of a session whose replay is pending, gets a short line.
+        if case .request(let request) = message,
+           let line = GatewayWireLog.outgoingSummary(direction: direction, request: request, replayPending: { [weak self] id in
+               self?.selectedServerViewModel?.isGatewayReplayPending(sessionId: id) ?? false
+           }) {
+            append(line)
+            return
+        }
         if shouldSummarizeServerLog(method: label) {
             append(summarizedServerLogLine(direction: direction, label: label))
             return

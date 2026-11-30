@@ -7,12 +7,25 @@ struct GatewayProjectSection: Identifiable, Equatable {
     /// The project, or nil for sessions whose project the gateway no longer lists.
     let project: GatewayProject?
     let sessions: [GatewaySession]
+    /// The newest session activity, computed once when the section is built (D-132). It used to be a computed
+    /// property that parsed every session's date on each read.
+    let lastActivity: Date?
+
+    init(project: GatewayProject?, sessions: [GatewaySession]) {
+        self.init(project: project, sessions: sessions, lastActivity: sessions.compactMap(\.lastActivityDate).max())
+    }
+
+    /// For a caller that already holds the sessions' dates.
+    init(project: GatewayProject?, sessions: [GatewaySession], lastActivity: Date?) {
+        self.project = project
+        self.sessions = sessions
+        self.lastActivity = lastActivity
+    }
 
     var id: String { project?.id ?? "other" }
     var title: String { project?.name ?? "Other" }
     var unread: Int { sessions.reduce(0) { $0 + $1.unread } }
     var awaitingApproval: Int { sessions.filter { $0.status == .awaitingApproval }.count }
-    var lastActivity: Date? { sessions.compactMap(\.lastActivityDate).max() }
 }
 
 enum GatewayHomeLayout {
@@ -35,24 +48,27 @@ enum GatewayHomeLayout {
             return (session.title ?? "New Chat").localizedCaseInsensitiveContains(query)
                 || (project?.name ?? "Other").localizedCaseInsensitiveContains(query)
         }
-        // Each date is parsed once per call (D-131); the comparators used to parse on every comparison.
-        func ordered(_ list: [GatewaySession]) -> [GatewaySession] {
-            list.map { (session: $0, date: $0.lastActivityDate) }.sorted { lhs, rhs in
+        // Each date is read once per call (D-131), and a text is parsed once per process (D-132). `latest` is the
+        // newest of the list's dates, handed to the section so it does not read them again.
+        func ordered(_ list: [GatewaySession]) -> (sessions: [GatewaySession], latest: Date?) {
+            let decorated = list.map { (session: $0, date: $0.lastActivityDate) }
+            let sorted = decorated.sorted { lhs, rhs in
                 switch (lhs.date, rhs.date) {
                 case let (l?, r?) where l != r: return l > r
                 case (_?, nil): return true
                 case (nil, _?): return false
                 default: return lhs.session.sessionId < rhs.session.sessionId
                 }
-            }.map(\.session)
+            }
+            return (sorted.map(\.session), decorated.compactMap(\.date).max())
         }
 
         let byProject = Dictionary(grouping: sessions, by: \.projectId)
         var result: [GatewayProjectSection] = []
         for project in projects {
             let kept = ordered((byProject[project.id] ?? []).filter { matches($0, project: project) })
-            if kept.isEmpty && !query.isEmpty { continue }
-            result.append(GatewayProjectSection(project: project, sessions: kept))
+            if kept.sessions.isEmpty && !query.isEmpty { continue }
+            result.append(GatewayProjectSection(project: project, sessions: kept.sessions, lastActivity: kept.latest))
         }
         result = result.map { (section: $0, date: $0.lastActivity) }.sorted { lhs, rhs in
             switch (lhs.date, rhs.date) {
@@ -64,8 +80,8 @@ enum GatewayHomeLayout {
         }.map(\.section)
         let known = Set(projects.map(\.id))
         let orphans = ordered(sessions.filter { !known.contains($0.projectId) && matches($0, project: nil) })
-        if !orphans.isEmpty {
-            result.append(GatewayProjectSection(project: nil, sessions: orphans))
+        if !orphans.sessions.isEmpty {
+            result.append(GatewayProjectSection(project: nil, sessions: orphans.sessions, lastActivity: orphans.latest))
         }
         return result
     }

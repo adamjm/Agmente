@@ -190,3 +190,95 @@ final class WireLogReplayTests: XCTestCase {
         XCTAssertFalse(h.model.updates.contains { $0.message.contains("history replay") })
     }
 }
+
+// D-132: the outgoing subscribe gets a short Server Logs line, and any other request is logged in full unless its
+// session's replay is pending.
+extension WireLogReplayTests {
+    func testTheOutgoingSubscribeIsOneShortLineAndOtherRequestsAreStillLoggedInFull() async throws {
+        let h = try await harness(headSeq: 0)
+        defer { h.responder.cancel() }
+        h.server.openSession("sess-1")
+        _ = await waitUntil { h.connection.requests().contains { $0["method"] as? String == "_acpcode/sessions/subscribe" } }
+        _ = await waitUntil { h.model.updates.contains { $0.message.hasPrefix("→ _acpcode/sessions/subscribe") } }
+
+        let subscribeLines = h.model.updates.map(\.message).filter { $0.hasPrefix("→ _acpcode/sessions/subscribe") }
+        XCTAssertEqual(subscribeLines.count, 1)
+        XCTAssertTrue(subscribeLines[0].contains("[sess-1, afterSeq 0]"), subscribeLines[0])
+        XCTAssertTrue(subscribeLines[0].contains("payload omitted"), subscribeLines[0])
+        XCTAssertFalse(subscribeLines[0].contains("\"afterSeq\""), "the request is not encoded into the log")
+
+        let initializeLine = h.model.updates.map(\.message).first { $0.hasPrefix("→ initialize") }
+        XCTAssertNotNil(initializeLine, "another request is logged")
+        XCTAssertTrue(initializeLine?.contains("protocolVersion") == true, "and in full: \(initializeLine ?? "")")
+    }
+}
+
+final class GatewayWireLogSummaryTests: XCTestCase {
+    private func request(_ method: String, _ params: ACP.Value) -> ACP.AnyRequest {
+        ACP.AnyRequest(id: .string("r1"), method: method, params: params)
+    }
+
+    func testASubscribeNamesTheSessionAndAfterSeq() {
+        let line = GatewayWireLog.outgoingSummary(
+            direction: "→",
+            request: request("_acpcode/sessions/subscribe", .object(["sessionId": .string("abcdef0123456789"), "afterSeq": .int(42)])),
+            replayPending: { _ in false })
+        XCTAssertEqual(line, "→ _acpcode/sessions/subscribe [abcdef01, afterSeq 42]: payload omitted")
+    }
+
+    func testASubscribeWithoutParamsStillGetsALine() {
+        let line = GatewayWireLog.outgoingSummary(direction: "→", request: request("_acpcode/sessions/subscribe", .null), replayPending: { _ in false })
+        XCTAssertEqual(line, "→ _acpcode/sessions/subscribe: payload omitted")
+    }
+
+    func testAnotherRequestIsNotSummarisedWhenNoReplayIsPending() {
+        let read = request("_acpcode/sessions/read", .object(["sessionId": .string("s1"), "seq": .int(3)]))
+        XCTAssertNil(GatewayWireLog.outgoingSummary(direction: "→", request: read, replayPending: { _ in false }))
+        XCTAssertNil(GatewayWireLog.outgoingSummary(direction: "→", request: request("session/list", .object([:])), replayPending: { _ in true }),
+                     "no session id: nothing to match a replay against")
+    }
+
+    func testARequestOfASessionWithAPendingReplayIsSummarised() {
+        let read = request("_acpcode/sessions/read", .object(["sessionId": .string("session-1"), "seq": .int(3)]))
+        let line = GatewayWireLog.outgoingSummary(direction: "→", request: read, replayPending: { $0 == "session-1" })
+        XCTAssertEqual(line, "→ _acpcode/sessions/read [session-]: payload omitted during history replay")
+        XCTAssertNil(GatewayWireLog.outgoingSummary(direction: "→", request: read, replayPending: { $0 == "other" }))
+    }
+}
+
+final class GatewayDatesCacheAppTests: XCTestCase {
+    private func session(_ id: String, project: String = "p", lastActivity: String) -> GatewaySession {
+        GatewaySession(sessionId: id, projectId: project, title: id, status: .idle, lastActivity: lastActivity, headSeq: 0, unread: 0)
+    }
+
+    func testASectionHoldsTheNewestDateOfItsSessions() {
+        let projects = [GatewayProject(id: "p", name: "P", path: "/p", defaultMode: nil),
+                        GatewayProject(id: "empty", name: "Empty", path: "/e", defaultMode: nil)]
+        let sessions = [session("a", lastActivity: "2026-11-05T10:00:00.000Z"),
+                        session("b", lastActivity: "2026-11-05T12:00:00.500Z"),
+                        session("c", lastActivity: "garbage"),
+                        session("d", project: "ghost", lastActivity: "2026-11-01T00:00:00.000Z")]
+        let sections = GatewayHomeLayout.sections(projects: projects, sessions: sessions)
+        XCTAssertEqual(sections.map(\.id), ["p", "empty", "other"])
+        XCTAssertEqual(sections[0].lastActivity, sessions[1].lastActivityDate)
+        XCTAssertNil(sections[1].lastActivity, "a project with no sessions has no activity")
+        XCTAssertEqual(sections[2].lastActivity, sessions[3].lastActivityDate, "the Other section too")
+    }
+
+    func testTheOriginalInitialiserStillComputesTheSameDate() {
+        let sessions = [session("a", lastActivity: "2026-11-05T10:00:00.000Z"), session("b", lastActivity: "2026-11-06T10:00:00.000Z")]
+        let built = GatewayProjectSection(project: nil, sessions: sessions)
+        XCTAssertEqual(built.lastActivity, sessions[1].lastActivityDate)
+        XCTAssertEqual(built, GatewayProjectSection(project: nil, sessions: sessions, lastActivity: sessions[1].lastActivityDate))
+        XCTAssertEqual(GatewayProjectSection(project: nil, sessions: []).lastActivity, nil)
+    }
+
+    func testRepeatedCallsGiveTheSameSectionsAndSearchStillFilters() {
+        let projects = [GatewayProject(id: "p", name: "Alpha", path: "/p", defaultMode: nil)]
+        let sessions = [session("a", lastActivity: "2026-11-05T10:00:00.000Z"), session("b", lastActivity: "2026-11-05T11:00:00.000Z")]
+        let first = GatewayHomeLayout.sections(projects: projects, sessions: sessions)
+        for _ in 0..<50 { XCTAssertEqual(GatewayHomeLayout.sections(projects: projects, sessions: sessions), first) }
+        XCTAssertEqual(GatewayHomeLayout.sections(projects: projects, sessions: sessions, search: "zzz"), [])
+        XCTAssertEqual(GatewayHomeLayout.sections(projects: projects, sessions: sessions, search: "alpha").first?.sessions.map(\.sessionId), ["b", "a"])
+    }
+}

@@ -198,10 +198,18 @@ public struct GatewaySession: Codable, Equatable, Hashable, Sendable, Identifiab
 }
 
 enum GatewayDates {
-    /// One formatter for every parse: building an `ISO8601DateFormatter` per call dominated the home's session sort
-    /// (D-131). A lock guards it, so no claim about the formatter's own thread safety is needed.
-    private final class SharedFormatter: @unchecked Sendable {
+    /// The most distinct texts kept. A session's `lastActivity` changes a few times per turn, so a long run sees a
+    /// few thousand at most; when the cap is hit the cache starts over, which is cheaper than tracking recency.
+    static let maxCachedDates = 4096
+
+    /// One formatter for every parse, behind a lock (D-131), and a cache of parsed texts (D-132). The home's session
+    /// sort ran again on every body evaluation during a replay, and each parse went through ICU
+    /// (`icu::SimpleDateFormat::parse`, 15% of main-thread samples in the second iPhone Air trace). A text is parsed
+    /// once per process; an unparsable text is remembered too.
+    private final class Parser: @unchecked Sendable {
+        private struct Entry { let date: Date? }
         private let lock = NSLock()
+        private var cache: [String: Entry] = [:]
         private let formatter: ISO8601DateFormatter = {
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -211,15 +219,28 @@ enum GatewayDates {
         func date(from text: String) -> Date? {
             lock.lock()
             defer { lock.unlock() }
-            return formatter.date(from: text)
+            if let hit = cache[text] { return hit.date }
+            let date = formatter.date(from: text)
+            if cache.count >= GatewayDates.maxCachedDates { cache.removeAll(keepingCapacity: true) }
+            cache[text] = Entry(date: date)
+            return date
+        }
+
+        var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return cache.count
         }
     }
 
-    private static let shared = SharedFormatter()
+    private static let shared = Parser()
 
     static func parse(_ text: String) -> Date? {
         shared.date(from: text)
     }
+
+    /// How many texts the cache holds now (tests only).
+    static var cachedCount: Int { shared.count }
 }
 
 public extension ACP.Value {
