@@ -48,7 +48,7 @@ test('a full ACP round trip works through the gateway', async () => {
   try {
     const { ws } = await connect(gw.url, auth());
     const init = await rpc(ws, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
-    assert.equal(init.result.agentInfo.name, 'bob-shell');
+    assert.equal(init.result.agentInfo.name, 'default');
     assert.equal(init.result.agentCapabilities.loadSession, true);
     const { sessionId } = await useProject(gw, ws);
     const updates = [];

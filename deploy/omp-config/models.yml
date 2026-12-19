@@ -11,6 +11,10 @@ providers:
     # localhost for the srt runner.
     models:
       # Vision-capable (image + text)
+      - id: Qwen4-35B-A3B-4bit
+        input: [text, image]
+      - id: Qwen4-35B-A3B-oQ4e-mtp
+        input: [text, image]
       - id: Inkling-2-Mini-oQ4e-mtp
         input: [text, image]
       - id: Qwen3.8-27B-pi-adapted-MLX-4bit

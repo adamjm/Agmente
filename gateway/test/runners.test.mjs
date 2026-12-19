@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { auth, connect, FAKE_AGENT, rpc, startGateway, useProject } from './helpers.mjs';
+import { auth, connect, FAKE_AGENT, rpc, startGateway, useProject, userProjects } from './helpers.mjs';
 
 const runners = {
   alpha: { command: [process.execPath, FAKE_AGENT, '--runner', 'alpha'], envPassthrough: ['PATH'] },
@@ -33,7 +33,7 @@ test('initialize lists the runners and the default, and a project names its runn
     assert.equal(refused.error?.code, -32602, 'an unknown runner is refused, never replaced by the default');
 
     const list = await rpc(ws, '_acpcode/projects/list', {});
-    const byName = Object.fromEntries(list.result.projects.map((p) => [p.name, p.runner]));
+    const byName = Object.fromEntries(userProjects(list.result.projects).map((p) => [p.name, p.runner]));
     assert.deepEqual(byName, { 'alpha-proj': 'alpha', 'beta-proj': 'beta' });
     ws.close();
   } finally {

@@ -634,6 +634,13 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 		s.audit.Log("rpc", with(who, audit.Fields{Dir: "in", Method: method}))
 		reply(id, s.initializeResult(), nil)
 		return
+	case method == "session/list":
+		// The ACP session/list is answered from the gateway's own store, so listing sessions never
+		// starts an agent and never spends an agent slot (session_list.go).
+		s.audit.Log("rpc", with(who, audit.Fields{Dir: "in", Method: method}))
+		result, rerr := s.sessionList(ctx, who, msg.Get("params"))
+		reply(id, result, rerr)
+		return
 	}
 
 	if mcpMethods[method] {

@@ -26,7 +26,7 @@ test('a relative runner.container path is refused', async () => {
 test('the error for an unknown runner kind names apple too', async () => {
   const run = await dryRun(rawConfig('/srv/p', { runner: { kind: 'nope' } }));
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /"podman", "apple" or "host"/);
+  assert.match(run.stderr, /"podman", "apple", "srt" or "host"/);
 });
 
 test('runner.dns must be an IP address when it is set', async () => {
