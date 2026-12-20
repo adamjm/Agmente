@@ -254,7 +254,7 @@ func (s *Server) uploadFile(ctx context.Context, who audit.Who, params *jsonv.Va
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot write the file"}
 	}
-	if err := writeUploadNoClobber(root, name, data); err != nil {
+	if err := writeUploadNoClobber(root, name, data, s.rand); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return refuse(uploadRefusedExists, true)
 		}
@@ -270,8 +270,8 @@ func (s *Server) uploadFile(ctx context.Context, who audit.Who, params *jsonv.Va
 // to a temporary name created with O_EXCL, are flushed, and are then hard-linked to the final name:
 // Link fails with EEXIST when the name appeared meanwhile, so nothing is overwritten. The temporary
 // name is removed in every case, and the folder is flushed after the link.
-func writeUploadNoClobber(root *os.Root, name string, data []byte) (err error) {
-	suffix, err := randomHex(8)
+func writeUploadNoClobber(root *os.Root, name string, data []byte, r io.Reader) (err error) {
+	suffix, err := randomHex(8, r)
 	if err != nil {
 		return err
 	}

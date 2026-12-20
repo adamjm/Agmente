@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,16 +30,16 @@ type runner interface {
 	oneOff(ctx context.Context, p store.Project, home string, c oneOffCmd, stdin []byte) (gitResult, error)
 }
 
-func newRunner(cfg *config.Config) runner {
+func newRunner(cfg *config.Config, r io.Reader) runner {
 	switch cfg.Runner.Kind {
 	case "podman":
-		return podmanRunner{cfg: cfg}
+		return podmanRunner{cfg: cfg, rand: r}
 	case "apple":
-		return newAppleRunner(cfg)
+		return newAppleRunner(cfg, r)
 	case "srt":
-		return &srtRunner{cfg: cfg}
+		return &srtRunner{cfg: cfg, rand: r}
 	}
-	return hostRunner{cfg: cfg}
+	return hostRunner{cfg: cfg, rand: r}
 }
 
 // agentEnv is the allow-listed environment with HOME set to the project's home. The gateway's own
@@ -90,7 +91,10 @@ func secretEnv(a config.AgentRunner) ([]string, error) {
 //
 // Lock: an exclusive flock on <home>/.acpcode-<runner>.lock, taken without waiting. The agent inherits the
 // locked file (fd 3), so the lock lasts while the agent runs, even if the gateway dies first.
-type hostRunner struct{ cfg *config.Config }
+type hostRunner struct {
+	cfg  *config.Config
+	rand io.Reader
+}
 
 // agentContainerName is the container name of the agent a started project copy runs (podman and
 // apple, D-126): acpcode-<projectId> for the project's own agent, acpcode-<projectId>-<runner> for
@@ -198,7 +202,10 @@ func lockHome(home, runner string) (*os.File, error) {
 // appear in the podman command line. The podman CLI itself gets the gateway's environment, which
 // rootless podman needs (XDG_RUNTIME_DIR); only the names listed reach the container.
 // Status: built and unit-tested; not yet run live (verify in PLAN 4.1).
-type podmanRunner struct{ cfg *config.Config }
+type podmanRunner struct {
+	cfg  *config.Config
+	rand io.Reader
+}
 
 // userArgs makes the container user the owner of what the gateway user owns (D-051). Rootless
 // Podman maps the user who runs it to root in the container by default, and every other uid to a

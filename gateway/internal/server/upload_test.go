@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"errors"
 	"io/fs"
 	"os"
@@ -98,7 +99,7 @@ func TestWriteUploadNoClobberNeverReplacesAName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "kept.txt"), []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err = writeUploadNoClobber(root, "kept.txt", []byte("new"))
+	err = writeUploadNoClobber(root, "kept.txt", []byte("new"), rand.Reader)
 	if !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("writeUploadNoClobber over a file = %v, want ErrExist", err)
 	}
@@ -110,7 +111,7 @@ func TestWriteUploadNoClobberNeverReplacesAName(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "nowhere"), filepath.Join(dir, "link.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeUploadNoClobber(root, "link.txt", []byte("new")); !errors.Is(err, fs.ErrExist) {
+	if err := writeUploadNoClobber(root, "link.txt", []byte("new"), rand.Reader); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("writeUploadNoClobber over a dangling link = %v, want ErrExist", err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "nowhere")); !errors.Is(err, fs.ErrNotExist) {
@@ -134,7 +135,7 @@ func TestWriteUploadWritesTheBytesAtMode0644(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := writeUploadNoClobber(root, "fresh.png", []byte{0x89, 'P', 'N', 'G'}); err != nil {
+	if err := writeUploadNoClobber(root, "fresh.png", []byte{0x89, 'P', 'N', 'G'}, rand.Reader); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, "fresh.png"))

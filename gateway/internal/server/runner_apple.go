@@ -14,10 +14,10 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -41,14 +41,15 @@ type appleAgent struct {
 }
 
 type appleRunner struct {
-	cfg *config.Config
+	cfg  *config.Config
+	rand io.Reader
 
 	mu     sync.Mutex
 	agents map[string]*appleAgent // container name (agentContainerName) -> its agent container
 }
 
-func newAppleRunner(cfg *config.Config) *appleRunner {
-	return &appleRunner{cfg: cfg, agents: map[string]*appleAgent{}}
+func newAppleRunner(cfg *config.Config, r io.Reader) *appleRunner {
+	return &appleRunner{cfg: cfg, rand: r, agents: map[string]*appleAgent{}}
 }
 
 // cli is the container binary. Config validation makes a configured path absolute.
@@ -236,7 +237,7 @@ func (r *appleRunner) exec(ctx context.Context, p store.Project, home string, ar
 			// A marker in the git process's environment finds it again if the CLI is killed:
 			// killing the CLI does not stop a process inside the container.
 			var suffix [8]byte
-			if _, err := rand.Read(suffix[:]); err != nil {
+			if _, err := r.rand.Read(suffix[:]); err != nil {
 				return gitResult{}, err
 			}
 			marker := hex.EncodeToString(suffix[:])
@@ -246,7 +247,7 @@ func (r *appleRunner) exec(ctx context.Context, p store.Project, home string, ar
 		}
 	}
 	var suffix [4]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
+	if _, err := r.rand.Read(suffix[:]); err != nil {
 		return gitResult{}, err
 	}
 	name := "acpcode-git-" + p.ID + "-" + hex.EncodeToString(suffix[:])

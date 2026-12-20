@@ -19,9 +19,9 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"strings"
 	"sync/atomic"
 
@@ -50,9 +50,9 @@ type acceptedKey struct{}
 type acceptFunc func(turnID string)
 
 // newTurnID returns a random 128-bit turn id, in hex. It is the gateway's id, not the agent's.
-func newTurnID() string {
+func newTurnID(r io.Reader) string {
 	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand does not fail on the supported platforms (elicitation.go)
+	_, _ = r.Read(b[:]) // the reader supplies random bytes; production uses crypto/rand.Reader
 	return hex.EncodeToString(b[:])
 }
 

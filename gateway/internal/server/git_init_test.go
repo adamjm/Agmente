@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -278,7 +279,7 @@ func seedCredential(t *testing.T, s *Server, db *store.Store, host, token string
 	if err := s.ensureCredentialsDir(); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileAtomic(s.credentialPath(id), []byte(token)); err != nil {
+	if err := writeFileAtomic(s.credentialPath(id), []byte(token), rand.Reader); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGitCredential(context.Background(), store.GitCredential{ID: id, Name: "test", Host: host, Created: "2026-11-08T00:00:00.000Z"}); err != nil {

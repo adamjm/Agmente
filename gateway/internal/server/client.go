@@ -14,8 +14,15 @@ import (
 // through one queue, so its messages keep their order, and a slow phone never blocks a shared
 // agent: when the queue holds more than `limit` bytes, the socket is closed with 1013 and the phone
 // reconnects (from phase 3 task 3.6 on, it then replays what it missed from the event log).
+type clientConn interface {
+	Read(ctx context.Context) (websocket.MessageType, []byte, error)
+	Write(ctx context.Context, typ websocket.MessageType, b []byte) error
+	Close(code websocket.StatusCode, reason string) error
+	CloseNow() error
+}
+
 type client struct {
-	ws      *websocket.Conn
+	ws      clientConn
 	who     audit.Who
 	ctx     context.Context
 	out     chan []byte
@@ -32,7 +39,7 @@ type client struct {
 
 const clientQueueMessages = 4096
 
-func newClient(ctx context.Context, ws *websocket.Conn, who audit.Who, maxMessageBytes int64, onSlow func()) *client {
+func newClient(ctx context.Context, ws clientConn, who audit.Who, maxMessageBytes int64, onSlow func()) *client {
 	c := &client{
 		ws: ws, who: who, ctx: ctx,
 		out:     make(chan []byte, clientQueueMessages),

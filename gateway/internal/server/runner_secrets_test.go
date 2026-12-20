@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func argvHasValue(args []string) bool {
 func TestHostAgentGetsSecretInEnvironmentNotArgv(t *testing.T) {
 	cfg := secretsRunnerConfig(t, 0o600, []string{"/bin/sh", "-c", "sleep 5", "bob", "acp", "--accept-license"})
 	t.Setenv("BOB_API_KEY", "gateway-env-value-must-lose")
-	proc, err := hostRunner{cfg: cfg}.start(store.Project{ID: "0123456789ab", Path: t.TempDir()}, t.TempDir())
+	proc, err := hostRunner{cfg: cfg, rand: rand.Reader}.start(store.Project{ID: "0123456789ab", Path: t.TempDir()}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,14 +82,14 @@ func TestContainerRunnersPassSecretByNameOnly(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	project := store.Project{ID: "0123456789ab", Path: t.TempDir()}
 
-	args := podmanRunner{cfg: cfg}.args(project, home)
+	args := podmanRunner{cfg: cfg, rand: rand.Reader}.args(project, home)
 	if argvHasValue(args) {
 		t.Fatalf("podman argv holds the value: %q", args)
 	}
 	if !containsPair(args, "-e", "BOB_API_KEY") {
 		t.Fatalf("podman args do not pass the name: %q", args)
 	}
-	proc, err := podmanRunner{cfg: cfg}.start(project, home)
+	proc, err := podmanRunner{cfg: cfg, rand: rand.Reader}.start(project, home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestContainerRunnersPassSecretByNameOnly(t *testing.T) {
 	apple := cfg
 	apple.Runner = config.Runner{Kind: "apple", Container: "/opt/homebrew/bin/container"}
 	withImage(apple, "localhost/acpcode-bob:2.0.9")
-	if aargs := newAppleRunner(apple).agentArgs(project, home); argvHasValue(aargs) || !containsPair(aargs, "-e", "BOB_API_KEY") {
+	if aargs := newAppleRunner(apple, rand.Reader).agentArgs(project, home); argvHasValue(aargs) || !containsPair(aargs, "-e", "BOB_API_KEY") {
 		t.Fatalf("apple args: %q", aargs)
 	}
 }
@@ -112,7 +113,7 @@ func TestContainerRunnersPassSecretByNameOnly(t *testing.T) {
 func TestAgentRefusesAnUnreadableSecretsFile(t *testing.T) {
 	cfg := secretsRunnerConfig(t, 0o644, []string{"/bin/sh", "-c", "sleep 5"})
 	home := t.TempDir()
-	_, err := hostRunner{cfg: cfg}.start(store.Project{ID: "0123456789ab", Path: t.TempDir()}, home)
+	_, err := hostRunner{cfg: cfg, rand: rand.Reader}.start(store.Project{ID: "0123456789ab", Path: t.TempDir()}, home)
 	if !errors.Is(err, errSecrets) {
 		t.Fatalf("start with a 0644 secrets file: %v", err)
 	}
@@ -142,12 +143,12 @@ func TestAgentArgvNeverHasTrust(t *testing.T) {
 	home := "/var/lib/acpcode/state/homes/0123456789ab"
 	cfg := withRunner(&config.Config{Runner: config.Runner{Kind: "podman", Podman: "podman"}}, command, []string{"PATH", "HOME", "BOB_API_KEY"}, "acpcode-bob:2.0.9")
 	argvs := map[string][]string{
-		"podman": podmanRunner{cfg: cfg}.args(project, home),
-		"apple":  newAppleRunner(withRunner(&config.Config{Runner: config.Runner{Kind: "apple"}}, command, []string{"PATH", "HOME"}, "localhost/acpcode-bob:2.0.9")).agentArgs(project, home),
+		"podman": podmanRunner{cfg: cfg, rand: rand.Reader}.args(project, home),
+		"apple":  newAppleRunner(withRunner(&config.Config{Runner: config.Runner{Kind: "apple"}}, command, []string{"PATH", "HOME"}, "localhost/acpcode-bob:2.0.9"), rand.Reader).agentArgs(project, home),
 	}
 	// Host runner: its command is built inline by start, so run a real command with the same argv.
 	hostCfg := withRunner(&config.Config{Runner: config.Runner{Kind: "host"}}, []string{"/bin/sh", "-c", "sleep 5", "bob", "acp", "--accept-license", "--log-level", "warn"}, []string{"PATH"}, "")
-	proc, err := hostRunner{cfg: hostCfg}.start(project, t.TempDir())
+	proc, err := hostRunner{cfg: hostCfg, rand: rand.Reader}.start(project, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

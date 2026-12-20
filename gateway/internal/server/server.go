@@ -4,9 +4,11 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -44,6 +46,7 @@ type Server struct {
 	audit      *audit.Logger
 	store      *store.Store
 	runner     runner
+	rand       io.Reader
 	limiter    *failureLimiter
 	roots      []string
 	workingDir string // realpath of the default folder (working_dir.go); empty until EnsureWorkingDir
@@ -90,7 +93,8 @@ func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 		cfg:    cfg,
 		audit:  logger,
 		store:  db,
-		runner: newRunner(cfg),
+		runner: newRunner(cfg, rand.Reader),
+		rand:   rand.Reader,
 		limiter: newFailureLimiter(int(cfg.Limits.AuthFailuresPerWindow),
 			time.Duration(cfg.Limits.AuthWindowSeconds)*time.Second,
 			time.Duration(cfg.Limits.LockoutSeconds)*time.Second),
@@ -468,7 +472,7 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 
 // handleConnection serves one admitted socket. secure says whether the connection may carry a git
 // credential (D-105); it is checked where the credential is set, not here.
-func (s *Server) handleConnection(ws *websocket.Conn, entry *config.Token, clientAddr string, secure bool) {
+func (s *Server) handleConnection(ws clientConn, entry *config.Token, clientAddr string, secure bool) {
 	who := audit.Who{Identity: entry.Identity, Device: entry.ID, Client: clientAddr, Conn: int(s.conns.Add(1)), Scope: entry.Scope, Secure: secure}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

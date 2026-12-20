@@ -8,7 +8,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -232,7 +231,7 @@ func (r podmanRunner) execOnce(ctx context.Context, p store.Project, home string
 		return gitResult{}, err
 	}
 	var suffix [4]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
+	if _, err := r.rand.Read(suffix[:]); err != nil {
 		return gitResult{}, err
 	}
 	name := "acpcode-git-" + p.ID + "-" + hex.EncodeToString(suffix[:])

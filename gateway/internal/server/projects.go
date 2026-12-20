@@ -5,11 +5,11 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -292,7 +292,7 @@ func parseProjectOptions(params *jsonv.Value) (string, []string, []string, *rpcE
 // registerProject stores a checked project folder under a new id (FR-17, D-024). It creates the
 // project's HOME and trusts the folder for Bob (D-013). It is the one path both create modes use.
 func (s *Server) registerProject(ctx context.Context, name, real, mode string, deny, skip []string, runner string) (*store.Project, *rpcError) {
-	id, err := newProjectID()
+	id, err := newProjectID(s.rand)
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot create a project id"}
 	}
@@ -303,7 +303,7 @@ func (s *Server) registerProject(ctx context.Context, name, real, mode string, d
 // in the project's container before it is registered).
 func (s *Server) registerProjectID(ctx context.Context, id, name, real, mode string, deny, skip []string, runner string) (*store.Project, *rpcError) {
 	home := s.projectHome(id)
-	if err := prepareHome(home, real); err != nil {
+	if err := prepareHome(home, real, s.rand); err != nil {
 		_ = os.RemoveAll(home)
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot create the project home"}
 	}
@@ -402,9 +402,9 @@ func (s *Server) projectHome(id string) string {
 
 // newProjectID returns 12 lowercase hex characters. It is safe in a container name
 // (acpcode-<projectId>, D-015) and in a path.
-func newProjectID() (string, error) {
+func newProjectID(r io.Reader) (string, error) {
 	b := make([]byte, 6)
-	if _, err := rand.Read(b); err != nil {
+	if _, err := r.Read(b); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
@@ -414,7 +414,7 @@ func newProjectID() (string, error) {
 // it adds TRUST_FOLDER for agentPath to <home>/.bob/trustedFolders.json. The trusted path is the
 // path the agent sees; with the host runner that is the host path, and the container runners mount
 // the project at its host path too, so it is the same string in both cases.
-func prepareHome(home, agentPath string) error {
+func prepareHome(home, agentPath string, r io.Reader) error {
 	bob := filepath.Join(home, ".bob")
 	if err := os.MkdirAll(bob, 0o700); err != nil {
 		return err
@@ -422,14 +422,14 @@ func prepareHome(home, agentPath string) error {
 	if err := os.Chmod(home, 0o700); err != nil {
 		return err
 	}
-	return addTrustEntry(filepath.Join(bob, "trustedFolders.json"), agentPath)
+	return addTrustEntry(filepath.Join(bob, "trustedFolders.json"), agentPath, r)
 }
 
 // addTrustEntry sets folders[folder] to "TRUST_FOLDER" in the trust file at path, keeping every
 // other entry and every other key. The format is the one Bob 2.0.9 writes and reads (RESULTS
 // 2026-11-06): {"version":1,"folders":{"<path>":"TRUST_FOLDER"}}. A file that is not that shape is
 // refused and left as it is, so no entry is ever lost. The write is atomic (writeFileAtomic).
-func addTrustEntry(path, folder string) error {
+func addTrustEntry(path, folder string, r io.Reader) error {
 	doc := map[string]json.RawMessage{}
 	folders := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
@@ -461,15 +461,15 @@ func addTrustEntry(path, folder string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, out)
+	return writeFileAtomic(path, out, r)
 }
 
 // writeFileAtomic replaces path with data: a new temporary file in the same folder, created with
 // O_EXCL and mode 0600, fsynced, then renamed over path. The folder is fsynced after the rename.
-func writeFileAtomic(path string, data []byte) error {
+func writeFileAtomic(path string, data []byte, r io.Reader) error {
 	dir := filepath.Dir(path)
 	var suffix [8]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
+	if _, err := r.Read(suffix[:]); err != nil {
 		return err
 	}
 	tmp := filepath.Join(dir, "."+filepath.Base(path)+"."+hex.EncodeToString(suffix[:])+".tmp")

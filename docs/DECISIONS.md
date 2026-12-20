@@ -1203,3 +1203,7 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Risk:** a capped cache that resets could re-parse a hot text after 4,096 distinct texts; this costs one parse per text again, no more than before. The request summary reads `params.sessionId`; a request with another param name is logged in full.
 - **Status:** `ACPCodeTests` passes on the iPhone 17 simulator (758 tests, 0 failures) and the ACPClient package passes (341 XCTest tests). The speed gain is **expected, not measured**. **verify:** a third trace on the iPhone Air with the same steps; `GatewayHomeLayout.sections` and `willSendRequest` should each fall well below the 15.4% and 16.4% above.
 
+## D-133 Deterministic gateway simulation testing
+- **Date:** 2026-12-20
+- **Decision:** Add in-package Go tests that run the real `internal/server` under `testing/synctest` with fake phone connections, fake agent processes, seeded actions, and invariant checks. This layer sits beside the Node wire suite; D-021 still governs the wire suite. Use the standard library only initially, and keep the owner's invariant list unchanged unless a later decision supersedes it.
+- **Reason:** Recorded timing and interleaving failures need exact fake-time reproduction instead of real-time flakes. Real process, socket, and random-byte I/O must be injected behind narrow seams; exact trace comparison applies only to single-action, simulator-driven steps, while concurrent bursts use repeated invariant checks and `-race`.

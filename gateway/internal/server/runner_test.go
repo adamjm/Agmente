@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ func TestPodmanArgsMountPathsAsIsAndPassSecretsByNameOnly(t *testing.T) {
 		Runner:        config.Runner{Kind: "podman", Podman: "podman"},
 	}
 	t.Setenv("BOB_API_KEY", "must-not-appear")
-	args := podmanRunner{cfg: cfg}.args(store.Project{ID: "0123456789ab", Path: "/srv/p/x"}, "/var/lib/acpcode/state/homes/0123456789ab")
+	args := podmanRunner{cfg: cfg, rand: rand.Reader}.args(store.Project{ID: "0123456789ab", Path: "/srv/p/x"}, "/var/lib/acpcode/state/homes/0123456789ab")
 	got := strings.Join(args, " ")
 	want := "run --rm -i --name acpcode-0123456789ab --pull=never --init --userns=keep-id:uid=10001,gid=10001 --user 10001:10001" +
 		" -e HOME=/var/lib/acpcode/state/homes/0123456789ab" +

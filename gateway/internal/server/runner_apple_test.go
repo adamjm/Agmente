@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func appleTestConfig() *config.Config {
 
 func TestAppleAgentArgsPassSecretsByNameOnly(t *testing.T) {
 	t.Setenv("BOB_API_KEY", "must-not-appear")
-	r := newAppleRunner(appleTestConfig())
+	r := newAppleRunner(appleTestConfig(), rand.Reader)
 	args := r.agentArgs(store.Project{ID: "0123456789ab", Path: "/srv/p/x"}, "/var/lib/acpcode/state/homes/0123456789ab")
 	got := strings.Join(args, " ")
 	want := "run -i --rm --progress none --name acpcode-0123456789ab --init -u 10001:10001" +
@@ -38,18 +39,18 @@ func TestAppleAgentArgsPassSecretsByNameOnly(t *testing.T) {
 
 func TestAppleUserDefaultsAndOverrides(t *testing.T) {
 	cfg := appleTestConfig()
-	if got := strings.Join(newAppleRunner(cfg).userArgs(), " "); got != "-u 10001:10001" {
+	if got := strings.Join(newAppleRunner(cfg, rand.Reader).userArgs(), " "); got != "-u 10001:10001" {
 		t.Fatalf("default user: %s", got)
 	}
 	cfg.Runner.ContainerUID, cfg.Runner.ContainerGID = 2000, 3000
-	if got := strings.Join(newAppleRunner(cfg).userArgs(), " "); got != "-u 2000:3000" {
+	if got := strings.Join(newAppleRunner(cfg, rand.Reader).userArgs(), " "); got != "-u 2000:3000" {
 		t.Fatalf("override user: %s", got)
 	}
 }
 
 func TestAppleExecRunsGitInTheAgentContainerWithTheGitEnvironmentOnly(t *testing.T) {
 	t.Setenv("BOB_API_KEY", "must-not-appear")
-	r := newAppleRunner(appleTestConfig())
+	r := newAppleRunner(appleTestConfig(), rand.Reader)
 	p := store.Project{ID: "0123456789ab", Path: "/srv/p/x"}
 	home := "/var/lib/acpcode/state/homes/0123456789ab"
 	argv := gitCommand(p.Path, "status", "--porcelain=v2")
@@ -69,7 +70,7 @@ func TestAppleExecRunsGitInTheAgentContainerWithTheGitEnvironmentOnly(t *testing
 }
 
 func TestAppleGitFallbackHasNoNetwork(t *testing.T) {
-	r := newAppleRunner(appleTestConfig())
+	r := newAppleRunner(appleTestConfig(), rand.Reader)
 	p := store.Project{ID: "0123456789ab", Path: "/srv/p/x"}
 	home := "/var/lib/acpcode/state/homes/0123456789ab"
 	got := strings.Join(r.gitRunArgs("acpcode-git-x", p, home, gitCommand(p.Path, "log"), nil), " ")
@@ -82,7 +83,7 @@ func TestAppleGitFallbackHasNoNetwork(t *testing.T) {
 }
 
 func TestNewRunnerPicksAppleByKind(t *testing.T) {
-	if _, ok := newRunner(appleTestConfig()).(*appleRunner); !ok {
+	if _, ok := newRunner(appleTestConfig(), rand.Reader).(*appleRunner); !ok {
 		t.Fatal("kind apple must select the apple runner")
 	}
 }
@@ -90,11 +91,11 @@ func TestNewRunnerPicksAppleByKind(t *testing.T) {
 func TestAppleAgentArgsSetTheNameserverOnlyWhenConfigured(t *testing.T) {
 	cfg := appleTestConfig()
 	p := store.Project{ID: "0123456789ab", Path: "/srv/p/x"}
-	if got := strings.Join(newAppleRunner(cfg).agentArgs(p, "/h"), " "); strings.Contains(got, "--dns") {
+	if got := strings.Join(newAppleRunner(cfg, rand.Reader).agentArgs(p, "/h"), " "); strings.Contains(got, "--dns") {
 		t.Fatalf("no dns configured, none passed: %s", got)
 	}
 	cfg.Runner.DNS = "1.1.1.1"
-	if got := strings.Join(newAppleRunner(cfg).agentArgs(p, "/h"), " "); !strings.Contains(got, " --dns 1.1.1.1 ") {
+	if got := strings.Join(newAppleRunner(cfg, rand.Reader).agentArgs(p, "/h"), " "); !strings.Contains(got, " --dns 1.1.1.1 ") {
 		t.Fatalf("configured dns missing: %s", got)
 	}
 }

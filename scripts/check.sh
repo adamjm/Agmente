@@ -43,6 +43,9 @@ go version
 step "Go gateway: vet, unit tests, build"
 (cd gateway && go vet ./... && go test ./... && go build -trimpath -o bin/acpcode-gateway ./cmd/acpcode-gateway)
 echo "ok  gateway/bin/acpcode-gateway"
+step "Gateway deterministic simulation tests"
+(cd gateway && go test ./internal/server -run '^(TestSim|FuzzSim)' && go test -race ./internal/server -run '^TestSim')
+echo "ok"
 
 step "Gateway wire tests against the Go gateway"
 ACPCODE_GATEWAY_CMD="[\"$ROOT/gateway/bin/acpcode-gateway\"]" npm test --prefix gateway --silent

@@ -25,6 +25,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +40,10 @@ import (
 	"acpcode/gateway/internal/store"
 )
 
-type srtRunner struct{ cfg *config.Config }
+type srtRunner struct {
+	cfg  *config.Config
+	rand io.Reader
+}
 
 // srtSettings is srt's settings file. Every key srt requires is present, because srt refuses a
 // file with a missing key rather than using a default.
@@ -331,7 +335,7 @@ func (r *srtRunner) exec(ctx context.Context, p store.Project, home string, argv
 // oneOff runs one push-path command in its own srt process. It has network only when c.network is
 // set, and then only to the git hosts. The scratch folder in c.mounts is readable.
 func (r *srtRunner) oneOff(ctx context.Context, p store.Project, home string, c oneOffCmd, stdin []byte) (gitResult, error) {
-	name, err := oneOffName(p)
+	name, err := oneOffName(p, r.rand)
 	if err != nil {
 		return gitResult{}, err
 	}

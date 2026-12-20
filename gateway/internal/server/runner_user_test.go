@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,11 +33,11 @@ func podmanOrSkip(t *testing.T) (podman, image string) {
 }
 
 func TestPodmanUserArgsDefaultsAndConfig(t *testing.T) {
-	r := podmanRunner{cfg: &config.Config{}}
+	r := podmanRunner{cfg: &config.Config{}, rand: rand.Reader}
 	if got := strings.Join(r.userArgs(), " "); got != "--userns=keep-id:uid=10001,gid=10001 --user 10001:10001" {
 		t.Fatalf("default: %s", got)
 	}
-	r = podmanRunner{cfg: &config.Config{Runner: config.Runner{ContainerUID: 1234, ContainerGID: 4321}}}
+	r = podmanRunner{cfg: &config.Config{Runner: config.Runner{ContainerUID: 1234, ContainerGID: 4321}}, rand: rand.Reader}
 	if got := strings.Join(r.userArgs(), " "); got != "--userns=keep-id:uid=1234,gid=4321 --user 1234:4321" {
 		t.Fatalf("configured: %s", got)
 	}
@@ -50,7 +51,7 @@ func TestPodmanContainerUserWritesOwnerOnlyFolders(t *testing.T) {
 	s, p := gitTestServer(t)
 	s.cfg.Runner = config.Runner{Kind: "podman", Podman: podman}
 	withRunner(s.cfg, nil, nil, image)
-	r := podmanRunner{cfg: s.cfg}
+	r := podmanRunner{cfg: s.cfg, rand: rand.Reader}
 	home := s.projectHome(p.ID)
 	snaps := filepath.Join(s.snapshotDir(p), "objects")
 	for _, dir := range []string{p.Path, home, snaps} {

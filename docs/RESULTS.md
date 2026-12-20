@@ -2070,3 +2070,20 @@ The FR-24 idle-close failure seen in the sandbox did not occur here. `session-au
 **Gateway gate (`scripts/check.sh`):** exit 1 at the gateway wire tests, as before. This run listed 6 failures: the 5 of the earlier entries plus "created on in a project that is off: the first permission request is answered by the gateway", which did not fail in the earlier runs. I did not look into it; no gateway file was changed by this work, so it may be flaky or environmental. The 3 unconfirmed ones (unknown runner kind, runners list in initialize, initialize with captured capabilities) are still unconfirmed against `HEAD`. The steps after the wire tests did not run.
 
 **Not done:** a post-change device trace; the resubscribe loop above; caching `sections()` in `SidebarGatewaySections.body`.
+
+## 2026-12-20: deterministic gateway simulation testing (D-133)
+
+**Focused checks:**
+- `(cd deterministic-sim-test && go test -v ./...)`: PASS on Go 1.27.3 with stable `synctest.Test`.
+- `(cd gateway && go test ./internal/store -run SynctestBubble -v)`: PASS for real SQLite open/append/close and concurrent writes inside a bubble.
+- `(cd gateway && go test ./internal/server)`: PASS.
+- `(cd gateway && go test ./internal/server -run FuzzSim -fuzz FuzzSim -fuzztime 5s)`: PASS, 9,241 execs.
+- `(cd gateway && go test -race ./internal/server -run '^TestSim')`: PASS.
+- `swift test --package-path ACPClient --filter GatewaySimTraceTests`: PASS.
+
+**Mutation proof:**
+- D-009: temporarily made `rejectOutcome` select `allow_once`; `TestSimApprovalTimeoutNeverAllows` failed with `optionId:"allow"`. Restored `rejectOutcome`.
+- D-027: temporarily skipped `AppendEvent` in `Server.emit`; `TestSimSubscribeReplayAfterReconnect` failed with `subscribed phone did not receive seq 1`. Restored `AppendEvent`.
+
+**Full gate and remaining checks:** `scripts/check.sh` passed Go vet, unit tests, build, and the deterministic simulation steps, then failed in the Node wire suite with 379 of 381 tests passing. The two failures were T-29 (IBM Vault Radar blocked the fixture commit) and "the gateway answers initialize itself, with the captured agent capabilities and its own _meta" (actual `""`, expected `"2.0.9"`), which is also listed in earlier failure entries. The script stopped before the later steps. Separately, the gateway dry run, `node scripts/check-docs.mjs`, and full `swift test --package-path ACPClient` passed (342 XCTest tests and 10 Swift Testing tests).
+

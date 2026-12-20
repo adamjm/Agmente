@@ -8,6 +8,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -141,7 +142,7 @@ func (s *Server) setGitCredential(ctx context.Context, who audit.Who, params *js
 	reason := "created"
 	created := existing
 	if existing == nil {
-		newID, err := newCredentialID()
+		newID, err := newCredentialID(s.rand)
 		if err != nil {
 			return nil, &rpcError{Code: rpcInternal, Message: "cannot create a credential id"}
 		}
@@ -152,7 +153,7 @@ func (s *Server) setGitCredential(ctx context.Context, who audit.Who, params *js
 	if err := s.ensureCredentialsDir(); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot store the credential"}
 	}
-	if err := writeFileAtomic(s.credentialPath(id), []byte(token)); err != nil {
+	if err := writeFileAtomic(s.credentialPath(id), []byte(token), s.rand); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot store the credential"}
 	}
 	createdAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
@@ -236,7 +237,7 @@ func (s *Server) gitHostAllowed(host string) bool {
 	return false
 }
 
-func newCredentialID() (string, error) { return newProjectID() }
+func newCredentialID(r io.Reader) (string, error) { return newProjectID(r) }
 
 // badTokenByte is true for a space, a control character or a non-ASCII rune: none is in a token.
 func badTokenByte(r rune) bool { return r > 0x7e || r <= ' ' || r == 0x7f }

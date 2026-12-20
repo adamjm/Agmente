@@ -7,7 +7,6 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -299,7 +298,7 @@ func (s *Server) skillPut(who audit.Who, p *store.Project, name, content string)
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the skill file"}
 	}
-	if err := writeSkillFile(dir, []byte(content)); err != nil {
+	if err := writeSkillFile(dir, []byte(content), s.rand); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot save the skill"}
 	}
 	s.audit.LogSkill("skill_put", with(who, audit.Fields{Project: p.ID}), name, len(content))
@@ -349,8 +348,8 @@ func (s *Server) skillDelete(who audit.Who, p *store.Project, name string) (any,
 // writeSkillFile writes data to folder/SKILL.md atomically (D-085): a temp file in the same folder,
 // created with O_EXCL and O_NOFOLLOW at mode 0644, fsynced, then renamed over SKILL.md. A failure
 // removes the temp file.
-func writeSkillFile(folder string, data []byte) (err error) {
-	suffix, err := randomHex(8)
+func writeSkillFile(folder string, data []byte, r io.Reader) (err error) {
+	suffix, err := randomHex(8, r)
 	if err != nil {
 		return err
 	}
@@ -394,9 +393,9 @@ func writeSkillFile(folder string, data []byte) (err error) {
 	return nil
 }
 
-func randomHex(n int) (string, error) {
+func randomHex(n int, r io.Reader) (string, error) {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
+	if _, err := r.Read(b); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil

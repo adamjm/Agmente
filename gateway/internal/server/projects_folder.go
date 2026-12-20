@@ -139,7 +139,7 @@ func (s *Server) createFolderProject(ctx context.Context, params *jsonv.Value, n
 	}
 	// The project id is chosen now, because the git steps need the project's container name and
 	// home before the project is registered.
-	id, err := newProjectID()
+	id, err := newProjectID(s.rand)
 	if err != nil {
 		return nil, nil, &rpcError{Code: rpcInternal, Message: "cannot create a project id"}
 	}

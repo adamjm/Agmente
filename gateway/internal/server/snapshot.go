@@ -10,7 +10,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -155,7 +154,7 @@ func (s *Server) takeSnapshot(ctx context.Context, p store.Project) (string, err
 		fmt.Fprintf(&info, "%s %s 0\t%s\x00", modes[i], hashes[i], rel)
 	}
 	var rnd [6]byte
-	if _, err := rand.Read(rnd[:]); err != nil {
+	if _, err := s.rand.Read(rnd[:]); err != nil {
 		return "", err
 	}
 	index := filepath.Join(s.snapshotDir(p), "index-"+hex.EncodeToString(rnd[:]))

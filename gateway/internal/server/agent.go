@@ -26,14 +26,34 @@ func buildAgentEnv(names []string) []string {
 	return env
 }
 
+type agentWriter interface {
+	io.Writer
+	SetWriteDeadline(time.Time) error
+	Close() error
+}
+
+type agentReader interface {
+	io.Reader
+	Close() error
+}
+
+type agentLifecycle interface {
+	pid() int
+	exitInfo() (*int, string)
+	terminate(grace time.Duration)
+	signal(sig syscall.Signal)
+}
+
 // agentProcess is one running agent with pipes the gateway owns.
 type agentProcess struct {
 	cmd    *exec.Cmd
-	stdin  *os.File // write end; pollable, so writes can take a deadline
-	stdout *os.File // read end
+	stdin  agentWriter // write end; pollable, so writes can take a deadline
+	stdout agentReader // read end
 	exited chan struct{}
 	state  *os.ProcessState
 	lock   *os.File // the project lock (host runner); closed after the process exits
+
+	lifecycle agentLifecycle // optional fake lifecycle; nil uses the real command and process state
 
 	stdoutDone chan struct{} // closed when the gateway has read all of stdout
 
@@ -87,7 +107,12 @@ func spawnErrorReason(err error) string {
 	return "error"
 }
 
-func (p *agentProcess) pid() int { return p.cmd.Process.Pid }
+func (p *agentProcess) pid() int {
+	if p.lifecycle != nil {
+		return p.lifecycle.pid()
+	}
+	return p.cmd.Process.Pid
+}
 
 func (p *agentProcess) hasExited() bool {
 	select {
@@ -100,6 +125,9 @@ func (p *agentProcess) hasExited() bool {
 
 // exitInfo returns the exit code (nil when killed by a signal) and the signal name.
 func (p *agentProcess) exitInfo() (*int, string) {
+	if p.lifecycle != nil {
+		return p.lifecycle.exitInfo()
+	}
 	if p.state == nil {
 		return nil, ""
 	}
@@ -113,6 +141,10 @@ func (p *agentProcess) exitInfo() (*int, string) {
 // terminate sends SIGTERM, then SIGKILL after grace if the process is still running.
 func (p *agentProcess) terminate(grace time.Duration) {
 	if p.hasExited() {
+		return
+	}
+	if p.lifecycle != nil {
+		p.lifecycle.terminate(grace)
 		return
 	}
 	p.signal(syscall.SIGTERM)
@@ -131,6 +163,10 @@ func (p *agentProcess) terminate(grace time.Duration) {
 // member gets the signal too. The members are remembered: when the parents have died by the next
 // signal (the kill after the grace time), the children are reparented and no longer in the tree.
 func (p *agentProcess) signal(sig syscall.Signal) {
+	if p.lifecycle != nil {
+		p.lifecycle.signal(sig)
+		return
+	}
 	if a := p.cmd.SysProcAttr; a != nil && a.Setpgid {
 		pid := p.cmd.Process.Pid
 		p.kidsMu.Lock()

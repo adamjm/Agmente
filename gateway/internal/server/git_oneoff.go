@@ -7,9 +7,9 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -42,9 +42,9 @@ func (c oneOffCmd) secretNames() []string {
 }
 
 // oneOffName is a container name for one push-path run: unique, and never the agent's name.
-func oneOffName(p store.Project) (string, error) {
+func oneOffName(p store.Project, r io.Reader) (string, error) {
 	var suffix [4]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
+	if _, err := r.Read(suffix[:]); err != nil {
 		return "", err
 	}
 	return "acpcode-push-" + p.ID + "-" + hex.EncodeToString(suffix[:]), nil
@@ -90,7 +90,7 @@ func (r podmanRunner) oneOff(ctx context.Context, p store.Project, home string, 
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return gitResult{}, err
 	}
-	name, err := oneOffName(p)
+	name, err := oneOffName(p, r.rand)
 	if err != nil {
 		return gitResult{}, err
 	}
@@ -134,7 +134,7 @@ func (r *appleRunner) oneOff(ctx context.Context, p store.Project, home string, 
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return gitResult{}, err
 	}
-	name, err := oneOffName(p)
+	name, err := oneOffName(p, r.rand)
 	if err != nil {
 		return gitResult{}, err
 	}

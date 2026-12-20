@@ -747,7 +747,7 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			}
 			if method == "session/prompt" {
 				turn = sid
-				turnID = newTurnID()
+				turnID = newTurnID(a.s.rand)
 			}
 			p := &pendingRequest{c: c, id: msg.Get("id"), method: method, session: reopen, turn: turn, turnID: turnID, reload: rl}
 			if method == "session/new" {

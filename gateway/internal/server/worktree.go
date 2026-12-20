@@ -93,7 +93,7 @@ func (s *Server) createWorktree(ctx context.Context, who audit.Who, params *json
 		return nil, rerr
 	}
 
-	suffix, err := randomHex(4)
+	suffix, err := randomHex(4, s.rand)
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: worktreeFailedMessage}
 	}
@@ -163,12 +163,12 @@ func (s *Server) registerWorktree(ctx context.Context, parent store.Project, run
 	if err != nil || !isInsideRoots(real, s.roots) {
 		return nil, fail
 	}
-	id, err := newProjectID()
+	id, err := newProjectID(s.rand)
 	if err != nil {
 		return nil, fail
 	}
 	home := s.projectHome(id)
-	if err := prepareHome(home, real); err != nil {
+	if err := prepareHome(home, real, s.rand); err != nil {
 		_ = os.RemoveAll(home)
 		return nil, fail
 	}

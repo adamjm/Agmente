@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,11 +166,11 @@ func TestPodmanAndAppleNameTheContainerPerRunner(t *testing.T) {
 	cfg.Runners[0].ID = "claude"
 	cfg.DefaultRunner = "claude"
 	p := store.Project{ID: "0123456789ab", Path: "/srv/p/x", Runner: "claude", Secondary: true}
-	pr := podmanRunner{cfg: cfg}
+	pr := podmanRunner{cfg: cfg, rand: rand.Reader}
 	if args := pr.args(p, "/h"); !containsPair(args, "--name", "acpcode-0123456789ab-claude") {
 		t.Fatalf("podman args: %q", args)
 	}
-	if args := newAppleRunner(cfg).agentArgs(p, "/h"); !containsPair(args, "--name", "acpcode-0123456789ab-claude") {
+	if args := newAppleRunner(cfg, rand.Reader).agentArgs(p, "/h"); !containsPair(args, "--name", "acpcode-0123456789ab-claude") {
 		t.Fatalf("apple args: %q", args)
 	}
 }

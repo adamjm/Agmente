@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"os/exec"
 
 	"acpcode/gateway/internal/config"
@@ -50,7 +51,7 @@ func TestSnapshotRunsNoFilterUnderPodman(t *testing.T) {
 	s, p := gitTestServer(t)
 	s.cfg.Runner = config.Runner{Kind: "podman", Podman: podman}
 	withRunner(s.cfg, nil, nil, image)
-	s.runner = podmanRunner{cfg: s.cfg}
+	s.runner = podmanRunner{cfg: s.cfg, rand: rand.Reader}
 	// Owner-only folders, as the gateway makes them: the container user reaches them through
 	// `--userns=keep-id` (D-051), not through open modes.
 	for _, dir := range []string{p.Path, s.projectHome(p.ID)} {

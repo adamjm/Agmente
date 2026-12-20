@@ -10,6 +10,7 @@
   - `ACPCodeTests/AGENTS.md`
   - `ACPCodeUITests/AGENTS.md`
   - `e2e/AGENTS.md`
+  - `deterministic-sim-test/AGENTS.md` - standalone synctest spikes and gateway simulation testing rules (D-133).
 - Root files should stay concise and link to nested docs instead of duplicating implementation detail.
 
 ## Documentation Update Policy

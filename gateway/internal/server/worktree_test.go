@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -233,7 +234,7 @@ func TestWorktreeSrtSettings(t *testing.T) {
 	}
 	child, _ := e.db.ProjectByID(context.Background(), out["id"].(string))
 	cfg := &config.Config{Roots: []string{e.root}, StateDir: e.s.cfg.StateDir, Runner: config.Runner{Kind: "srt", SRT: "/opt/homebrew/bin/srt"}}
-	r := &srtRunner{cfg: cfg}
+	r := &srtRunner{cfg: cfg, rand: rand.Reader}
 	home := e.s.projectHome(child.ID)
 	s := r.settings(*child, home, srtSpec{})
 
@@ -290,7 +291,7 @@ func TestWorktreeSrtSettings(t *testing.T) {
 func TestSrtSettingsAreUnchangedForAnOrdinaryProject(t *testing.T) {
 	e := newWorktreeEnv(t)
 	cfg := &config.Config{Roots: []string{e.root}, StateDir: e.s.cfg.StateDir, Runner: config.Runner{Kind: "srt", SRT: "/opt/homebrew/bin/srt"}}
-	r := &srtRunner{cfg: cfg}
+	r := &srtRunner{cfg: cfg, rand: rand.Reader}
 	home := e.s.projectHome(e.parent.ID)
 	s := r.settings(e.parent, home, srtSpec{})
 	if got, want := strings.Join(s.Filesystem.AllowWrite, " "), strings.Join(uniq([]string{e.parent.Path, home}), " "); got != want {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -26,7 +27,7 @@ func gitTestServer(t *testing.T) (*Server, store.Project) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{StateDir: filepath.Join(dir, "state")}
-	return &Server{runner: hostRunner{cfg: cfg}, cfg: cfg}, store.Project{ID: "0123456789ab", Path: proj}
+	return &Server{runner: hostRunner{cfg: cfg, rand: rand.Reader}, rand: rand.Reader, cfg: cfg}, store.Project{ID: "0123456789ab", Path: proj}
 }
 
 func mustGit(t *testing.T, dir string, args ...string) {
@@ -194,7 +195,7 @@ func TestGitFailureKeepsStderrOffTheError(t *testing.T) {
 func TestPodmanGitArgs(t *testing.T) {
 	cfg := withRunner(&config.Config{Runner: config.Runner{Kind: "podman", Podman: "podman"}}, nil, nil, "img:1")
 	t.Setenv("BOB_API_KEY", "must-not-appear")
-	args := strings.Join(podmanRunner{cfg: cfg}.gitArgs("acpcode-git-x", store.Project{ID: "p", Path: "/srv/p"}, "/h", gitCommand("/srv/p", "status"), []string{"GIT_INDEX_FILE=/h/i"}), " ")
+	args := strings.Join(podmanRunner{cfg: cfg, rand: rand.Reader}.gitArgs("acpcode-git-x", store.Project{ID: "p", Path: "/srv/p"}, "/h", gitCommand("/srv/p", "status"), []string{"GIT_INDEX_FILE=/h/i"}), " ")
 	for _, want := range []string{"run --rm -i --name acpcode-git-x --pull=never --init --network=none --userns=keep-id:uid=10001,gid=10001 --user 10001:10001", "-v /h:/h -v /srv/p:/srv/p -w /srv/p", "-e GIT_CONFIG_NOSYSTEM=1", "-e GIT_INDEX_FILE=/h/i", "--entrypoint git img:1 --no-pager --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.directory=/srv/p status"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("missing %q in:\n%s", want, args)
@@ -226,7 +227,7 @@ func TestCleanFilterRunsOnlyInsideTheContainer(t *testing.T) {
 	s, p := gitTestServer(t)
 	s.cfg.Runner = config.Runner{Kind: "podman", Podman: podman}
 	withRunner(s.cfg, nil, nil, image)
-	s.runner = podmanRunner{cfg: s.cfg}
+	s.runner = podmanRunner{cfg: s.cfg, rand: rand.Reader}
 	if err := os.Chmod(p.Path, 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +260,7 @@ func TestCleanFilterRunsOnlyInsideTheContainer(t *testing.T) {
 	}
 
 	// Control: the same repo under the host runner runs the filter on the host.
-	h := &Server{runner: hostRunner{cfg: s.cfg}, cfg: s.cfg}
+	h := &Server{runner: hostRunner{cfg: s.cfg, rand: rand.Reader}, rand: rand.Reader, cfg: s.cfg}
 	_, herr := h.runGit(context.Background(), p, nil, nil, "status", "--porcelain=v2", "-z")
 	if !errors.As(herr, new(*gitExitError)) {
 		t.Fatalf("control: the host run should fail on the required filter: %v", herr)
@@ -286,7 +287,7 @@ func fakePodman(t *testing.T, failures int, stderr string, code int) (path, coun
 func podmanGitRun(t *testing.T, failures int, stderr string, code int) (gitResult, error, int) {
 	t.Helper()
 	bin, counter := fakePodman(t, failures, stderr, code)
-	r := podmanRunner{cfg: withRunner(&config.Config{Runner: config.Runner{Kind: "podman", Podman: bin}}, nil, nil, "img:1")}
+	r := podmanRunner{cfg: withRunner(&config.Config{Runner: config.Runner{Kind: "podman", Podman: bin}}, nil, nil, "img:1"), rand: rand.Reader}
 	proj := t.TempDir()
 	res, err := r.exec(context.Background(), store.Project{ID: "p", Path: proj}, filepath.Join(t.TempDir(), "home"), gitCommand(proj, "status"), nil, nil)
 	data, _ := os.ReadFile(counter)

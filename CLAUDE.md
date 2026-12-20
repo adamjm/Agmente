@@ -33,7 +33,7 @@ A "fail" result is a valid outcome. Do not change a test to make it pass.
 - Never read, print or commit secrets. Use environment variables or the Keychain. Tokens go in config only as SHA-256 hashes.
 - Do not skip, delete or loosen a test to get a green check.
 - Standard library first. The gateway has two dependencies, `github.com/coder/websocket` and `modernc.org/sqlite` (D-021, D-023); the Node test suite and Bob probes have one (`ws`). Add another only with a D-n entry.
-- Gateway tests are wire-level: they start the gateway as a process and never import its code. Reason: the same suite checks any implementation (D-021).
+- Gateway wire tests are wire-level: they start the gateway as a process and never import its code (D-021). In-package deterministic simulation tests are the D-133 exception: they use fake I/O and stable `synctest.Test`.
 - Cite the doc page or version for every claim about external behaviour. Mark unverified config keys "verify".
 
 ## When you are blocked

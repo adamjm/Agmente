@@ -12,8 +12,8 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"time"
 
 	"acpcode/gateway/internal/audit"
@@ -33,10 +33,10 @@ type elicitation struct {
 }
 
 // newElicitationID is random, so an id from before a restart cannot match a new elicitation.
-// crypto/rand.Read does not fail on the platforms the gateway runs on, so its error is not read.
-func newElicitationID() string {
+// The reader's error is ignored, as before; production uses crypto/rand.Reader.
+func newElicitationID(r io.Reader) string {
 	var b [12]byte
-	_, _ = rand.Read(b[:])
+	_, _ = r.Read(b[:])
 	return elicitationPrefix + hex.EncodeToString(b[:])
 }
 
@@ -45,7 +45,7 @@ func (s *Server) addElicitation(a *projectAgent, proc *agentProcess, agentID *js
 	e := &elicitation{agent: a, proc: proc, agentID: agentID, session: sessionID}
 	s.permMu.Lock()
 	defer s.permMu.Unlock()
-	e.id = newElicitationID()
+	e.id = newElicitationID(s.rand)
 	s.elics[e.id] = e
 	e.timer = time.AfterFunc(s.approvalTimeout(), func() { s.timeoutElicitation(e.id) })
 	return e.id

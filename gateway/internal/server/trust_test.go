@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ func readTrust(t *testing.T, path string) map[string]any {
 
 func TestPrepareHomeTrustsTheProjectPath(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "homes", "0123456789ab")
-	if err := prepareHome(home, "/srv/projects/p"); err != nil {
+	if err := prepareHome(home, "/srv/projects/p", rand.Reader); err != nil {
 		t.Fatal(err)
 	}
 	trust := filepath.Join(home, ".bob", "trustedFolders.json")
@@ -59,7 +60,7 @@ func TestTrustFileKeepsOtherEntriesAndKeys(t *testing.T) {
 	if err := os.WriteFile(trust, []byte(existing), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := addTrustEntry(trust, "/srv/projects/p"); err != nil {
+	if err := addTrustEntry(trust, "/srv/projects/p", rand.Reader); err != nil {
 		t.Fatal(err)
 	}
 	doc := readTrust(t, trust)
@@ -90,7 +91,7 @@ func TestTrustFileRefusesAShapeItCannotKeep(t *testing.T) {
 		if err := os.WriteFile(trust, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := addTrustEntry(trust, "/srv/p")
+		err := addTrustEntry(trust, "/srv/p", rand.Reader)
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		}

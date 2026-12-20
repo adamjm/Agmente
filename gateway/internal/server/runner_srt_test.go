@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -49,11 +50,11 @@ func newSRTFixture(t *testing.T, srt string) srtFixture {
 	}, []string{"bob", "acp", "--accept-license"}, []string{"PATH", "HOME", "BOB_API_KEY"}, "")
 	cfg.Runners[0].AllowedDomains = []string{"api.example.com", "*.cdn.example.com:443"}
 	p := store.Project{ID: "0123456789ab", Path: proj}
-	return srtFixture{cfg: cfg, runner: &srtRunner{cfg: cfg}, project: p, home: filepath.Join(state, "homes", p.ID), state: state}
+	return srtFixture{cfg: cfg, runner: &srtRunner{cfg: cfg, rand: rand.Reader}, project: p, home: filepath.Join(state, "homes", p.ID), state: state}
 }
 
 func TestSRTRunnerIsChosenByKind(t *testing.T) {
-	if _, ok := newRunner(&config.Config{Runner: config.Runner{Kind: "srt"}}).(*srtRunner); !ok {
+	if _, ok := newRunner(&config.Config{Runner: config.Runner{Kind: "srt"}}, rand.Reader).(*srtRunner); !ok {
 		t.Fatal("kind srt did not give the srt runner")
 	}
 }
