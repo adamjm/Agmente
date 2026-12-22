@@ -35,28 +35,17 @@ struct CodexSessionDetailView: View {
 #if os(iOS)
         let uiFont = UIFont.preferredFont(forTextStyle: .body)
         let sizingTextView = makeSizingTextView(font: uiFont)
-        let baseHeight = uiFont.lineHeight + sizingTextView.textContainerInset.top + sizingTextView.textContainerInset.bottom
-
-        guard textEditorWidth > 0 else {
-            return min(110, ceil(baseHeight))
-        }
-
-        sizingTextView.text = sessionViewModel.promptText.isEmpty ? " " : sessionViewModel.promptText
-        let size = sizingTextView.sizeThatFits(CGSize(width: textEditorWidth, height: .greatestFiniteMagnitude))
-        return min(110, ceil(max(baseHeight, size.height)))
+        return PromptComposerTextFieldHeight.iOS(
+            text: sessionViewModel.promptText,
+            width: textEditorWidth,
+            font: uiFont,
+            inset: sizingTextView.textContainerInset
+        )
 #else
-        let lineHeight: CGFloat = 22
-        let verticalPadding: CGFloat = 14
-        let explicitLines = sessionViewModel.promptText.isEmpty
-            ? [""]
-            : sessionViewModel.promptText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let charsPerLine = max(14, Int((textEditorWidth - 20) / 8))
-        let visualLineCount = explicitLines.reduce(0) { count, line in
-            let wrappedLines = max(1, Int(ceil(Double(max(1, line.count)) / Double(charsPerLine))))
-            return count + wrappedLines
-        }
-        let estimatedHeight = CGFloat(visualLineCount) * lineHeight + verticalPadding
-        return min(110, max(36, ceil(estimatedHeight)))
+        return PromptComposerTextFieldHeight.fallback(
+            text: sessionViewModel.promptText,
+            width: textEditorWidth
+        )
 #endif
     }
 
@@ -545,7 +534,7 @@ private extension CodexSessionDetailView {
                             sendPrompt()
                         }
                     )
-                        .frame(minHeight: 36, maxHeight: textEditorHeight)
+                        .frame(height: textEditorHeight)
                         .background(
                             GeometryReader { geo in
                                 Color.clear
@@ -1085,12 +1074,7 @@ private extension CodexSessionDetailView {
     @ViewBuilder
     func thoughtGroupCard(_ group: ThoughtGroup, isStreaming: Bool) -> some View {
         let thoughtId = group.id
-        let containsToolCall = group.blocks.contains { block in
-            if case .toolCall = block { return true }
-            return false
-        }
-        let autoExpanded = isStreaming
-        let isExpanded = autoExpanded || expandedThoughts.contains(thoughtId)
+        let isExpanded = expandedThoughts.contains(thoughtId)
         return VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -1134,15 +1118,6 @@ private extension CodexSessionDetailView {
                                 .opacity(0.2)
                         }
                     }
-                }
-            }
-        }
-        .onChange(of: isStreaming) { isStreaming in
-            if !isStreaming {
-                if containsToolCall {
-                    expandedThoughts.insert(thoughtId)
-                } else {
-                    expandedThoughts.remove(thoughtId)
                 }
             }
         }

@@ -1,5 +1,40 @@
 import SwiftUI
 
+enum PromptComposerTextFieldHeight {
+    #if os(iOS)
+    static func iOS(text: String, width: CGFloat, font: UIFont, inset: UIEdgeInsets) -> CGFloat {
+        let baseHeight = font.lineHeight + inset.top + inset.bottom
+        let maximumHeight = 7 * font.lineHeight + inset.top + inset.bottom
+        guard width > 0 else {
+            return max(36, min(maximumHeight, ceil(baseHeight)))
+        }
+
+        let textView = UITextView()
+        textView.font = font
+        textView.isScrollEnabled = false
+        textView.text = text.isEmpty ? " " : text
+        let size = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return max(36, min(maximumHeight, ceil(max(baseHeight, size.height))))
+    }
+    #endif
+
+    static func fallback(text: String, width: CGFloat) -> CGFloat {
+        let lineHeight: CGFloat = 22
+        let verticalPadding: CGFloat = 14
+        let maximumHeight = 7 * lineHeight + verticalPadding
+        let explicitLines = text.isEmpty
+            ? [""]
+            : text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let charsPerLine = max(14, Int((width - 20) / 8))
+        let visualLineCount = explicitLines.reduce(0) { count, line in
+            let wrappedLines = max(1, Int(ceil(Double(max(1, line.count)) / Double(charsPerLine))))
+            return count + wrappedLines
+        }
+        let estimatedHeight = CGFloat(visualLineCount) * lineHeight + verticalPadding
+        return max(36, min(maximumHeight, ceil(estimatedHeight)))
+    }
+}
+
 /// The prompt composer's text field, shared by the ACP and Codex session views.
 ///
 /// On iOS and macOS it is a native text view, so a hardware-keyboard Return can send the prompt while

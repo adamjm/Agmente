@@ -263,7 +263,7 @@ final class HighPerformanceChatListView: UIView {
     }
 
     private func isThoughtExpanded(for entry: ChatEntry) -> Bool {
-        entry.isStreaming || expandedThoughtEntryIds.contains(entry.id)
+        expandedThoughtEntryIds.contains(entry.id)
     }
 
     private func pruneExpandedThoughtState(using entries: [ChatEntry]) {
@@ -327,7 +327,6 @@ final class HighPerformanceChatListView: UIView {
         guard let entry = rawEntries.first(where: { $0.id == entryId && $0.kind == .assistantThought }) else {
             return
         }
-        guard !entry.isStreaming else { return }
 
         if expandedThoughtEntryIds.contains(entryId) {
             expandedThoughtEntryIds.remove(entryId)

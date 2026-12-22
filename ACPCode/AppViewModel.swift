@@ -2596,6 +2596,29 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             }
             if request.method == "session/request_permission" {
                 sessionViewModel?.handlePermissionRequest(request)
+                Task { @MainActor in
+                    guard let server = selectedServerViewModel, !server.isGatewayServer,
+                          let serverId = selectedServerId,
+                          let parsed = ACPPermissionRequestParser.parse(params: request.params) else { return }
+                    let approvalId: String
+                    switch request.id {
+                    case .string(let value):
+                        approvalId = value
+                    case .number(let value):
+                        approvalId = String(value)
+                    case .null:
+                        approvalId = UUID().uuidString
+                    }
+                    await ApprovalLocalNotifier.shared.sessionApprovalArrived(
+                        approvalId: approvalId,
+                        sessionId: parsed.sessionId ?? self.sessionId,
+                        serverId: serverId,
+                        projectName: server.name,
+                        title: parsed.toolCallTitle,
+                        kind: parsed.toolCallKind,
+                        appIsActive: ApprovalLocalNotifier.appIsActive
+                    )
+                }
             } else if request.method == "fs/read_text_file" {
                 sessionViewModel?.handleFSReadRequest(request)
             } else if request.method == "fs/write_text_file" {

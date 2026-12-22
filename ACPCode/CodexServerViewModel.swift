@@ -3674,6 +3674,25 @@ final class CodexServerViewModel: ObservableObject, Identifiable, ServerViewMode
         )
 
         appendClosure("Codex approval requested: \(request.method) (awaiting user)")
+        Task { @MainActor in
+            guard !sessionId.isEmpty else { return }
+            let approvalId: String
+            switch request.id {
+            case .string(let value):
+                approvalId = value
+            case .int(let value):
+                approvalId = String(value)
+            }
+            await ApprovalLocalNotifier.shared.sessionApprovalArrived(
+                approvalId: approvalId,
+                sessionId: sessionId,
+                serverId: id,
+                projectName: name,
+                title: displayTitle,
+                kind: displayKind,
+                appIsActive: ApprovalLocalNotifier.appIsActive
+            )
+        }
     }
 
     // MARK: - Parsing Helpers
@@ -4185,6 +4204,15 @@ extension CodexServerViewModel: ACPSessionEventDelegate {
 
     func sessionDidReceiveStopReason(_ reason: String, serverId: UUID, sessionId: String) {
         appendClosure("Turn stopReason: \(reason)")
+        guard reason == "turn_completed" else { return }
+        Task { @MainActor in
+            await ApprovalLocalNotifier.shared.sessionCompleted(
+                sessionId: sessionId,
+                serverId: serverId,
+                projectName: name,
+                appIsActive: ApprovalLocalNotifier.appIsActive
+            )
+        }
     }
 
     func sessionLoadDidComplete(serverId: UUID, sessionId: String) {

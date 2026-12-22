@@ -145,7 +145,16 @@ final class ToolCallRowView: BaseRowView {
     private let subtitleLabel = UILabel()
     private let resultIcon = UIImageView()
     private let resultLabel = UILabel()
-    private let outputLabel = UILabel()
+    private let outputTextView: UITextView = {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        return view
+    }()
     private let leadingIcon = UIImageView()
     private let trailingStatusIcon = UIImageView()
     private let trailingStatusSpinner = UIActivityIndicatorView(style: .medium)
@@ -175,9 +184,8 @@ final class ToolCallRowView: BaseRowView {
         resultLabel.font = Style.titleFont
         resultLabel.textColor = Style.approveForeground
 
-        outputLabel.numberOfLines = 5
-        outputLabel.font = Style.detailFont
-        outputLabel.textColor = Style.detailColor
+        outputTextView.font = Style.detailFont
+        outputTextView.textColor = Style.detailColor
 
         leadingIcon.tintColor = Style.hammerColor
         trailingStatusIcon.tintColor = .secondaryLabel
@@ -195,7 +203,7 @@ final class ToolCallRowView: BaseRowView {
         card.addSubview(subtitleLabel)
         card.addSubview(resultIcon)
         card.addSubview(resultLabel)
-        card.addSubview(outputLabel)
+        card.addSubview(outputTextView)
         card.addSubview(buttonStack)
     }
 
@@ -245,13 +253,13 @@ final class ToolCallRowView: BaseRowView {
         subtitleLabel.text = details.joined(separator: "\n")
 
         if let output = payload.output?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty {
-            outputLabel.text = output.truncatedToolOutput(maxLines: 6, maxChars: 1200)
-            outputLabel.isHidden = false
+            outputTextView.text = output.truncatedToolOutput(maxLines: 6, maxChars: 1200)
+            outputTextView.isHidden = false
             resultIcon.isHidden = true
             resultLabel.isHidden = true
         } else {
-            outputLabel.text = nil
-            outputLabel.isHidden = true
+            outputTextView.text = nil
+            outputTextView.isHidden = true
             resultIcon.isHidden = true
             resultLabel.isHidden = true
         }
@@ -282,7 +290,7 @@ final class ToolCallRowView: BaseRowView {
             subtitleLabel.frame = .zero
             resultIcon.frame = .zero
             resultLabel.frame = .zero
-            outputLabel.frame = .zero
+            outputTextView.frame = .zero
             buttonStack.frame = .zero
             return
         }
@@ -305,7 +313,7 @@ final class ToolCallRowView: BaseRowView {
         let titleHeight = max(measuredTitleHeight, ceil(titleLabel.font.lineHeight))
         let subtitleText = subtitleLabel.text ?? ""
         let hasSubtitle = !subtitleText.isEmpty
-        let hasOutput = !outputLabel.isHidden
+        let hasOutput = !outputTextView.isHidden
         let hasButtons = !buttonStack.arrangedSubviews.isEmpty
         let hasSupplementaryContent = hasSubtitle || hasOutput || hasButtons
         let isCompact = payload?.usesCompactStyle == true
@@ -346,16 +354,16 @@ final class ToolCallRowView: BaseRowView {
             subtitleLabel.frame = .zero
         }
 
-        if !outputLabel.isHidden {
+        if !outputTextView.isHidden {
             resultIcon.frame = .zero
             resultLabel.frame = .zero
-            let outputHeight = ceil(outputLabel.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height)
-            outputLabel.frame = CGRect(x: inset, y: currentY, width: availableWidth, height: outputHeight)
-            currentY = outputLabel.frame.maxY + 10
+            let outputHeight = ceil(outputTextView.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height)
+            outputTextView.frame = CGRect(x: inset, y: currentY, width: availableWidth, height: outputHeight)
+            currentY = outputTextView.frame.maxY + 10
         } else {
             resultIcon.frame = .zero
             resultLabel.frame = .zero
-            outputLabel.frame = .zero
+            outputTextView.frame = .zero
         }
 
         let buttonHeight = measuredButtonStackHeight()
@@ -368,7 +376,7 @@ final class ToolCallRowView: BaseRowView {
         let contentBottom = max(
             titleLabel.frame.maxY,
             subtitleLabel.frame.maxY,
-            outputLabel.frame.maxY,
+            outputTextView.frame.maxY,
             buttonStack.frame.maxY
         )
         let bottomInset = Self.bottomInset(for: payload)

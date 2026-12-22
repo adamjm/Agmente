@@ -178,5 +178,39 @@ struct MessageCopyTests {
         // A fresh row shows nothing (an empty rendered text), so it has nothing to copy.
         #expect(MessageCopy.hasText(row.copyController.text) == false)
     }
+    @MainActor
+    @Test func toolOutputSupportsNativePartialSelection() {
+        let segment = AssistantSegment(
+            kind: .toolCall,
+            text: "run",
+            toolCall: ToolCallDisplay(
+                toolCallId: "call-1",
+                title: "run",
+                kind: "execute",
+                status: "completed",
+                output: "first line\nsecond line"
+            )
+        )
+        let entry = ChatEntry.toolCall(messageId: UUID(), segment: segment, isStreaming: false)
+        let row = ToolCallRowView(frame: CGRect(x: 0, y: 0, width: 320, height: 120))
+        row.configure(
+            payload: ToolCallRowView.Payload(entry: entry),
+            onACPPermission: { _, _ in },
+            onJSONRPCPermission: { _, _ in },
+            onApprove: { _, _ in },
+            onDecline: { _ in }
+        )
+        var stack: [UIView] = [row]
+        var textViews: [UITextView] = []
+        while let view = stack.popLast() {
+            if let textView = view as? UITextView { textViews.append(textView) }
+            stack.append(contentsOf: view.subviews)
+        }
+        #expect(textViews.count == 1)
+        #expect(textViews[0].isSelectable)
+        #expect(!textViews[0].isEditable)
+        #expect(textViews[0].text == "first line\nsecond line")
+    }
+
 }
 #endif

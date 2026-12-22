@@ -100,7 +100,62 @@ final class ApprovalLocalNotifier: ApprovalNotificationRemoving {
             content: content,
             trigger: nil
         )
-        posted.insert(approval.approvalId)
+        do {
+            try await center.add(request)
+            posted.insert(approval.approvalId)
+        } catch {
+            // Do not mark a failed add as posted; a later explicit arrival can retry it.
+        }
+    }
+
+    /// Posts a local alert for an approval that did not arrive through the gateway inbox.
+    func sessionApprovalArrived(
+        approvalId: String,
+        sessionId: String,
+        serverId: UUID,
+        projectName: String,
+        title: String,
+        kind: String?,
+        appIsActive: Bool
+    ) async {
+        guard !approvalId.isEmpty, !sessionId.isEmpty else { return }
+        var fields: [String: ACP.Value] = ["title": .string(title)]
+        if let kind { fields["kind"] = .string(kind) }
+        let approval = GatewayApproval(
+            approvalId: approvalId,
+            sessionId: sessionId,
+            projectId: "",
+            toolCall: .object(fields),
+            options: [],
+            since: ""
+        )
+        await approvalArrived(approval, serverId: serverId, projectName: projectName, appIsActive: appIsActive)
+    }
+
+    /// Posts a generic completion alert for a direct server stop. No agent output is included.
+    func sessionCompleted(sessionId: String, serverId: UUID, projectName: String, appIsActive: Bool) async {
+        guard !sessionId.isEmpty else { return }
+        let authorized = await center.isAuthorized()
+        guard shouldPostLocalApprovalNotification(
+            appIsActive: appIsActive,
+            remotePushRegistered: RemotePushRegistry.isRegistered(serverId: serverId),
+            notificationsAuthorized: authorized
+        ) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = projectName
+        content.body = "Turn finished"
+        content.sound = .default
+        content.threadIdentifier = sessionId
+        content.userInfo = [
+            "sessionId": sessionId,
+            "url": DeepLink.session(serverId: serverId, sessionId: sessionId).url.absoluteString,
+        ]
+        let request = UNNotificationRequest(
+            identifier: "session-completed.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
         try? await center.add(request)
     }
 

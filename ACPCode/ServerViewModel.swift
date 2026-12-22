@@ -1693,6 +1693,15 @@ extension ServerViewModel: ACPSessionEventDelegate {
     func sessionDidReceiveStopReason(_ reason: String, serverId: UUID, sessionId: String) {
         // Log stop reason for user visibility
         appendClosure("Prompt stopReason: \(reason)")
+        guard reason == "end_turn" else { return }
+        Task { @MainActor in
+            await ApprovalLocalNotifier.shared.sessionCompleted(
+                sessionId: sessionId,
+                serverId: serverId,
+                projectName: name,
+                appIsActive: ApprovalLocalNotifier.appIsActive
+            )
+        }
     }
 
     func sessionLoadDidComplete(serverId: UUID, sessionId: String) {

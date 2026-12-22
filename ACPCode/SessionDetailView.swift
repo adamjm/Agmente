@@ -43,28 +43,17 @@ struct SessionDetailView: View {
 #if os(iOS)
         let uiFont = UIFont.preferredFont(forTextStyle: .body)
         let sizingTextView = makeSizingTextView(font: uiFont)
-        let baseHeight = uiFont.lineHeight + sizingTextView.textContainerInset.top + sizingTextView.textContainerInset.bottom
-
-        guard textEditorWidth > 0 else {
-            return min(110, ceil(baseHeight))
-        }
-
-        sizingTextView.text = sessionViewModel.promptText.isEmpty ? " " : sessionViewModel.promptText
-        let size = sizingTextView.sizeThatFits(CGSize(width: textEditorWidth, height: .greatestFiniteMagnitude))
-        return min(110, ceil(max(baseHeight, size.height)))
+        return PromptComposerTextFieldHeight.iOS(
+            text: sessionViewModel.promptText,
+            width: textEditorWidth,
+            font: uiFont,
+            inset: sizingTextView.textContainerInset
+        )
 #else
-        let lineHeight: CGFloat = 22
-        let verticalPadding: CGFloat = 14
-        let explicitLines = sessionViewModel.promptText.isEmpty
-            ? [""]
-            : sessionViewModel.promptText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let charsPerLine = max(14, Int((textEditorWidth - 20) / 8))
-        let visualLineCount = explicitLines.reduce(0) { count, line in
-            let wrappedLines = max(1, Int(ceil(Double(max(1, line.count)) / Double(charsPerLine))))
-            return count + wrappedLines
-        }
-        let estimatedHeight = CGFloat(visualLineCount) * lineHeight + verticalPadding
-        return min(110, max(36, ceil(estimatedHeight)))
+        return PromptComposerTextFieldHeight.fallback(
+            text: sessionViewModel.promptText,
+            width: textEditorWidth
+        )
 #endif
     }
 
@@ -620,7 +609,7 @@ private extension SessionDetailView {
                         canSend: canSendPrompt,
                         onSend: composerActions.send
                     )
-                        .frame(minHeight: 36, maxHeight: textEditorHeight)
+                        .frame(height: textEditorHeight)
                         .background(
                             GeometryReader { geo in
                                 Color.clear
@@ -1424,35 +1413,36 @@ private extension SessionDetailView {
     }
 
     func thoughtBubble(text: String, isStreaming: Bool, isExpanded: Bool, toggle: @escaping () -> Void) -> some View {
-        let lineCount = text.components(separatedBy: "\n").count
-        let shouldTruncate = text.count > 240 || lineCount > 5
+        return VStack(alignment: .leading, spacing: 4) {
+            Button(action: toggle) {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "brain")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 1)
 
-        return HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "brain")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 1)
+                    Text("Thinking")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 4) {
-                MarkdownText(content: text, font: .caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(isExpanded || !shouldTruncate ? nil : 6)
+                    Spacer()
 
-                if shouldTruncate {
-                    Button(action: toggle) {
-                        Text(isExpanded ? "Show less" : "Show more")
-                            .font(.caption.bold())
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if isStreaming {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .scaleEffect(0.6)
                     }
-                    .buttonStyle(.borderless)
                 }
             }
+            .buttonStyle(.borderless)
 
-            Spacer()
-
-            if isStreaming {
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .scaleEffect(0.6)
+            if isExpanded {
+                MarkdownText(content: text, font: .caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

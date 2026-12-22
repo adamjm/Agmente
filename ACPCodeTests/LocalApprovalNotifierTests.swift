@@ -142,6 +142,69 @@ final class LocalApprovalNotifierTests: XCTestCase {
         RemotePushRegistry.record(.skippedNotAllowed, serverId: other)
         XCTAssertFalse(RemotePushRegistry.isRegistered(serverId: other))
     }
+    // MARK: - Direct session notifications
+
+    func testDirectApprovalUsesTheExistingSummaryAndSessionLink() async {
+        RecordingRegistryReset.reset([server])
+        let center = FakeApprovalNotificationCenter()
+        let notifier = ApprovalLocalNotifier(center: center)
+        await notifier.sessionApprovalArrived(
+            approvalId: "direct-1",
+            sessionId: "sess-direct",
+            serverId: server,
+            projectName: "Direct",
+            title: "npm test",
+            kind: "execute",
+            appIsActive: false
+        )
+        XCTAssertEqual(center.added.count, 1)
+        let request = center.added[0]
+        XCTAssertEqual(request.identifier, "approval.direct-1")
+        XCTAssertEqual(request.content.title, "Direct")
+        XCTAssertEqual(request.content.body, "Approval needed: Run: npm test")
+        XCTAssertEqual(request.content.userInfo["sessionId"] as? String, "sess-direct")
+    }
+
+    func testCompletionIsGenericAndEachStopGetsItsOwnRequest() async {
+        RecordingRegistryReset.reset([server])
+        let center = FakeApprovalNotificationCenter()
+        let notifier = ApprovalLocalNotifier(center: center)
+        for _ in 0..<2 {
+            await notifier.sessionCompleted(
+                sessionId: "sess-direct",
+                serverId: server,
+                projectName: "Direct",
+                appIsActive: false
+            )
+        }
+        XCTAssertEqual(center.added.count, 2)
+        XCTAssertEqual(center.added.map(\.content.body), ["Turn finished", "Turn finished"])
+        XCTAssertNotEqual(center.added[0].identifier, center.added[1].identifier)
+        XCTAssertTrue(center.added.allSatisfy { $0.content.userInfo["sessionId"] as? String == "sess-direct" })
+    }
+
+    func testDirectNotificationsRemainBackgroundOnly() async {
+        RecordingRegistryReset.reset([server])
+        let center = FakeApprovalNotificationCenter()
+        let notifier = ApprovalLocalNotifier(center: center)
+        await notifier.sessionApprovalArrived(
+            approvalId: "direct-2",
+            sessionId: "sess-direct",
+            serverId: server,
+            projectName: "Direct",
+            title: "npm test",
+            kind: "execute",
+            appIsActive: true
+        )
+        await notifier.sessionCompleted(
+            sessionId: "sess-direct",
+            serverId: server,
+            projectName: "Direct",
+            appIsActive: true
+        )
+        XCTAssertTrue(center.added.isEmpty)
+    }
+
 }
 
 /// Clears the registry between tests (it is process-wide).
