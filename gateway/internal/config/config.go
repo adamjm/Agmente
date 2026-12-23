@@ -137,6 +137,8 @@ type Config struct {
 	Connector Connector
 	// GitHosts are the hosts a git remote and a git credential may name (D-105). Default github.com.
 	GitHosts []string
+	// Productivity is the productivity area block; nil when absent (the area is off).
+	Productivity *Productivity
 }
 
 // limitKeys in the order of DEFAULT_LIMITS (SPEC NFR-3, NFR-4, NFR-5).
@@ -393,6 +395,16 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 
 	gitHosts := validateGit(raw.Get("git"), add)
 
+	prodCfg, prodErrs := validateProductivity(raw.Get("productivity"), productivityCheck{
+		runner:        runner,
+		runners:       agents.runners(),
+		roots:         roots,
+		stateDir:      stateDir,
+		listenPort:    port,
+		connectorPort: connectorCfg.Port,
+	})
+	errs = append(errs, prodErrs...)
+
 	if len(errs) > 0 {
 		return nil, &Error{errs}
 	}
@@ -411,6 +423,7 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 		SecretsIgnored: secretsIgnored,
 		Connector:      connectorCfg,
 		GitHosts:       gitHosts,
+		Productivity:   prodCfg,
 		Roots:          roots,
 		StateDir:       filepath.Clean(stateDir),
 		Limits: Limits{

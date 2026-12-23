@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"acpcode/gateway/internal/audit"
+	"acpcode/gateway/internal/config"
 	"acpcode/gateway/internal/jsonv"
 	"acpcode/gateway/internal/push"
 	"acpcode/gateway/internal/store"
@@ -35,6 +36,12 @@ type permission struct {
 	options  *jsonv.Value
 	since    string
 	timer    *time.Timer
+	// decide is set for a held proxy call (proxy_hold.go), which has no agent request to answer.
+	// The owner's answer goes here as approved or not; nothing is written to an agent.
+	decide chan bool
+	// announced is closed once a held call's request is in the session's log, so that its
+	// approval_answered can never come before it. Nil for an agent request.
+	announced chan struct{}
 }
 
 // initApprovals runs at startup: approvals from before the restart can no longer be answered,
@@ -69,21 +76,40 @@ func (s *Server) openPermission(a *projectAgent, proc *agentProcess, agentID *js
 		toolCall: params.Get("toolCall"), options: params.Get("options"),
 		since: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 	}
+	p.id = s.nextPermID()
+	s.register(p, s.approvalTimeout())
+	return p
+}
+
+// nextPermID returns the next gateway id for an approval (acpcode-perm-<n>).
+func (s *Server) nextPermID() string {
 	s.permMu.Lock()
+	defer s.permMu.Unlock()
 	s.permSeq++
-	p.id = "acpcode-perm-" + strconv.FormatInt(s.permSeq, 10)
+	return "acpcode-perm-" + strconv.FormatInt(s.permSeq, 10)
+}
+
+// register opens an approval whose id, toolCall, options, session and since are set: it starts the
+// timeout and stores the row. An agent request has an agentID; a held call has none. The error is
+// that the row was not stored; the approval is open all the same.
+func (s *Server) register(p *permission, timeout time.Duration) error {
+	s.permMu.Lock()
 	s.perms[p.id] = p
-	p.timer = time.AfterFunc(s.approvalTimeout(), func() { s.timeoutPermission(p.id) })
+	p.timer = time.AfterFunc(timeout, func() { s.timeoutPermission(p.id) })
 	s.permMu.Unlock()
 
+	agentRequest := ""
+	if p.agentID != nil {
+		agentRequest = string(p.agentID.Marshal())
+	}
 	err := s.store.InsertApproval(context.Background(), store.Approval{
-		ID: p.id, SessionID: sessionID, AgentRequestID: string(agentID.Marshal()),
+		ID: p.id, SessionID: p.session, AgentRequestID: agentRequest,
 		ToolCall: string(orNull(p.toolCall).Marshal()), Options: string(orNull(p.options).Marshal()), Since: p.since,
 	})
-	if err != nil {
-		s.audit.Log("store_error", a.fields(audit.Fields{Reason: "insert_approval"}))
+	if err != nil && p.agent != nil {
+		s.audit.Log("store_error", p.agent.fields(audit.Fields{Reason: "insert_approval"}))
 	}
-	return p
+	return err
 }
 
 // approvalSummary is the short text the approval push shows: the tool call's title with a verb for
@@ -121,14 +147,50 @@ func (s *Server) takePermission(id, by string) *permission {
 // the session, so subscribers can close the request. reply is the whole JSON-RPC response with the
 // gateway id; it is rewritten to the agent's id.
 func (s *Server) resolve(p *permission, reply *jsonv.Value, by string) {
-	reply.Obj["id"] = p.agentID
-	_, _ = p.agent.write(p.proc, append(reply.Marshal(), '\n'))
 	outcome := reply.Get("result").Get("outcome")
+	if p.decide != nil {
+		s.decideHeld(p, outcome)
+	} else {
+		reply.Obj["id"] = p.agentID
+		_, _ = p.agent.write(p.proc, append(reply.Marshal(), '\n'))
+	}
 	s.finish(p, by, outcome)
+}
+
+// decideHeld tells a held proxy call whether it was approved. Only the allow_once option of a held
+// call approves it; any other outcome, a missing one included, does not (D-141). The send never
+// blocks: the channel holds one answer and a take happens once.
+func (s *Server) decideHeld(p *permission, outcome *jsonv.Value) {
+	approved := false
+	if outcome != nil {
+		kind, _ := outcome.Get("outcome").StringValue()
+		option, _ := outcome.Get("optionId").StringValue()
+		approved = kind == "selected" && option == heldAllowOption
+	}
+	select {
+	case p.decide <- approved:
+	default:
+	}
+}
+
+// heldScopeRefusal refuses an answer to a held call from a token that is not full scope. It is
+// checked before the approval is taken, so the approval stays open for the owner.
+func (s *Server) heldScopeRefusal(id string, who audit.Who, method string) *rpcError {
+	s.permMu.Lock()
+	p := s.perms[id]
+	s.permMu.Unlock()
+	if p == nil || p.decide == nil || who.Scope == config.ScopeFull {
+		return nil
+	}
+	s.audit.Log("workspace_refused", with(who, audit.Fields{Method: method, Reason: "scope"}))
+	return forbidden(method)
 }
 
 // finish records a closed approval. outcome is nil when the agent got no answer (it exited).
 func (s *Server) finish(p *permission, by string, outcome *jsonv.Value) {
+	if p.announced != nil {
+		<-p.announced
+	}
 	if err := s.store.AnswerApproval(context.Background(), p.id, by, string(orNull(outcome).Marshal())); err != nil {
 		s.audit.Log("store_error", p.agent.fields(audit.Fields{Reason: "answer_approval"}))
 	} else {
@@ -226,6 +288,9 @@ func (s *Server) dropPermissions(proc *agentProcess) {
 	}
 	s.permMu.Unlock()
 	for _, p := range dropped {
+		if p.decide != nil {
+			s.decideHeld(p, nil) // a held call is not approved once its agent has gone
+		}
 		s.finish(p, "agent_exit", nil)
 	}
 }
@@ -263,6 +328,10 @@ func answeredBy(who audit.Who) string { return who.Identity + "/" + who.Device }
 // the phone gets `_acpcode/notice` saying why.
 func (s *Server) answerPermission(c *client, msg, id *jsonv.Value) {
 	key, _ := id.StringValue()
+	if s.heldScopeRefusal(key, c.who, "response") != nil {
+		s.audit.Log("response_dropped", with(c.who, audit.Fields{}))
+		return
+	}
 	p := s.takePermission(key, answeredBy(c.who))
 	if p == nil {
 		s.audit.Log("response_dropped", with(c.who, audit.Fields{}))
@@ -302,6 +371,9 @@ func (s *Server) answerApproval(ctx context.Context, who audit.Who, params *json
 			return nil, &rpcError{Code: rpcAnsweredElsewhere, Message: reason}
 		}
 		return nil, invalidParams("unknown approval")
+	}
+	if rerr := s.heldScopeRefusal(id, who, "_acpcode/approvals/answer"); rerr != nil {
+		return nil, rerr
 	}
 	outcome := cancelled()
 	if hasOption {

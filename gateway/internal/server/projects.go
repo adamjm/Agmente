@@ -45,7 +45,10 @@ func invalidParams(format string, args ...any) *rpcError {
 
 // projectJSON is a project as the phone sees it (SPEC 6.2).
 type projectJSON struct {
-	ID          string  `json:"id"`
+	ID string `json:"id"`
+	// Kind is "productivity" for the one workspace of the productivity area, and left out for every
+	// other project (plan 5.1).
+	Kind        string  `json:"kind,omitempty"`
 	Name        string  `json:"name"`
 	Path        string  `json:"path"`
 	DefaultMode *string `json:"defaultMode"`
@@ -66,6 +69,9 @@ type projectJSON struct {
 
 func toProjectJSON(p store.Project) projectJSON {
 	out := projectJSON{ID: p.ID, Name: p.Name, Path: p.Path, DenyPaths: p.DenyPaths, WatchSkip: p.WatchSkip, Runner: p.Runner, AutoApprove: p.AutoApprove, ParentID: p.ParentID, Branch: p.Branch}
+	if p.Kind == store.KindProductivity {
+		out.Kind = store.KindProductivity
+	}
 	if p.DefaultMode != "" {
 		mode := p.DefaultMode
 		out.DefaultMode = &mode
@@ -79,6 +85,9 @@ const maxProjectName = 100
 
 // handleExtension answers one `_acpcode/*` request. It returns the result to send, or an error.
 func (s *Server) handleExtension(ctx context.Context, who audit.Who, method string, params *jsonv.Value) (any, *rpcError) {
+	if rerr := s.workspaceExtensionRefusal(ctx, who, method, params); rerr != nil {
+		return nil, rerr // before any handler below writes (workspace.go)
+	}
 	if result, rerr, handled := s.serveMCPConfig(ctx, who, method, params); handled {
 		return result, rerr
 	}
@@ -88,15 +97,28 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 	if result, rerr, handled := s.serveUploads(ctx, who, method, params); handled {
 		return result, rerr
 	}
+	if result, rerr, handled := s.serveProductivity(ctx, who, method, params); handled {
+		return result, rerr
+	}
 	switch method {
 	case "_acpcode/projects/list":
 		projects, err := s.store.Projects(ctx)
 		if err != nil {
 			return nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"}
 		}
-		s.watchProjectStates(ctx, who.Conn, "") // C2: this socket is told the agent state of the projects it lists
+		// Only a full token sees the workspace, its folder or its agent state (D-142, FR-59).
+		full := who.Scope == config.ScopeFull
+		if full {
+			s.watchProjectStates(ctx, who.Conn, "") // C2: this socket is told the agent state of the projects it lists
+		}
 		out := make([]projectJSON, 0, len(projects))
 		for _, p := range projects {
+			if !full {
+				if p.Kind == store.KindProductivity {
+					continue
+				}
+				s.watchProjectStates(ctx, who.Conn, p.ID)
+			}
 			out = append(out, toProjectJSON(p))
 		}
 		return map[string]any{"projects": out}, nil
@@ -213,6 +235,15 @@ func (s *Server) createProject(ctx context.Context, params *jsonv.Value) (*store
 		return nil, false, nil, rerr
 	}
 	if createFolder {
+		// The folder about to be made must not lie inside the workspace (D-138). A parent that cannot be
+		// resolved is refused by the folder checks below, so nothing is checked here.
+		if parent, ok := params.Get("path").StringValue(); ok && filepath.IsAbs(parent) {
+			if parentReal, err := realpath(parent); err == nil {
+				if rerr := s.refuseWorkspaceOverlap(ctx, audit.Who{}, filepath.Join(parentReal, name)); rerr != nil {
+					return nil, false, nil, rerr
+				}
+			}
+		}
 		p, gitRes, rerr := s.createFolderProject(ctx, params, name, mode, deny, skip, gitOpts, runner)
 		return p, true, gitRes, rerr
 	}
@@ -231,6 +262,9 @@ func (s *Server) createProject(ctx context.Context, params *jsonv.Value) (*store
 		return nil, false, nil, invalidParams("path is outside the allowed project roots")
 	}
 	if rerr := projectAboveHome(real); rerr != nil {
+		return nil, false, nil, rerr
+	}
+	if rerr := s.refuseWorkspaceOverlap(ctx, audit.Who{}, real); rerr != nil { // nested in or containing the workspace (D-138)
 		return nil, false, nil, rerr
 	}
 	if existing, err := s.store.ProjectByPath(ctx, real); err != nil {

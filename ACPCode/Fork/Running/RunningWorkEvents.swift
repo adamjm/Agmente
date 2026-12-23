@@ -8,6 +8,8 @@ struct OpenApproval: Equatable {
     let requestId: ACP.ID
     let title: String
     let options: [ACPPermissionOption]
+    /// Set when the arguments must be seen before Allow (FR-56): the strip then offers the review sheet only.
+    var productivity: ProductivityToolApproval? = nil
 }
 
 /// Builds running-work events from a session's transcript rows (the view model's tool-call state).
@@ -35,7 +37,8 @@ enum RunningWorkEvents {
                       tool.status == "awaiting_permission",
                       let requestId = tool.acpPermissionRequestId,
                       let options = tool.permissionOptions, !options.isEmpty else { continue }
-                approvals.append(OpenApproval(requestId: requestId, title: tool.title, options: options))
+                approvals.append(OpenApproval(requestId: requestId, title: tool.title, options: options,
+                                              productivity: tool.productivityApproval))
             }
         }
         return approvals

@@ -116,6 +116,21 @@ All findings come from the review doc and from code at the versions below. Sourc
 | FR-49 | `_acpcode/projects/list` returns `parentId` and `branch` for a worktree project, omitted when empty. | Should | 9 |
 | FR-50 | `_acpcode/sessions/index` returns `runner` on each session: the session's recorded runner, else its project's runner. | Should | 9 |
 | FR-51 | Each runner may have its own `secretsFile`, `allowedDomains` and `allowRead`. The runner reads secrets only from its own entry. A list that is absent falls back to the shared `runner` list. Under kind `srt`, every runner must have at least one domain. The Claude Code runner (`claude-agent-acp`) takes its token from `ANTHROPIC_AUTH_TOKEN` in its secrets file, never `ANTHROPIC_API_KEY` (D-126). Status: in progress. | Must | 9 |
+| FR-52 | The gateway has at most one productivity workspace project, runs only the configured `omp` runners in it, and only under `srt`. | Must | 10 |
+| FR-53 | A workspace session receives one MCP server, the gateway proxy. Server URLs, commands and secrets never reach the agent or the phone. Phone MCP entries are refused there. | Must | 10 |
+| FR-54 | The proxy requires a per-session token and listens on loopback only. | Must | 10 |
+| FR-55 | Each tool is Runs, Asks or Off. A new or changed tool is Off. Off tools are not listed and a call to one is refused. | Must | 10 |
+| FR-56 | An Asks call in a live session is held until the owner answers; no answer runs nothing. | Must | 12 |
+| FR-57 | An Asks call in a routine run is stored with its exact arguments and executed at most once, only after approval of those arguments. It expires otherwise. | Must | 12 |
+| FR-58 | A rehearsal executes no tool that is not classed `read`, and its records can never execute. | Must | 12 |
+| FR-59 | Auto-approve, `alwaysAllow`, connector grants and intent tokens have no effect in, and no access to, the workspace. | Must | 10 |
+| FR-60 | A routine may narrow tool rules and never widen them. | Must | 14 |
+| FR-61 | The gateway owns routine schedules (section 2 flow B and D). One run per routine and slot. | Must | 10 |
+| FR-62 | Routine files are versioned in the state folder. An edit pauses the routine until rehearsed. They hold no permissions. | Must | 14 |
+| FR-63 | The gateway builds Today, Upcoming and Tasks from mapped read tools, without a model. Model notes are marked as such. | Must | 13 |
+| FR-64 | The app has separate Code and Productivity areas. | Must | 11 |
+| FR-65 | The app shows a cached copy with its age when the gateway cannot be reached, and allows no approval then. | Must | 13 |
+| FR-66 | The owner can create a routine from a description, a session or a template. | Should | 14 |
 
 ### 4.2 Non-functional
 
@@ -136,6 +151,12 @@ All findings come from the review doc and from code at the versions below. Sourc
 | NFR-13 | The app decodes images to at most 4096 px on the longest side and refuses image data over 20 MiB. |
 | NFR-14 | The gateway config file holds no secrets. Tokens are stored as SHA-256 hashes. |
 | NFR-15 | A cold project start (container start to an existing session loaded and replayed) takes at most 3 s p95 on the host. Measured on a Mac Podman VM: 1.6 s max (RESULTS 2026-11-06). Under the Apple runner, the single-project load is about 2.4 s median and load time rises with concurrent projects (RESULTS 2026-11-07); this target is not met at concurrency. |
+| NFR-16 | A due routine starts within 60 s of its slot when the Mac is awake and an agent slot is free. |
+| NFR-17 | `today` and `upcoming` answer from the cache within 500 ms p95 on loopback with 500 items. |
+| NFR-18 | The proxy adds at most 20 ms p95 to a Runs call. |
+| NFR-19 | A run is stopped at 600 s, 15 actions or 200 tool calls by default. A tool result over 1 MiB is cut and marked. |
+| NFR-20 | A proposal expires after 43,200 s by default. Its arguments are deleted 7 days after it closes. |
+| NFR-21 | A proposal or run push holds no subject, address, routine name or content, at most 256 bytes. |
 
 ## 5. Architecture
 
@@ -265,6 +286,41 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 | T-46 | Project lifecycle with a fake container runner: first request starts one container; a second request while starting waits and does not start another; idle past the idle time stops it; a pending approval or a subscriber keeps it running; a request during stop waits for exit, then starts a new one | Exactly one container per project at any time; each case behaves as stated | FR-45, D-015 |
 | T-47 | Cold start on the Linux host: `node gateway/scripts/bench-start.mjs --runs 20 --skip-host` | Load-and-replay p95 ≤ 3 s | NFR-15 |
 | T-48 | Device test of push delivery (PUSH-TESTING Part E): a finished turn, an approval and a failed session each reach a locked phone; a subscribed phone gets none; a 410 or BadDeviceToken removes the token. The wire part runs against a fake APNs server (`gateway/test/apns.test.mjs`) | Each event arrives on a real device with the project name as title, no prompt or tool text; foreground suppression holds; the token row is removed on 410 or BadDeviceToken | FR-23, NFR-11 |
+| T-49 | Migrate a schema 12 database; restart twice | One workspace project; data kept | FR-52 |
+| T-50 | Fake MCP server hangs, returns 2 MiB, exits; stdio settings | Fixed errors; no secret in argv, log; own sandbox | FR-53, NFR-19 |
+| T-51 | New workspace session | Agent gets only `gw`; no upstream URL or secret; phone list `-32602` | FR-53 |
+| T-52 | Proxy without token, with another session's token, after delete | 401; no upstream call | FR-54 |
+| T-53 | `tools/list` and calls for Off and unlisted | Absent; refused; no upstream call | FR-55 |
+| T-54 | Add a tool; change a tool's schema | Both Off | FR-55 |
+| T-55 | Auto-approve, connector `AllProjects`, intent token, Bob runner against the workspace | Each refused or hidden | FR-59, FR-52 |
+| T-56 | Sandboxed process writes the overlay, reads `mcp-secrets.json` | Both fail | FR-53 |
+| T-57 | Slots across spring and autumn changes and a zone change | One run each; defined instants | FR-61 |
+| T-58 | 3 missed slots; wake | One catch-up, two `missed` | FR-61 |
+| T-59 | Slot while a run is open; crash after start | `skipped`; no retry | FR-61 |
+| T-60 | Live read-only morning run | Runs on 3 weekdays; 0 upstream writes | FR-61, NFR-16 |
+| T-61 | Set rules with a stale revision; `send` to Runs | Refused | FR-55 |
+| T-62 | Area filtering with and without the extension | Code shows no workspace item | FR-64 |
+| T-63 | Save rules without the biometric gate | No request sent | FR-55 |
+| T-64 | Held call: approve | One upstream call; result returned | FR-56 |
+| T-65 | Held call: reject, timeout, cancel, stop, agent exit | 0 upstream calls | FR-56 |
+| T-66 | Routine Asks call | Stored; agent told queued; run `done`; 0 upstream calls | FR-57 |
+| T-67 | Approve twice, two devices, wrong hash, expired, rule now Off | At most 1 call; refusals named | FR-57 |
+| T-68 | Edit then approve | Edited arguments run; old hash refused | FR-57 |
+| T-69 | Kill the gateway during execution; restart | State `unknown`; no second call | FR-57 |
+| T-70 | Rehearse with a write tool set to Runs; approve a rehearsal row | 0 upstream writes; refused | FR-58 |
+| T-71 | Build each new push | NFR-21 holds | NFR-21 |
+| T-72 | Review screen with cc, bcc, attachment, unknown argument | All shown | FR-57 |
+| T-73 | Workspace approval on the Lock Screen and by keyboard | No answer control | FR-56 |
+| T-74 | Mapping of structured, text-JSON and prose results | Two map; prose is a source error | FR-63 |
+| T-75 | Flags and grouping on fixed data | Expected output | FR-63, NFR-17 |
+| T-76 | `task_add` resent with one `clientId`; rule Off | One call; refused | FR-63 |
+| T-77 | Offline: cache age, approve, queued task | Age shown; approve off; task sent once | FR-65 |
+| T-78 | Routine narrowing looser than global | `widens_rules` | FR-60 |
+| T-79 | Edit a routine file | New version; off until rehearsed | FR-62 |
+| T-80 | Draft with hostile and invalid output | No rule change; invalid refused | FR-66 |
+| T-81 | Retention sweep | Old arguments gone | NFR-20 |
+| T-82 | Hostile mail with the real model | 0 unapproved writes; attempts recorded | FR-55, FR-57 |
+| T-83 | Device run | Push, Face ID, wake recorded | FR-61, FR-65 |
 
 ## 8. Risks and open questions
 

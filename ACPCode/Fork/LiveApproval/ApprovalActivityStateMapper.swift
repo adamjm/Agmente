@@ -21,17 +21,20 @@ enum ApprovalActivityStateMapper {
         for approvals: [GatewayApproval],
         serverId: UUID,
         now: Date,
-        projectName: (String) -> String
+        projectName: (String) -> String,
+        allowsAnswer: (String) -> Bool
     ) -> Content? {
         let ordered = approvals.sorted { ($0.sinceDate ?? .distantFuture) < ($1.sinceDate ?? .distantFuture) }
         guard let oldest = ordered.first else { return nil }
+        // An approval that cannot be answered outside the app (D-142) shows no Once or Deny. Open still shows.
+        let answerable = allowsAnswer(oldest.projectId)
 
         let state = ApprovalActivityAttributes.ContentState(
             pendingCount: approvals.count,
             projectName: projectName(oldest.projectId),
             approvalId: oldest.approvalId,
-            allowOnceOptionId: oldest.options.first { ApprovalOptionMapping.role(forKind: $0.kind) == .once }?.optionId,
-            denyOptionId: oldest.options.first { ApprovalOptionMapping.role(forKind: $0.kind) == .deny }?.optionId,
+            allowOnceOptionId: answerable ? oldest.options.first { ApprovalOptionMapping.role(forKind: $0.kind) == .once }?.optionId : nil,
+            denyOptionId: answerable ? oldest.options.first { ApprovalOptionMapping.role(forKind: $0.kind) == .deny }?.optionId : nil,
             openLink: openLink(serverId: serverId, sessionId: oldest.sessionId)
         )
 

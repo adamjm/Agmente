@@ -1,0 +1,180 @@
+import Foundation
+
+// Screen models for the productivity area (docs/design/productivity-area-plan.md, sections 5 and 6).
+// These are app-side shapes. The wire types in ACPClient (tasks 11.2, 13.5, 14.3) are not built yet.
+// Text from mail, calendar or a model is shown as plain text.
+
+struct ProdProposal: Identifiable, Equatable {
+    enum State: String { case pending, executing, executed, failed, unknown, discarded, expired }
+    enum Verb: String { case sendReply = "Send reply", moveEvent = "Move the event", addTasks = "Add 2 tasks", runTool = "Run tool" }
+    struct Argument: Identifiable, Equatable {
+        var key: String
+        var value: String
+        var id: String { key }
+    }
+    struct Source: Equatable {
+        var from: String
+        var time: String
+        var quote: String
+    }
+
+    var id: String
+    var kind: String            // "email", "calendar", "task"
+    var title: String
+    var summary: String
+    var toolName: String
+    var verb: Verb
+    var arguments: [Argument]   // every non-empty argument, in order
+    var argsHash: String
+    var revision: Int = 1
+    var whatRuns: String
+    var expires: Date
+    var source: Source?
+    var state: State = .pending
+    /// The approve button's words when the verb is not enough, such as "Run send_message" for a gateway tool.
+    var approveLabel: String? = nil
+    /// Set when this phone cannot show the whole action. Approve stays off and the text says why.
+    var blockReason: String? = nil
+}
+
+struct ProdEvent: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var start: Date
+    var end: Date
+    var detail: String
+    var people: [String] = []
+    var isAllDay = false
+    var flags: [ProdFlag] = []
+    var isTentative = false
+    var proposalId: String?
+}
+
+enum ProdFlag: String, Equatable {
+    case clash = "Clash"
+    case early = "Early start"
+    case noTimeSetAside = "No time set aside"
+    case missingPreparation = "Missing preparation"
+}
+
+struct ProdTask: Identifiable, Equatable {
+    enum Section: String, CaseIterable { case today = "Today", week = "This week", later = "Later" }
+    var id: String
+    var title: String
+    var note: String = ""
+    var due: Date?
+    var origin: String?
+    var doneAt: Date?
+    var section: Section = .today
+    var flags: [ProdFlag] = []
+}
+
+struct ProdDay: Identifiable, Equatable {
+    var date: Date
+    var events: [ProdEvent]
+    var due: [ProdTask]
+    var routines: [String]
+    var id: Date { date }
+    var count: Int { events.count + due.count }
+}
+
+struct ProdSourceError: Identifiable, Equatable {
+    var source: String
+    var message: String
+    var id: String { source }
+}
+
+struct ProdToday: Equatable {
+    var date: Date
+    var checkedAt: Date
+    var proposals: [ProdProposal]
+    var events: [ProdEvent]
+    var tasks: [ProdTask]
+    var errors: [ProdSourceError] = []
+}
+
+enum ProdRule: String, CaseIterable { case runs = "Runs", asks = "Asks", off = "Off" }
+enum ProdToolClass: String { case read, change, send }
+
+struct ProdTool: Identifiable, Equatable {
+    var name: String
+    var title: String
+    var toolClass: ProdToolClass
+    var rule: ProdRule
+    var isNew = false
+    var isChanged = false
+    /// The server's own description and input schema, shown so the owner can read what they review.
+    var definition: String = ""
+    var schema: String = ""
+    /// The hash and rules revision of the definition on screen. A save sends these and no others.
+    var schemaHash: String = ""
+    var revision: Int = 0
+    var id: String { name }
+}
+
+struct ProdServer: Identifiable, Equatable {
+    var id: String
+    var name: String
+    var isReachable = true
+    var unreachableSince: Date?
+    var tools: [ProdTool]
+    var usedByRoutines: [String] = []
+    var signInHelp: String?
+    var toReview: Int { tools.filter { $0.isNew || $0.isChanged }.count }
+    func count(_ rule: ProdRule) -> Int { tools.filter { $0.rule == rule }.count }
+}
+
+enum ProdRunMark: String { case done = "Done", needsApproval = "Needs approval", failed = "Failed", missed = "Missed", running = "Running" }
+
+struct ProdRoutine: Identifiable, Equatable {
+    var id: String
+    var name: String
+    var scheduleText: String
+    var days: Set<Int>          // 1 = Monday ... 7 = Sunday
+    var times: [String]         // "07:00"
+    var isEnabled: Bool
+    var pausedReason: String?
+    var nextRun: Date?
+    var lastRuns: [ProdRunMark]
+    var problem: String?
+    var signInHelp: String?
+    var serverIds: [String]
+    var version: Int = 1
+    var rehearsedVersion: Int?
+    var expiryHours = 12
+    var runMinutes = 10
+    var maxActions = 15
+    var modelText: String = "Qwen 35B on your Mac"
+    /// Stricter tool rules saved on the routine, keyed "serverId/tool". The gateway sends and keeps them.
+    var narrow: [String: ProdRule] = [:]
+}
+
+/// The end of one run started now: the words the screen shows, and whether the run finished as done.
+struct ProdRoutineRunOutcome: Equatable {
+    var message: String
+    var succeeded: Bool
+}
+
+struct ProdRehearsal: Equatable {
+    var summary: String
+    var wouldAsk: [ProdProposal]
+    var stopped: [String]
+}
+
+struct ProdRoutineFiles: Equatable {
+    struct Version: Identifiable, Equatable {
+        var number: Int
+        var isCurrent: Bool
+        var note: String
+        var agent: String
+        var skill: String
+        var id: Int { number }
+    }
+    var versions: [Version]
+}
+
+struct ProdTemplate: Identifiable, Equatable {
+    var id: String
+    var name: String
+    var detail: String
+}

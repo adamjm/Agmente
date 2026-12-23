@@ -43,6 +43,9 @@ import (
 type srtRunner struct {
 	cfg  *config.Config
 	rand io.Reader
+	// workspace prepares a productivity agent's start: its command and the files the sandbox may
+	// read (workspace_proxy.go). It must be set for a workspace to start.
+	workspace func(store.Project) (argv, readOnly []string, err error)
 }
 
 // srtSettings is srt's settings file. Every key srt requires is present, because srt refuses a
@@ -257,6 +260,18 @@ func (r *srtRunner) start(p store.Project, home string) (*agentProcess, error) {
 	if err != nil {
 		return nil, err
 	}
+	argv, readOnly := a.Command, []string(nil)
+	if p.Kind == store.KindProductivity {
+		// No overlay, no agent: a workspace start with no preparation is refused (D-146).
+		if r.workspace == nil {
+			return nil, errWorkspaceProxy
+		}
+		full, paths, err := r.workspace(p)
+		if err != nil {
+			return nil, err
+		}
+		argv, readOnly = full, paths
+	}
 	lock, err := lockHome(home, lockRunner(p))
 	if err != nil {
 		return nil, err
@@ -270,7 +285,11 @@ func (r *srtRunner) start(p store.Project, home string) (*agentProcess, error) {
 	token := []byte(strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10))
 	_ = os.WriteFile(marker, token, 0o600)
 	env := append(agentEnv(a.EnvPassthrough, home), secrets...) // a later entry wins for a duplicate name
-	cmd, _, err := r.command(p, home, p.ID+agentFileSuffix(p)+"-agent", srtSpec{agent: true, localhost: true}, a.Command, env)
+	if p.Kind == store.KindProductivity {
+		// omp's MCP call timeout outlasts a held call (proxy_hold.go); this process only.
+		env = append(env, ompMCPTimeoutEnv(r.cfg.Limits.ApprovalTimeoutSeconds))
+	}
+	cmd, _, err := r.command(p, home, p.ID+agentFileSuffix(p)+"-agent", srtSpec{agent: true, localhost: true, readOnly: readOnly}, argv, env)
 	if err != nil {
 		lock.Close()
 		return nil, err

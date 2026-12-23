@@ -1,0 +1,417 @@
+import Foundation
+import ACP
+import ACPClient
+
+/// The productivity screens over the live gateway (plan 11.6, 11.7, 12.7; D-138 to D-149).
+///
+/// Rules this service keeps:
+/// - Approve sends the hash of the proposal the person was shown, and only that. `executing` is never reported as sent.
+/// - A rule save sends the revision and the schema hash from the last rules read, so the gateway saves what was shown.
+/// - A send tool can never be saved as `runs`. The gateway refuses it too.
+/// - Nothing is approved, discarded or edited on a connection other than the one the item was shown from.
+/// - A proposal whose whole action cannot be shown here carries a `blockReason`, and approval is off for it.
+///
+/// Routines are in `GatewayProductivityService+Routines.swift`; their values are mapped by `GatewayRoutineMapping`.
+/// Today, upcoming and tasks are not on the gateway yet.
+@MainActor
+final class GatewayProductivityService: ProductivityService {
+    /// What a new session in the workspace needs. The caller builds the session; the MCP ids are the gateway's
+    /// entries only, never phone entries (D-142).
+    struct StartRequest: Equatable {
+        let cwd: String
+        let mcpIDs: [String]
+        let runner: String
+    }
+
+    /// The rules of one server as the owner last read them, by tool name.
+    private struct ShownRules {
+        var revision: Int
+        var tools: [String: GatewayRuleTool]
+    }
+
+    /// List rows never carry arguments (only `get` does), so the inbox does not repeat this text for them.
+    static let argumentsMissingText = "Its arguments are no longer kept, so this cannot be approved here."
+    static let rehearsalText = "A rehearsal cannot be approved. Nothing runs from it."
+    static let sendCannotRunText = "A tool that sends can only ask, never run."
+
+    let workspace: GatewayWorkspace
+    /// False once the app is on another connection than the one these screens were made for.
+    private let isCurrent: () -> Bool
+    private let startSessionCall: (StartRequest) async throws -> String
+    private var shownRules: [String: ShownRules] = [:]
+    /// How long a run is polled between reads. Tests shorten it.
+    var runPollNanoseconds: UInt64 = 2_000_000_000
+    /// The saved server this service was made for.
+    let draftScope: String
+
+    init(
+        workspace: GatewayWorkspace,
+        scope: String = "",
+        isCurrent: @escaping () -> Bool,
+        startSession: @escaping (StartRequest) async throws -> String
+    ) {
+        self.workspace = workspace
+        self.draftScope = scope
+        self.isCurrent = isCurrent
+        self.startSessionCall = startSession
+    }
+
+    // MARK: Proposals
+
+    func pendingProposals() async throws -> [ProdProposal] {
+        let rows = try await gateway { try await self.workspace.proposals(state: .pending) }
+        var out: [ProdProposal] = []
+        for (index, row) in rows.enumerated() {
+            var proposal = Self.prodProposal(row)
+            // List rows carry no arguments, so calls to one tool all look alike. Read the first few in full.
+            if index < Self.inboxDetailLimit, row.args == nil, !row.rehearsal,
+               let full = try? await gateway({ try await self.workspace.proposal(id: row.id) }) {
+                proposal = Self.reviewed(full)
+                if proposal.summary.isEmpty {
+                    proposal.summary = proposal.arguments.prefix(3).map { "\($0.key): \($0.value.prefix(60))" }
+                        .joined(separator: ", ")
+                }
+            }
+            out.append(proposal)
+        }
+        return out
+    }
+
+    private static let inboxDetailLimit = 20
+
+    func proposal(id: String) async throws -> ProdProposal {
+        let row = try await gateway { try await self.workspace.proposal(id: id) }
+        return Self.reviewed(row)
+    }
+
+    /// One proposal as the review screen may approve it: also blocked when a number cannot be shown as it is.
+    static func reviewed(_ row: GatewayProposal) -> ProdProposal {
+        var proposal = prodProposal(row)
+        if proposal.blockReason == nil, inexactNumbers(row) {
+            proposal.blockReason = "This phone cannot show these numbers exactly, so this cannot be approved here."
+        }
+        return proposal
+    }
+
+    func approve(id: String, argsHash: String) async throws -> ProdProposal.State {
+        try requireCurrent()
+        let results = try await gateway {
+            try await self.workspace.approve([GatewayProposalApproval(id: id, argsHash: argsHash)])
+        }
+        guard let result = results.first(where: { $0.id == id }) else {
+            throw ProductivityError.refused("The gateway gave no answer for this. Reload and check it before trying again.")
+        }
+        return try Self.outcome(of: result)
+    }
+
+    func discard(id: String) async throws {
+        try requireCurrent()
+        let results = try await gateway { try await self.workspace.discard(ids: [id]) }
+        guard let result = results.first(where: { $0.id == id }) else {
+            throw ProductivityError.refused("The gateway gave no answer for this. Reload and check it before trying again.")
+        }
+        if result.state == .discarded { return }
+        throw Self.reasonError(result.reason)
+    }
+
+    func edit(id: String, argsHash: String, arguments: [ProdProposal.Argument]) async throws -> ProdProposal {
+        try requireCurrent()
+        let current = try await gateway { try await self.workspace.proposal(id: id) }
+        guard let original = current.args?.objectValue else {
+            throw ProductivityError.refused("Its arguments are no longer kept, so it cannot be edited here.")
+        }
+        if Self.inexactNumbers(current) {
+            throw ProductivityError.refused("This phone cannot read these numbers exactly, so it cannot edit them. Nothing was saved.")
+        }
+        let args = try Self.editedArguments(original: original, edited: arguments)
+        let saved = try await gateway { try await self.workspace.edit(id: id, argsHash: argsHash, args: args) }
+        return Self.reviewed(saved)
+    }
+
+    // MARK: Tool rules
+
+    func servers() async throws -> [ProdServer] {
+        let listed = try await gateway { try await self.workspace.rulesServers() }
+        var out: [ProdServer] = []
+        for server in listed {
+            let ruleSet = try await gateway { try await self.workspace.rules(serverId: server.id) }
+            shownRules[server.id] = ShownRules(
+                revision: ruleSet.revision,
+                tools: Dictionary(ruleSet.tools.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+            )
+            let offline = server.state == .offline
+            out.append(ProdServer(
+                id: server.id,
+                name: server.name.isEmpty ? server.id : server.name,
+                isReachable: !offline,
+                unreachableSince: offline ? server.since.flatMap(Self.date) : nil,
+                tools: ruleSet.tools.map { Self.prodTool($0, revision: ruleSet.revision) },
+                usedByRoutines: server.usedBy.map { $0.name.isEmpty ? $0.routineId : $0.name },
+                signInHelp: server.signInHelp
+            ))
+        }
+        return out
+    }
+
+    func saveRules(serverId: String, tools: [ProdTool]) async throws {
+        try requireCurrent()
+        guard let shown = shownRules[serverId] else { throw ProductivityError.staleVersion }
+        var changes: [GatewayRuleChange] = []
+        for tool in tools {
+            // Another screen may have read the rules again since this one did. Only what is on screen is saved.
+            guard let read = shown.tools[tool.name], tool.revision == shown.revision, tool.schemaHash == read.schemaHash
+            else { throw ProductivityError.staleVersion }
+            if tool.toolClass == .send && tool.rule == .runs {
+                throw ProductivityError.refused(Self.sendCannotRunText)
+            }
+            let rule = Self.gatewayRule(tool.rule)
+            let toolClass = GatewayToolClass(rawValue: tool.toolClass.rawValue) ?? .send
+            let ruleChanged = rule != read.rule
+            let classChanged = toolClass != read.toolClass
+            // A new or changed tool is marked reviewed even when it stays Off.
+            let review = read.isNew || read.isChanged
+            guard ruleChanged || classChanged || review else { continue }
+            changes.append(GatewayRuleChange(
+                name: tool.name,
+                rule: rule,
+                toolClass: classChanged ? toolClass : nil,
+                reviewedHash: rule == .off && !review ? nil : read.schemaHash
+            ))
+        }
+        guard !changes.isEmpty else { return }
+
+        let revision = try await gateway {
+            try await self.workspace.setRules(serverId: serverId, revision: shown.revision, tools: changes)
+        }
+        var updated = shown
+        updated.revision = revision
+        for change in changes {
+            guard let old = updated.tools[change.name] else { continue }
+            updated.tools[change.name] = GatewayRuleTool(
+                name: old.name, title: old.title, description: old.description, inputSchema: old.inputSchema,
+                schemaHash: old.schemaHash, toolClass: change.toolClass ?? old.toolClass, rule: change.rule,
+                isReviewed: true, isChanged: false, isNew: false
+            )
+        }
+        shownRules[serverId] = updated
+    }
+
+    // MARK: Sessions
+
+    func startSession(serverIds: [String], shell: Bool) async throws -> String {
+        try requireCurrent()
+        let info = try await gateway { try await self.workspace.info() }
+        guard !info.workspacePath.isEmpty else {
+            throw ProductivityError.refused("The gateway has no workspace folder yet.")
+        }
+        if shell && info.shellRunner.isEmpty {
+            throw ProductivityError.refused("Shell commands are not set up on this gateway.")
+        }
+        let runner = shell ? info.shellRunner : info.runner
+        do {
+            return try await startSessionCall(StartRequest(cwd: info.workspacePath, mcpIDs: serverIds, runner: runner))
+        } catch let known as ProductivityError {
+            throw known
+        } catch {
+            throw ProductivityError.refused("The session did not start. Try again.")
+        }
+    }
+
+    // MARK: Not on the gateway yet
+
+    func today() async throws -> ProdToday { throw ProductivityError.unavailable }
+    func upcoming() async throws -> [ProdDay] { throw ProductivityError.unavailable }
+    func tasks() async throws -> [ProdTask] { throw ProductivityError.unavailable }
+    func addTask(title: String, clientId: UUID) async throws -> ProdTask { throw ProductivityError.unavailable }
+    func completeTask(id: String) async throws { throw ProductivityError.unavailable }
+
+    // MARK: Helpers
+
+    /// Refuses a change made from a connection that is no longer the one shown.
+    func requireCurrent() throws {
+        guard isCurrent() else {
+            throw ProductivityError.refused("The connection to this gateway changed. Nothing was sent. Open the item again.")
+        }
+    }
+
+    /// Runs one gateway call and maps the gateway's refusals to the screens' errors. Other errors pass through.
+    private func gateway<T>(_ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch let error as GatewayProductivityError {
+            throw Self.productivityError(error)
+        }
+    }
+
+    static func productivityError(_ error: GatewayProductivityError) -> ProductivityError {
+        switch error {
+        case .notAvailable: return .unavailable
+        case .disconnected: return .offline
+        case .changed: return .changed
+        case .expired: return .expired
+        case .unknownTool, .unknownServer, .unknownProposal: return .notFound
+        case .staleRevision: return .staleVersion
+        default: return .refused(error.message)
+        }
+    }
+
+    /// The answer for one approved proposal. Only `executed` is a success; `executing` means the call is still running.
+    static func outcome(of result: GatewayProposalResult) throws -> ProdProposal.State {
+        // Decided before this tap (another device, or an earlier send): this tap sent nothing.
+        if result.reason == "already_decided" { throw ProductivityError.alreadyDecided }
+        switch result.state {
+        case .executed: return .executed
+        case .executing: return .executing
+        case .failed: return .failed
+        case .unknown: return .unknown
+        case .discarded: return .discarded
+        case .expired: return .expired
+        case .pending where result.reason == "in_progress": return .executing
+        default: throw reasonError(result.reason)
+        }
+    }
+
+    /// The text for a refusal the gateway explained by its reason. Nothing unknown is shown as success.
+    static func reasonError(_ reason: String?) -> ProductivityError {
+        switch reason {
+        case "changed": return .changed
+        case "expired": return .expired
+        case "unknown_proposal": return .notFound
+        case "server_offline": return .offline
+        case "rehearsal": return .refused("A rehearsal cannot be approved. Nothing ran.")
+        case "rule_off": return .refused("The tool is now off. Nothing ran.")
+        case "already_decided": return .alreadyDecided
+        case "store_error": return .refused("The gateway could not save the decision. Nothing ran.")
+        default: return .refused("The gateway did not run this. Reload and check it.")
+        }
+    }
+
+    /// Builds the new arguments for an edit. A value the person did not change keeps its exact type and text. Nested
+    /// values, quoted keys, new keys and non-text values cannot be edited here, so they refuse the whole edit.
+    static func editedArguments(original: [String: ACP.Value], edited: [ProdProposal.Argument]) throws -> [String: ACP.Value] {
+        let refused = ProductivityError.refused("This proposal has values that cannot be edited here. Nothing was saved.")
+        guard edited.count == original.count else { throw refused }
+        var out = original
+        for argument in edited {
+            guard let raw = original[argument.key] else { throw refused }
+            let shown = ProductivityToolApproval.arguments(from: .object([argument.key: raw]))
+            guard shown.count == 1, shown[0].key == argument.key else { throw refused }
+            if shown[0].value == argument.value { continue }
+            guard raw.stringValue != nil else { throw refused }
+            out[argument.key] = .string(argument.value)
+        }
+        return out
+    }
+
+    static func gatewayRule(_ rule: ProdRule) -> GatewayToolRule {
+        switch rule {
+        case .runs: return .runs
+        case .asks: return .asks
+        case .off: return .off
+        }
+    }
+
+    static func prodRule(_ rule: GatewayToolRule) -> ProdRule {
+        switch rule {
+        case .runs: return .runs
+        case .asks: return .asks
+        case .off: return .off
+        }
+    }
+
+    /// A tool not reviewed as it is now is Off at the gateway, whatever rule is stored, so it is shown as Off.
+    static func prodTool(_ tool: GatewayRuleTool, revision: Int = 0) -> ProdTool {
+        ProdTool(
+            name: tool.name,
+            title: tool.title.isEmpty ? tool.name : tool.title,
+            toolClass: ProdToolClass(rawValue: tool.toolClass.rawValue) ?? .send,
+            rule: tool.isNew || tool.isChanged ? .off : prodRule(tool.rule),
+            isNew: tool.isNew,
+            isChanged: tool.isChanged,
+            definition: tool.description,
+            schema: tool.inputSchema,
+            schemaHash: tool.schemaHash,
+            revision: revision
+        )
+    }
+
+    static func prodState(_ state: GatewayProposalState) -> ProdProposal.State {
+        switch state {
+        case .pending: return .pending
+        case .executing: return .executing
+        case .executed: return .executed
+        case .failed: return .failed
+        case .unknown: return .unknown
+        case .discarded: return .discarded
+        case .expired: return .expired
+        case .unrecognised: return .unknown
+        }
+    }
+
+    /// One proposal as the review screen shows it. The approve label names the real tool. Every argument is listed,
+    /// nested ones included, and `blockReason` is set when anything cannot be shown in full.
+    static func prodProposal(_ row: GatewayProposal) -> ProdProposal {
+        let tool = ProposalReviewModel.visible(row.tool)
+        var toolCall: [String: ACP.Value] = [
+            "title": .string(row.tool),
+            "_meta": .object(["acpcode/tool": .object([
+                "server": .string(row.serverId),
+                "tool": .string(row.tool),
+                "repeat": .int(0),
+            ])]),
+        ]
+        if let args = row.args { toolCall["rawInput"] = args }
+
+        let block: String?
+        if row.rehearsal {
+            block = rehearsalText
+        } else if row.args == nil {
+            block = argumentsMissingText
+        } else {
+            block = ProductivityToolApproval.from(toolCall: .object(toolCall))?.blockReason
+        }
+
+        let source: ProdProposal.Source? = row.source?.objectValue.map { object in
+            ProdProposal.Source(
+                from: object["from"]?.stringValue ?? "",
+                time: object["time"]?.stringValue ?? "",
+                quote: object["quote"]?.stringValue ?? ""
+            )
+        }
+
+        return ProdProposal(
+            id: row.id,
+            kind: "tool",
+            title: tool,
+            summary: row.summary,
+            toolName: row.tool,
+            verb: .runTool,
+            arguments: ProductivityToolApproval.arguments(from: row.args),
+            argsHash: row.argsHash,
+            revision: row.revision,
+            whatRuns: "Runs once, with exactly these arguments. It does not run again.",
+            expires: date(row.expires) ?? .distantPast,
+            source: source,
+            state: prodState(row.state),
+            approveLabel: "Run \(tool)",
+            blockReason: block
+        )
+    }
+
+    /// True when the arguments hold a number and what this phone decoded does not hash to the gateway's
+    /// `argsHash`: a number was rounded or rewritten on the way, so the screen does not show what would run.
+    static func inexactNumbers(_ row: GatewayProposal) -> Bool {
+        guard let args = row.args, ProposalArgsHash.containsNumber(args) else { return false }
+        return ProposalArgsHash.hash(args) != row.argsHash
+    }
+
+    /// RFC 3339 with or without fractional seconds. A value that does not parse is nil, and the caller fails closed.
+    static func date(_ text: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = fractional.date(from: text) { return parsed }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: text)
+    }
+}

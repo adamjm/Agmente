@@ -39,6 +39,8 @@ const (
 	maxHeaders    = 16
 	maxEnv        = 32
 	maxCommand    = 1024
+	maxSignInHelp = 1024 // bytes
+	maxDomains    = 64
 )
 
 var (
@@ -64,6 +66,21 @@ type Entry struct {
 	Command        string    `json:"command,omitempty"` // stdio only; never sent to a phone
 	DefaultEnabled bool      `json:"defaultEnabled"`
 	CreatedAt      time.Time `json:"createdAt"`
+	// AllowedDomains are the hosts a stdio server's sandbox may reach (srt). Empty means none.
+	AllowedDomains []string `json:"allowedDomains,omitempty"`
+	// SignInHelp is the admin's text for signing the server in (shown to the phone, no secret).
+	SignInHelp string `json:"signInHelp,omitempty"`
+	// Sandbox is "srt" or "none" (D-147). Read it with SandboxMode, never directly.
+	Sandbox string `json:"sandbox,omitempty"`
+}
+
+// SandboxMode returns "none" only for an entry that says exactly "none". Every other value, and an
+// absent one, is "srt": an unknown setting is read as the stricter choice.
+func (e Entry) SandboxMode() string {
+	if e.Sandbox == "none" {
+		return "none"
+	}
+	return "srt"
 }
 
 // Pair is a name and a value: an HTTP header, or an environment variable.
@@ -91,6 +108,9 @@ type Input struct {
 	Headers        []Pair   `json:"headers"`
 	Env            []Pair   `json:"env"`
 	DefaultEnabled bool     `json:"defaultEnabled"`
+	AllowedDomains []string `json:"allowedDomains"`
+	SignInHelp     string   `json:"signInHelp"`
+	Sandbox        string   `json:"sandbox"` // "" or "srt" (sandboxed), or "none" (stdio only, D-147)
 }
 
 // Listed is an entry as a phone may see it: no command, no argument, no header or environment value.
@@ -101,6 +121,7 @@ type Listed struct {
 	Transport      string `json:"transport"`
 	URL            string `json:"url,omitempty"`
 	DefaultEnabled bool   `json:"defaultEnabled"`
+	SignInHelp     string `json:"signInHelp,omitempty"`
 }
 
 // Full is an entry with its secrets, for the gateway to send to an agent.
@@ -241,11 +262,13 @@ func (l *Library) Put(in Input) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	entry := Entry{ID: in.ID, Name: in.Name, Transport: in.Transport, DefaultEnabled: in.DefaultEnabled, CreatedAt: time.Now().UTC().Truncate(time.Second)}
+	entry := Entry{ID: in.ID, Name: in.Name, Transport: in.Transport, DefaultEnabled: in.DefaultEnabled, CreatedAt: time.Now().UTC().Truncate(time.Second),
+		SignInHelp: in.SignInHelp, Sandbox: in.Sandbox}
 	if in.Transport == "http" {
 		entry.URL = in.URL
 	} else {
 		entry.Command = in.Command
+		entry.AllowedDomains = in.AllowedDomains
 	}
 	at := -1
 	if in.ID != "" {
@@ -322,7 +345,7 @@ func (l *Library) Delete(id string) (bool, error) {
 
 // Redact returns the phone's view of an entry.
 func Redact(e Entry) Listed {
-	return Listed{ID: e.ID, Name: e.Name, Transport: e.Transport, URL: redactURL(e.URL), DefaultEnabled: e.DefaultEnabled}
+	return Listed{ID: e.ID, Name: e.Name, Transport: e.Transport, URL: redactURL(e.URL), DefaultEnabled: e.DefaultEnabled, SignInHelp: e.SignInHelp}
 }
 
 // redactURL keeps a URL as it is when it has no query and no credentials. Otherwise it keeps the
@@ -349,10 +372,32 @@ func validate(in Input) error {
 	if !validName(in.Name) {
 		return fmt.Errorf("%w: name must be 1 to %d bytes, without control characters or surrounding spaces", ErrInvalid, maxName)
 	}
+	if len(in.SignInHelp) > maxSignInHelp || !printable(in.SignInHelp) {
+		return fmt.Errorf("%w: signInHelp must be at most %d bytes, without control characters", ErrInvalid, maxSignInHelp)
+	}
+	switch in.Sandbox {
+	case "", "srt":
+	case "none":
+		if in.Transport != "stdio" {
+			return fmt.Errorf(`%w: sandbox "none" is for stdio servers only`, ErrInvalid)
+		}
+		// The gateway must know which file runs outside the sandbox (D-147).
+		if !filepath.IsAbs(in.Command) {
+			return fmt.Errorf(`%w: command must be an absolute path with sandbox "none"`, ErrInvalid)
+		}
+		if len(in.AllowedDomains) > 0 {
+			return fmt.Errorf(`%w: allowedDomains has no effect with sandbox "none"`, ErrInvalid)
+		}
+	default:
+		return fmt.Errorf(`%w: sandbox must be "srt" or "none"`, ErrInvalid)
+	}
 	switch in.Transport {
 	case "http":
 		if in.Command != "" || len(in.Args) > 0 || len(in.Env) > 0 {
 			return fmt.Errorf("%w: command, args and env are for stdio servers only", ErrInvalid)
+		}
+		if len(in.AllowedDomains) > 0 {
+			return fmt.Errorf("%w: allowedDomains is for stdio servers only", ErrInvalid)
 		}
 		if err := checkURL(in.URL); err != nil {
 			return err
@@ -367,6 +412,9 @@ func validate(in Input) error {
 		}
 		if len(in.Args) > maxArgs {
 			return fmt.Errorf("%w: args holds at most %d values", ErrInvalid, maxArgs)
+		}
+		if err := checkDomains(in.AllowedDomains); err != nil {
+			return err
 		}
 		for i, a := range in.Args {
 			if len(a) > maxValue || !utf8.ValidString(a) || strings.ContainsRune(a, 0) {
@@ -429,6 +477,27 @@ func checkURL(raw string) error {
 		}
 	}
 	return fmt.Errorf("%w: url must be https, or http to a loopback address", ErrInvalid)
+}
+
+var domainPattern = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
+// checkDomains accepts lowercase host names and "*.host" patterns. It refuses IP literals, a bare
+// "*", paths and ports: the sandbox matches names, and a literal address would be a way around it.
+func checkDomains(domains []string) error {
+	if len(domains) > maxDomains {
+		return fmt.Errorf("%w: allowedDomains holds at most %d entries", ErrInvalid, maxDomains)
+	}
+	for i, d := range domains {
+		host, wildcard := strings.CutPrefix(d, "*.")
+		last := host[strings.LastIndexByte(host, '.')+1:]
+		// A numeric or 0x last label is read as an address by resolvers ("127.1", "0x7f000001").
+		// "*.com" would open every host under a top-level domain.
+		if d == "" || len(d) > 253 || !domainPattern.MatchString(d) || net.ParseIP(d) != nil ||
+			strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x") || (wildcard && !strings.Contains(host, ".")) {
+			return fmt.Errorf("%w: allowedDomains[%d] is not a valid host name", ErrInvalid, i)
+		}
+	}
+	return nil
 }
 
 // checkPairs checks header or environment pairs. Header values may not hold a line break.

@@ -109,6 +109,8 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     private var service: ACPService? { connectionManager.service }
     /// A client for the gateway's `_acpcode/*` methods on the current connection (nil when not connected).
     var gatewayClient: GatewayClient? { service.map { GatewayClient($0) } }
+    /// The live ACP service, nil when not connected. Used to tell one connection from another (D-142).
+    var currentACPService: ACPService? { service }
 
     // MARK: - ACPCode gateway (D-026, D-028, D-029)
 

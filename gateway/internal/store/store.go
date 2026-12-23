@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is stored in PRAGMA user_version.
-const SchemaVersion = 12
+const SchemaVersion = 14
 
 var schemaV1 = []string{
 	`CREATE TABLE projects (
@@ -125,6 +125,109 @@ var schemaV12 = []string{
 	`ALTER TABLE sessions ADD COLUMN auto_approve INTEGER`,
 }
 
+// schemaV13 adds the productivity area's storage (docs/design/productivity-area-plan.md, 4.1 and
+// 4.2): projects.kind (NULL is code; "productivity" marks the one workspace, enforced by a partial
+// unique index), the tool catalogue and its rules, and routines with their versions and runs.
+var schemaV13 = []string{
+	`ALTER TABLE projects ADD COLUMN kind TEXT`,
+	`CREATE UNIQUE INDEX projects_one_workspace ON projects(kind) WHERE kind = 'productivity'`,
+	`CREATE TABLE tool_catalog (
+		server_id TEXT NOT NULL,
+		tool_name TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT '',
+		description TEXT NOT NULL DEFAULT '',
+		input_schema TEXT NOT NULL DEFAULT '',
+		schema_hash TEXT NOT NULL,
+		class TEXT NOT NULL DEFAULT 'change',
+		rule TEXT NOT NULL DEFAULT 'off',
+		reviewed_hash TEXT,
+		first_seen TEXT NOT NULL,
+		updated TEXT NOT NULL,
+		updated_by TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (server_id, tool_name)
+	) WITHOUT ROWID`,
+	`CREATE TABLE tool_sources (
+		server_id TEXT PRIMARY KEY,
+		rules_revision INTEGER NOT NULL DEFAULT 0,
+		reachable INTEGER,
+		error_code TEXT,
+		since TEXT,
+		checked TEXT
+	) WITHOUT ROWID`,
+	`CREATE TABLE routines (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		enabled INTEGER NOT NULL DEFAULT 0,
+		paused_reason TEXT,
+		schedule TEXT NOT NULL,
+		timezone TEXT NOT NULL,
+		runner TEXT NOT NULL,
+		server_ids TEXT NOT NULL,
+		narrow TEXT NOT NULL,
+		limits TEXT,
+		current_version INTEGER NOT NULL DEFAULT 0,
+		rehearsed_version INTEGER NOT NULL DEFAULT 0,
+		created TEXT NOT NULL,
+		updated TEXT NOT NULL
+	)`,
+	`CREATE TABLE routine_versions (
+		routine_id TEXT NOT NULL REFERENCES routines(id),
+		version INTEGER NOT NULL,
+		sha256 TEXT NOT NULL,
+		note TEXT NOT NULL DEFAULT '',
+		created TEXT NOT NULL,
+		rehearsed_at TEXT,
+		PRIMARY KEY (routine_id, version)
+	)`,
+	`CREATE TABLE routine_runs (
+		id TEXT PRIMARY KEY,
+		routine_id TEXT NOT NULL REFERENCES routines(id),
+		slot TEXT NOT NULL,
+		trigger TEXT NOT NULL,
+		version INTEGER NOT NULL,
+		state TEXT NOT NULL,
+		session_id TEXT,
+		started TEXT NOT NULL,
+		ended TEXT,
+		error_code TEXT,
+		error_text TEXT,
+		counts TEXT,
+		UNIQUE (routine_id, slot)
+	)`,
+}
+
+// schemaV14 adds the stored proposals of the productivity area (plan 4.2, D-141, D-148): an Asks
+// call made in a run, with its exact arguments and their hash. A row is executable only while it is
+// pending, its hash and revision match what the owner approved, and it is not a rehearsal.
+var schemaV14 = []string{
+	`CREATE TABLE proposals (
+		id TEXT PRIMARY KEY,
+		group_id TEXT NOT NULL,
+		run_id TEXT NOT NULL DEFAULT '',
+		routine_id TEXT NOT NULL DEFAULT '',
+		session_id TEXT NOT NULL DEFAULT '',
+		server_id TEXT NOT NULL,
+		tool_name TEXT NOT NULL,
+		args_json TEXT NOT NULL,
+		args_hash TEXT NOT NULL,
+		original_args_json TEXT NOT NULL,
+		revision INTEGER NOT NULL,
+		summary TEXT NOT NULL DEFAULT '',
+		source_ref TEXT NOT NULL DEFAULT '',
+		tentative TEXT NOT NULL DEFAULT '',
+		state TEXT NOT NULL CHECK (state IN ('pending', 'executing', 'executed', 'failed', 'unknown', 'discarded', 'expired')),
+		rehearsal INTEGER NOT NULL DEFAULT 0,
+		created TEXT NOT NULL,
+		expires TEXT NOT NULL,
+		decided_by TEXT NOT NULL DEFAULT '',
+		decided_at TEXT,
+		executed_at TEXT,
+		result_code TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX proposals_state ON proposals(state)`,
+	`CREATE INDEX proposals_run ON proposals(run_id)`,
+}
+
 // schemaV5 adds a project's watcher skip list (D-065): a JSON array, NULL when none.
 var schemaV5 = []string{
 	`ALTER TABLE projects ADD COLUMN watch_skip TEXT`,
@@ -213,7 +316,7 @@ func (s *Store) migrate() error {
 	steps := []struct {
 		version int
 		stmts   []string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}}
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}}
 	for _, step := range steps {
 		if version >= step.version {
 			continue
@@ -308,6 +411,9 @@ type Project struct {
 	// AutoApprove makes the gateway answer this project's permission requests with an allow
 	// option instead of asking the phone (D-124). Off by default.
 	AutoApprove bool
+	// Kind is KindProductivity for the one workspace of the productivity area (plan 4.2). "" is a
+	// project of code: the column is NULL for it, and it is read back as "".
+	Kind string
 }
 
 // ErrDuplicatePath means a project with the same path is already registered.
@@ -334,11 +440,24 @@ func (s *Store) CreateProject(ctx context.Context, p Project) error {
 	if p.Branch != "" {
 		branch = p.Branch
 	}
+	var kind any
+	switch p.Kind {
+	case "", KindCode:
+		// NULL is code, so every project made before schema 13 reads the same as a new one.
+	case KindProductivity:
+		kind = KindProductivity
+	default:
+		return fmt.Errorf("project kind %q is not one of code, productivity", p.Kind)
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO projects (id, name, path, default_mode, created, deny_paths, watch_skip, runner, parent_id, branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Path, mode, p.Created, deny, skip, p.Runner, parent, branch)
+		`INSERT INTO projects (id, name, path, default_mode, created, deny_paths, watch_skip, runner, parent_id, branch, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.Path, mode, p.Created, deny, skip, p.Runner, parent, branch, kind)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: projects.path") {
 		return ErrDuplicatePath
+	}
+	// The partial index on kind reports the column, not its name.
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: projects.kind") {
+		return ErrWorkspaceExists
 	}
 	return err
 }
@@ -372,14 +491,14 @@ func (s *Store) AssignUnsetRunners(ctx context.Context, runner string) (int64, e
 }
 
 // projectColumns is the SELECT list of every project read, in the order scanProject reads it.
-const projectColumns = `id, name, path, COALESCE(default_mode, ''), created, COALESCE(deny_paths, ''), COALESCE(watch_skip, ''), COALESCE(runner, ''), COALESCE(auto_approve, 0), COALESCE(parent_id, ''), COALESCE(branch, '')`
+const projectColumns = `id, name, path, COALESCE(default_mode, ''), created, COALESCE(deny_paths, ''), COALESCE(watch_skip, ''), COALESCE(runner, ''), COALESCE(auto_approve, 0), COALESCE(parent_id, ''), COALESCE(branch, ''), COALESCE(kind, '')`
 
 // scanProject reads one row of projectColumns.
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var deny, skip string
 	var auto int
-	if err := row.Scan(&p.ID, &p.Name, &p.Path, &p.DefaultMode, &p.Created, &deny, &skip, &p.Runner, &auto, &p.ParentID, &p.Branch); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.Path, &p.DefaultMode, &p.Created, &deny, &skip, &p.Runner, &auto, &p.ParentID, &p.Branch, &p.Kind); err != nil {
 		return Project{}, err
 	}
 	p.AutoApprove = auto == 1

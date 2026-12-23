@@ -1240,3 +1240,98 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   - The first layout measures only the rows on screen; the others start at an estimate and the library then measures all of them in 2 ms slices on the main run loop, pausing while a person scrolls.
 - **Reason:** 1.1.8 measures every row it has no height for, on the main thread: up to the whole window on open, and again after a width change (read in its source; not timed).
 - **Consequence:** The same rows are measured as before, but no longer in one block. The scroll bar and scroll positions are approximate until rows are measured. Insert animations and the keyboard-resize behaviour are the library's, and differ from 1.1.8. 4.12.2 also adds the growth of a row cut off at the top of the screen to the scroll offset; the app undoes this when the list is not following the bottom, so the first row on screen keeps its place. Device behaviour is not verified.
+
+## D-138 A productivity area with one workspace project, omp under srt only
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** The gateway gets an optional `productivity` config block. It makes one project of kind `productivity` (the workspace). Only the two configured `omp` runners (without and with shell) run there, only under `runner.kind: "srt"` with `allowLocalBinding: true`. Bob, Claude Code and container runners are not supported there. Phone MCP entries are refused there.
+- **Reason:** The proxy is on loopback (FR-2); containers cannot reach it (RESULTS, MCP on the Apple runner). The sandbox and omp config are per process (D-125). Bob and Claude Code would ask a second time.
+- **Amends:** D-084 and D-086 (phone MCP entries) inside the workspace only. Implements D-108 item 2 there.
+
+## D-139 A gateway MCP proxy holds the credentials and enforces tool rules
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** A workspace session gets one MCP server: a proxy in the gateway on its own loopback port, with a per-session token kept in memory. The proxy connects to the servers of the D-107 list. The agent never gets their URL, command or secrets. Standard library only.
+- **Reason:** Enforcement in omp's config can be changed by files the agent can write. Enforcement in the gateway cannot.
+- **Supersedes:** Phase 6 owner decision 3 (2026-11-07: per-tool toggles deferred, PLAN 6.3, FR-42 "Could"). Reopens FR-42 for the workspace. Amends D-107 (entries are not sent to the agent there).
+
+## D-140 Runs, Asks and Off; Runs is the owner's standing approval
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** Each tool has a class (`read`, `change`, `send`) and a rule. Rules are stored in the gateway and set in the app (Face ID in the app) or by CLI. New or changed tools are Off. A `send` tool cannot be Runs. A Runs call is forwarded with no prompt. A routine may only narrow. omp's `always-ask` overlay is a second layer and allows proxy tools so a person is not asked twice.
+- **Reason:** The owner wants reads to run unattended. Writing the rule down once is a standing approval, so it is recorded as one.
+- **Amends:** D-009 and the CLAUDE.md rule "The gateway must never approve a tool call": a second named exception beside D-089 and D-124. D-089 (`alwaysAllow`) does not apply in the workspace.
+
+## D-141 Asks: held calls in sessions, stored proposals in runs, at-most-once execution
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** A live Asks call is held up to `H` (probe 10.4) in the existing approvals queue, options `allow_once` and `reject_once`. A run's Asks call is a stored proposal. Approval names the arguments' hash. The gateway executes it once, unchanged, marks `executing` before the call, never retries, and shows `unknown` after a crash. A rehearsal records every non-`read` call and can never execute. New simulation invariants: at most one upstream call per proposal; none without an approval of the same hash. This adds to the D-133 invariant list.
+- **Amends:** D-031 (an approval may come from the gateway's proxy), D-133.
+
+## D-142 No shortcut reaches the workspace
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** In the workspace, project and session auto-approve are off and cannot be set; connector grants do not list or reach it, including `AllProjects` grants; intent tokens are refused; the Live Activity and keyboard offer no answer for its approvals.
+- **Amends:** D-124, D-128, D-095, D-096, and the Live Activity answer behaviour for these approvals.
+
+## D-143 The gateway owns routine schedules
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** A 30 s wall-clock poll; IANA time zone; `UNIQUE(routine, slot)` written before a run starts; no overlap; no automatic retry once a run has started; at most one catch-up per routine, within 12 h; older slots are `missed`; a skipped local time runs at the next existing instant; a repeated one runs once. The gateway does not wake the Mac.
+- **Reason:** Go timers do not advance while a Mac sleeps in a way that can be relied on (verify); a wall-clock poll does not depend on it.
+
+## D-144 Routine definitions are versioned files in the state folder, sent as prompt text
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** `agent.md` and `SKILL.md` live under `<stateDir>/routines/<id>/v<n>/`. Each run sends their text in its first prompt. They are not written into the project and are not read as omp's own agent files. An edit makes a new version and pauses the routine until rehearsed. They hold no permissions.
+- **Reason:** The agent can write the project and home; it cannot read or write the state folder.
+- **Relates:** D-087 (project skills) is unchanged.
+
+## D-145 Facts come from direct mapped reads; judgement comes from runs
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** Both sources, with a line between them. The gateway calls `read` and `runs` tools itself through owner-written per-server mappings and normalises events, tasks and messages. Clash, early, grouping and free time are computed from those. A run adds notes and proposals through `gateway_note`; they are shown as the assistant's.
+- **Reason:** A structured result written by a model would be stale between runs, could be steered by mail text, costs minutes per refresh on a local model, and could invent an event. Direct reads alone cannot say "needs a call time by noon". Cost: one mapping per server, and a server that returns prose cannot feed Today.
+
+## D-146 omp is pinned to 19.x with an overlay the agent cannot write
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** Upgrade from 18.2.3 to a pinned 19.x. Rely on its approvals only after the matrix probe is recorded. The gateway writes the `--config` overlay outside the agent's write paths. Built-ins are off in the `assistant` runner.
+- **Relates:** closes D-108 item 5 when task 10.2 is recorded. D-108's acceptance of ungated writes stays for Code and does not apply to the workspace.
+
+## D-147 Stdio MCP servers are children of the gateway, sandboxed unless the owner marks one `none`
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** A stdio server from the D-107 list is started by the gateway under its own `srt` settings: its own HOME, no project or state access, its own `allowedDomains`, secrets in the environment only.
+- **Exception (owner, 2026-12-23):** an entry may be marked `sandbox: "none"` with the admin CLI, for servers that drive Mac apps with AppleScript. It then runs as the gateway user with no sandbox, with macOS Automation consent. The default stays `srt`. No socket method can set or change it. The gateway refuses to start such a server when its command, script or folder is inside a project root or the workspace, so a sandboxed agent cannot change code that runs outside the sandbox. Accepted risk: a flaw in such a server has the gateway user's full access.
+- **Amends:** the CLAUDE.md rule "Run git and Bob in the project container, never in the gateway process" (these are child processes of the gateway, not in-process), and D-086 part 1 (stdio runs in the project sandbox) for the workspace.
+
+## D-148 What is kept, and for how long
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** Proposal arguments and quoted text: 7 days after close. Routine run sessions: 30 days. Cached items: replaced on each refresh, deleted with the server. Phone cache: 7 days, data-protected, not backed up. Audit holds names, ids and counts only.
+
+## D-149 Pushes for proposals and runs carry no content
+- **Date:** 2026-12-23
+- **Status:** recorded on the owner's go-ahead to build the gateway work (2026-12-23). The owner has not approved each entry one by one; say so to change one.
+- **Decision:** "N actions need approval" and "Routine didn't run". No subject, address or routine name. Held-call approval pushes in the workspace use the tool's title only.
+- **Amends:** D-111 for workspace approvals.
+
+## D-150 Choices made while building routines
+- **Date:** 2026-12-24
+- **Status:** made while building, not approved entry by entry; say so to change one.
+- **Decision:**
+  1. Any save that changes a routine's files, schedule, servers, narrowing or limits makes a new version, turns it off, and needs a new rehearsal. A rename does not.
+  2. A run uses the stricter of the tool rules at its start and the current ones. The routine's narrowing applies to the run and to its stored actions.
+  3. A rehearsal uses the runner without shell. Only a turn that ends normally counts as rehearsed.
+  4. A run's session gets no MCP server if it is loaded again.
+  5. Until a model draft exists, a description is stored as the routine's instructions under a fixed header.
+  6. At most two runs at once.
+- **Reason:** Each takes the stricter answer where the plan did not fix one.
+
+## D-151 A model drafts a routine with one tool; the owner picks its servers
+- **Date:** 2026-12-24
+- **Status:** the owner chose "build as written" for `docs/design/routine-model-draft.md`.
+- **Decision:** `_acpcode/routines/draftStart`, `draftStatus` and `draftCancel` run one turn of the workspace omp runner without shell, whose only tool is the gateway's `gateway_draft_routine`. The owner picks the routine's servers; the model may only drop some. The model sets no rules, narrowing, limits or on/off. The result is saved off and needs a rehearsal. The draft session is hidden, unreachable from the phone and deleted afterwards. The description cap is 16 KiB. `routines/draft` stays as the plain fallback.
+- **Reason:** Choosing a server widens what a run can do without asking, so untrusted text must not choose it.
+- **Amends:** D-150 item 5 (a description is no longer only stored as text). Differs from the productivity plan 6.9, which let the model name servers.

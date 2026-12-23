@@ -42,7 +42,7 @@ final class ApprovalActivityStateMapperTests: XCTestCase {
     }
 
     private func content(_ approvals: [GatewayApproval], project: (String) -> String = { _ in "remote-bob" }) -> ApprovalActivityStateMapper.Content? {
-        ApprovalActivityStateMapper.content(for: approvals, serverId: serverId, now: now, projectName: project)
+        ApprovalActivityStateMapper.content(for: approvals, serverId: serverId, now: now, projectName: project, allowsAnswer: { _ in true })
     }
 
     private func json(_ state: ApprovalActivityAttributes.ContentState) throws -> String {

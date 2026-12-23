@@ -23,6 +23,8 @@ final class GatewayHomeModel: ObservableObject {
     /// Resolved at each refresh, so a reconnect (a new connection) is picked up.
     private var clientProvider: (() -> GatewayClient?)?
     private var generation = 0
+    /// The server the lists above were last configured for.
+    private(set) var listServerId: UUID?
     /// The server the states above belong to. A state of another server clears them (D-102).
     private var stateServerId: UUID?
     /// States that arrived before the first list of this server loaded. They are kept until the list says
@@ -38,6 +40,7 @@ final class GatewayHomeModel: ObservableObject {
     func configure(serverId: UUID? = nil, clientProvider: (() -> GatewayClient?)?) {
         generation += 1
         self.clientProvider = clientProvider
+        listServerId = serverId
         if let serverId { adoptServer(serverId) }
         projects = []
         sessions = []

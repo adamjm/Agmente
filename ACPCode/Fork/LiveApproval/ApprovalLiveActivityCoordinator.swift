@@ -17,12 +17,15 @@ final class ApprovalLiveActivityCoordinator {
         let serverId: () -> UUID?
         let isConnected: () -> Bool
         let projectName: (String) -> String
+        /// Which projects may be answered from outside the app (D-142). Unknown refuses.
+        let projects: ApprovalProjects
     }
 
     private var context: Context?
     private var approvals: [GatewayApproval] = []
     private var isForeground = false
     private var inboxCancellable: AnyCancellable?
+    private var projectsCancellable: AnyCancellable?
     /// Syncs run one after another, so two changes cannot race each other on the activity.
     private var queue: Task<Void, Never>?
 
@@ -41,15 +44,22 @@ final class ApprovalLiveActivityCoordinator {
         serverId: @escaping () -> UUID?,
         isConnected: @escaping () -> Bool,
         projectName: @escaping (String) -> String,
+        projects: @escaping () -> [GatewayProject]?,
+        projectsChanged: AnyPublisher<Void, Never>,
         client: @escaping () -> GatewayClient?
     ) {
         answers.clientProvider = client
         answers.onClosed = { [weak inbox] approvalId in inbox?.closed(approvalId: approvalId) }
-        context = Context(serverId: serverId, isConnected: isConnected, projectName: projectName)
+        let known = ApprovalProjects(serverId: serverId, home: projects, client: client)
+        answers.answerAllowed = { projectId in await known.allowsLoading(projectId) }
+        context = Context(serverId: serverId, isConnected: isConnected, projectName: projectName, projects: known)
         inboxCancellable = inbox.$approvals.sink { [weak self] list in
             self?.approvals = list
             self?.resync()
         }
+        // A project list that loads (or changes) after the approvals arrived changes which buttons may show.
+        // The publisher fires before the new value is stored (@Published), so read it on the next main turn.
+        projectsCancellable = projectsChanged.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.resync() }
         enqueue { [controller] in await controller.end() }
     }
 
@@ -76,13 +86,24 @@ final class ApprovalLiveActivityCoordinator {
                 for: approvals,
                 serverId: serverId,
                 now: Date(),
-                projectName: context.projectName
+                projectName: context.projectName,
+                allowsAnswer: context.projects.allows
             )
+            loadProjects(for: approvals, from: context.projects)
         } else {
             content = nil
         }
         let controller = self.controller
         enqueue { await controller.sync(content, canStart: canStart) }
+    }
+
+    /// The home may not have loaded its list (or not be on screen): ask for it, then redraw the buttons.
+    private func loadProjects(for approvals: [GatewayApproval], from projects: ApprovalProjects) {
+        for projectId in Set(approvals.map(\.projectId)) {
+            Task { [weak self] in
+                if await projects.loadIfNeeded(projectId) { self?.resync() }
+            }
+        }
     }
 
     private func enqueue(_ work: @escaping @MainActor () async -> Void) {

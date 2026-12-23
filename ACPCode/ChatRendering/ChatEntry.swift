@@ -192,7 +192,7 @@ struct ChatEntry: Identifiable, Hashable {
         let approvalRequestId = tool?.approvalRequestId.map { String(describing: $0) } ?? ""
 
         var signatureParts: [String] = []
-        signatureParts.reserveCapacity(17)
+        signatureParts.reserveCapacity(18)
         signatureParts.append(segment.id.uuidString)
         signatureParts.append(segment.kind.rawValue)
         signatureParts.append(segment.text)
@@ -209,6 +209,7 @@ struct ChatEntry: Identifiable, Hashable {
         signatureParts.append(tool?.approvalReason ?? "")
         signatureParts.append(tool?.approvalCommand ?? "")
         signatureParts.append(tool?.approvalCwd ?? "")
+        signatureParts.append(tool?.productivityApproval?.signatureText ?? "")
         signatureParts.append(String(isStreaming))
         return signatureParts.joined(separator: "|")
     }

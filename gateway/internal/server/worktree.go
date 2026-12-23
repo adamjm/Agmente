@@ -74,6 +74,14 @@ func (s *Server) createWorktree(ctx context.Context, who audit.Who, params *json
 	if parent.ParentID != "" {
 		return nil, invalidParams("a worktree project cannot have a worktree of its own")
 	}
+	if ws, err := s.projectIsWorkspace(ctx, parent.ID); err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"}
+	} else if ws {
+		return nil, invalidParams("the productivity workspace has no worktree")
+	}
+	if rerr := s.refuseWorkspaceOverlap(ctx, who, parent.Path); rerr != nil {
+		return nil, rerr
+	}
 	runnerID := parent.Runner
 	if runnerID == "" {
 		runnerID = s.cfg.DefaultRunner

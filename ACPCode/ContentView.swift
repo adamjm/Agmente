@@ -580,6 +580,7 @@ private struct SessionListPage: View {
         model.servers.first(where: { $0.id == model.selectedServerId })?.scheme ?? "wss"
     }
     @State private var showingApprovals: Bool = false
+    @State private var showingProductivity: Bool = false
     @State private var showingNewProjectSheet: Bool = false // D-091: New project on a gateway server
     @AppStorage("summaryCardCollapsed") private var summaryCardCollapsed: Bool = false
     @AppStorage("sessionGroupingMode") private var groupingMode: SessionGroupingMode = .byTime
@@ -845,6 +846,12 @@ private struct SessionListPage: View {
                         if model.selectedServerIsGatewayHome {
                             ApprovalsBanner(inbox: model.gatewayApprovals) { showingApprovals = true }
 
+                            if model.selectedGatewayHasProductivity {
+                                SidebarNavRow(title: "Productivity", systemImage: "briefcase", identifier: "sidebarProductivity") {
+                                    showingProductivity = true
+                                }
+                            }
+
                             if showsProjectsRow {
                                 SidebarNavRow(
                                     title: "Projects",
@@ -1006,6 +1013,23 @@ private struct SessionListPage: View {
                 sessions: gatewayHome.sessions,
                 onClose: { showingApprovals = false }
             )
+        }
+        .sheet(isPresented: $showingProductivity) {
+            if let service = model.productivityService() {
+                ProductivityHubView(
+                    service: service,
+                    onStartSession: { _ in
+                        showingProductivity = false
+                        Task { await gatewayHome.refresh() }
+                    },
+                    onClose: { showingProductivity = false }
+                )
+            } else {
+                Text("The productivity workspace is not connected.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding()
+            }
         }
         .sheet(isPresented: $showingNewSessionSheet) {
             if model.selectedServerIsGatewayHome {

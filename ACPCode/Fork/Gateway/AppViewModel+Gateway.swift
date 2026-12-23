@@ -52,7 +52,7 @@ extension AppViewModel {
                 handleChatUpdate(update)
             }
         case .permissionRequest(let request):
-            sessionViewModel?.handlePermissionRequest(request)
+            sessionViewModel?.handlePermissionRequest(request, projectKind: approvalProjectKind(sessionId: event.sessionId))
             Task { await refreshGatewayApprovals() }
         case .turnEnded(let stopReason, _):
             sessionViewModel?.handleStopReason(stopReason ?? "end_turn", serverId: serverId, sessionId: event.sessionId)
@@ -74,6 +74,13 @@ extension AppViewModel {
         if server.gatewayReplayAppliedEvent(sessionId: event.sessionId) {
             finishGatewayReplay(sessionId: event.sessionId)
         }
+    }
+
+    /// The kind of the project a session's approval belongs to (FR-56). Servers without projects are ordinary.
+    func approvalProjectKind(sessionId: String) -> ApprovalProjectKind {
+        guard selectedServerViewModel?.isGatewayServer == true else { return .ordinary }
+        let projectId = gatewayHome.sessions.first { $0.sessionId == sessionId }?.projectId
+        return ApprovalProjectKind.of(projectId: projectId, in: gatewayHome.projects)
     }
 
     /// Refreshes the approval inbox after a permission request arrived on the live connection. An approval that

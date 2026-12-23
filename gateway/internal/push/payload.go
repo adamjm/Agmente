@@ -10,6 +10,7 @@ package push
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -123,4 +124,62 @@ func shorten(s string) string {
 		return "…"
 	}
 	return s + "…"
+}
+
+// Run events (D-149): a routine run that needs the owner, or that did not run. They have no routine
+// name, no subject, no address and no content. The title is the fixed word "Assistant".
+const (
+	ActionsWaiting Event = "actions_waiting"
+	RunFailed      Event = "run_failed"
+)
+
+// runTitle is the fixed title of a run push.
+const runTitle = "Assistant"
+
+// BuildRun returns the payload for actions_waiting (with the count of stored actions, at least 1) or
+// run_failed. The body is fixed text, and the count is a number, so no other input can reach the
+// payload. Every other event is an error.
+func BuildRun(event Event, pending int) ([]byte, error) {
+	var body string
+	switch event {
+	case ActionsWaiting:
+		if pending < 1 {
+			return nil, errors.New("actions_waiting needs at least one action")
+		}
+		if pending == 1 {
+			body = "1 action needs approval"
+		} else {
+			body = fmt.Sprintf("%d actions need approval", pending)
+		}
+	case RunFailed:
+		body = "Routine didn't run"
+	default:
+		return nil, errors.New("unknown run event")
+	}
+	p := runPayload{Aps: aps{Alert: alert{Title: runTitle, Body: body}, Sound: "default", ThreadID: "assistant"}, Event: event}
+	out, err := encodeRun(p)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > MaxBytes {
+		return nil, ErrTooLong
+	}
+	return out, nil
+}
+
+// runPayload is a run event's payload: no session id, because a run's session is not shown on the
+// lock screen.
+type runPayload struct {
+	Aps   aps   `json:"aps"`
+	Event Event `json:"event"`
+}
+
+func encodeRun(p runPayload) ([]byte, error) {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(p); err != nil {
+		return nil, err
+	}
+	return []byte(strings.TrimSuffix(b.String(), "\n")), nil
 }

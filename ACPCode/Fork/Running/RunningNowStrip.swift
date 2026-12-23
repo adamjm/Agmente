@@ -1,5 +1,6 @@
 import SwiftUI
 import ACP
+import ACPClient
 
 /// The "Running now" strip under the session transcript: the running tool calls and open approvals of the
 /// current turn. It draws nothing when there is no running work. It never shows raw tool output.
@@ -12,6 +13,14 @@ struct RunningNowStrip: View {
     let work: RunningWork
     let approvals: [OpenApproval]
     var onAnswer: (ACP.ID, String) -> Void = { _, _ in }
+    @State private var reviewing: Review?
+
+    private struct Review: Identifiable {
+        let id = UUID()
+        let requestId: ACP.ID
+        let approval: ProductivityToolApproval
+        let options: [ACPPermissionOption]
+    }
 
     var body: some View {
         if !work.isEmpty {
@@ -65,6 +74,15 @@ struct RunningNowStrip: View {
             .padding(.bottom, 6)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("runningNow.strip")
+            .sheet(item: $reviewing) { review in
+                ProductivityApprovalSheet(
+                    approval: review.approval,
+                    choices: review.options.map {
+                        ProductivityApprovalChoice(optionId: $0.optionId, name: $0.name,
+                                                   isAllow: $0.kind != .rejectOnce && $0.kind != .rejectAlways)
+                    }
+                ) { onAnswer(review.requestId, $0) }
+            }
         }
     }
 
@@ -72,19 +90,28 @@ struct RunningNowStrip: View {
     @ViewBuilder
     private func approvalRow(_ approval: OpenApproval) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(approval.title)
+            Text(verbatim: approval.productivity == nil ? approval.title : ProposalReviewModel.visible(approval.title))
                 .font(.system(.caption, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            HStack(spacing: 8) {
-                ForEach(approval.options, id: \.optionId) { option in
-                    Button(option.name.truncatedLabel(maxChars: 24)) {
-                        onAnswer(approval.requestId, option.optionId)
+            if let productivity = approval.productivity {
+                Button("Review and answer") {
+                    reviewing = Review(requestId: approval.requestId, approval: productivity, options: approval.options)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("runningNow.review")
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(approval.options, id: \.optionId) { option in
+                        Button(option.name.truncatedLabel(maxChars: 24)) {
+                            onAnswer(approval.requestId, option.optionId)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("runningNow.approve.\(option.optionId)")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("runningNow.approve.\(option.optionId)")
                 }
             }
         }

@@ -54,6 +54,8 @@ type pendingRequest struct {
 	reply   chan *jsonv.Value // the gateway's own requests
 	sent    bool              // session/prompt: the prompt is written to the agent (D-106)
 	cancel  bool              // session/prompt: a stop asked for a cancel before the prompt was written (D-106)
+	mcpKey  string            // session/new in the workspace: the proxy key to bind to the session on success (workspace_proxy.go)
+	draft   *draftState       // session/new: the routine draft it is for (routine_draft.go)
 }
 
 // liveSession is a session open in the current agent process (FR-20, D-029). result is what the
@@ -103,6 +105,9 @@ type projectAgent struct {
 	eventAt       map[string]time.Time    // when each session last had an event in this process (D-106)
 	turnEnds      map[string]turnEnd      // turns ended per session, for the turn-scope stop (D-106)
 
+	wsKey   string      // the proxy key of the workspace session/new just built, taken by forward (workspace_proxy.go)
+	wsDraft *draftState // the routine draft of that session/new, if it is one, taken the same way
+
 	writeMu sync.Mutex
 }
 
@@ -140,6 +145,10 @@ func (a *projectAgent) fields(f audit.Fields) audit.Fields {
 // ensure returns the running agent, starting it if needed. A start waits for an old process to
 // exit first. It returns an RPC error when the agent cannot run.
 func (a *projectAgent) ensure(ctx context.Context) (*agentProcess, *rpcError) {
+	// The only place an agent starts: a workspace agent starts only with its allowed runner (workspace.go).
+	if rerr := a.s.workspaceStartRefusal(ctx, a.id, a.runnerName()); rerr != nil {
+		return nil, rerr
+	}
 	a.mu.Lock()
 	for {
 		switch a.state {
@@ -291,6 +300,9 @@ func (a *projectAgent) watchExit(proc *agentProcess) {
 	a.reapDone = false // the next start looks for a container this process did not stop (D-106)
 	a.eventAt = map[string]time.Time{}
 	a.sessions = map[string]map[*client]struct{}{} // sessions are not live in a new process
+	if a.s.wsMCP != nil {
+		a.s.wsMCP.revokeAgent(a) // the agent is gone: every proxy token it held ends (workspace_proxy.go)
+	}
 	a.live = map[string]*liveSession{}
 	a.sessionActive = map[string]time.Time{}
 	for _, r := range a.reloads {
@@ -447,6 +459,9 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 	result := msg.Get("result")
 	if p.reload != nil {
 		if result == nil {
+			if a.s.wsMCP != nil {
+				a.s.wsMCP.revoke(p.session) // the session did not open: its token is not used
+			}
 			a.endReload(p.session, p.reload) // refused: the agent replays nothing
 		} else {
 			a.mu.Lock()
@@ -462,10 +477,23 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 			}
 		}
 	}
+	if result == nil && p.mcpKey != "" && a.s.wsMCP != nil {
+		a.s.wsMCP.revokeKey(p.mcpKey) // the agent refused the session: its token is not used
+	}
 	if result != nil {
 		switch p.method {
 		case "session/new":
-			if sid, ok := result.Get("sessionId").StringValue(); ok && sid != "" {
+			if sid, ok := result.Get("sessionId").StringValue(); !ok || sid == "" {
+				if p.mcpKey != "" && a.s.wsMCP != nil {
+					a.s.wsMCP.revokeKey(p.mcpKey) // no session to hold it
+				}
+			} else {
+				if p.mcpKey != "" && a.s.wsMCP != nil {
+					a.s.wsMCP.bind(sid, p.mcpKey) // the workspace session's proxy key (workspace_proxy.go)
+				}
+				if p.draft != nil {
+					a.s.draftBound(sid, p.draft) // a routine draft's session is hidden from now on (routine_draft.go)
+				}
 				a.mu.Lock()
 				a.live[sid] = &liveSession{result: copyResult(result, "sessionId")}
 				if p.mcp != nil {
@@ -479,6 +507,9 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 				}
 				if p.mcpRec {
 					a.s.recordSessionMCP(sid, p.mcpIDs) // D-107: the set the session took
+				}
+				if p.draft != nil {
+					a.s.draftRecorded(p.draft)
 				}
 			}
 		case "session/load", "session/resume":
@@ -505,6 +536,11 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 				delete(a.mcp, p.sid) // the phone ended the session; the gateway's own closes keep the list (D-088)
 			}
 			a.mu.Unlock()
+			// The gateway's own closes (p.c == nil) revoked when they were sent: a later load may
+			// already hold a new token.
+			if p.c != nil && a.s.wsMCP != nil {
+				a.s.wsMCP.revoke(p.sid) // the session ended: its token is refused (FR-54)
+			}
 			if p.method == "session/delete" {
 				if err := a.s.store.DeleteSession(context.Background(), p.sid); err != nil {
 					a.s.audit.Log("store_error", a.fields(audit.Fields{Reason: "delete_session"}))
@@ -627,6 +663,9 @@ func (a *projectAgent) agentRequest(proc *agentProcess, msg *jsonv.Value, method
 		return
 	}
 	sid, _ := msg.Get("params").Get("sessionId").StringValue()
+	if a.s.draftPermission(a, proc, id, sid) { // a routine draft never gets an approval (routine_draft.go)
+		return
+	}
 	if a.s.tryAutoApprove(a, proc, id, sid, msg.Get("params")) { // D-124: this project's owner opted in
 		return
 	}
@@ -759,6 +798,8 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			if mcpMethods[method] {
 				p.mcp = mcpKept(msg.Get("params"))                                        // recorded for the session when the agent accepts it (D-088)
 				p.mcpIDs, p.mcpRec = a.s.mcpForRequest(a, method, key, msg.Get("params")) // the agent's list (D-107)
+				p.mcpKey, a.wsKey = a.wsKey, ""                                           // a workspace session/new's proxy key (workspace_proxy.go)
+				p.draft, a.wsDraft = a.wsDraft, nil
 			}
 			switch method {
 			case "session/set_mode":
@@ -858,7 +899,9 @@ func (a *projectAgent) logTurnEnded(sessionID string, response *jsonv.Value) {
 	a.logEvent(sessionID, "turn_ended", gatewayNotification("_acpcode/turn_ended", sessionID, fields, "stopReason", "error"))
 	a.noteTurnEnd(sessionID, stopReason) // D-106: the turn-scope stop waits for this
 	// FR-23: a finished turn, or a failed one (the agent exited or refused it) pushes once.
-	if status == "error" {
+	if a.s.isDraftSession(sessionID) {
+		// A routine draft's turn is not the owner's: no push (routine_draft.go).
+	} else if status == "error" {
 		a.s.pushNotify(push.SessionFailed, a.id, sessionID, "")
 	} else {
 		a.s.pushNotify(push.TurnEnded, a.id, sessionID, "")

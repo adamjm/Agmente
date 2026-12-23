@@ -68,6 +68,9 @@ func (s *Server) deleteSession(who audit.Who, params *jsonv.Value) (any, *rpcErr
 	if err := s.store.DeleteSession(ctx, sid); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot delete the session"}
 	}
+	if s.wsMCP != nil {
+		s.wsMCP.revoke(sid) // a deleted session's proxy token is refused (FR-54)
+	}
 	s.audit.Log("session_delete", with(who, audit.Fields{Project: pid, Reason: fmt.Sprintf("agent=%t", agentDeleted)}))
 	return map[string]any{"deleted": true, "agent": agentDeleted}, nil
 }

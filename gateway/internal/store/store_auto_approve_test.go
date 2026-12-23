@@ -153,6 +153,7 @@ func TestSchema11SessionsReadAsInheritAfterMigration(t *testing.T) {
 	if err := s.RecordSession(ctx, "old-session", "dddddddddddd"); err != nil {
 		t.Fatal(err)
 	}
+	dropV13(t, s.db) // schema 13 is taken off too: reopening would re-run its steps
 	if _, err := s.db.Exec(`ALTER TABLE sessions DROP COLUMN auto_approve`); err != nil {
 		t.Fatal(err)
 	}
@@ -169,8 +170,8 @@ func TestSchema11SessionsReadAsInheritAfterMigration(t *testing.T) {
 	}
 	defer s.Close()
 	var version int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 12 {
-		t.Fatalf("schema version = %d, %v; want 12", version, err)
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 14 {
+		t.Fatalf("schema version = %d, %v; want 14", version, err)
 	}
 	if got, err := s.SessionAutoApprove(ctx, "old-session"); err != nil || got != nil {
 		t.Fatalf("an existing session after migration = %s, %v; want inherit", autoApproveString(got), err)
@@ -187,7 +188,7 @@ func TestSchema11SessionsReadAsInheritAfterMigration(t *testing.T) {
 func TestFreshDatabaseIsSchema12(t *testing.T) {
 	s := newAutoApproveStore(t)
 	var version int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 12 {
-		t.Fatalf("fresh schema version = %d, %v; want 12", version, err)
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 14 {
+		t.Fatalf("fresh schema version = %d, %v; want 14", version, err)
 	}
 }

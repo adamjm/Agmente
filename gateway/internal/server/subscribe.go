@@ -192,6 +192,8 @@ func (s *Server) replay(ctx context.Context, sub *subscription, after, head int6
 			switch {
 			case sub.plain:
 				batch = append(batch, s.history(e)...)
+			case e.Kind == "permission_request" && s.closedHeldRequest([]byte(e.Message)):
+				batch = append(batch, skippedNotification(sub.sid, e.Seq)) // as below, for a held call
 			case e.Kind == "elicitation_request" && !s.elicitationOpen([]byte(e.Message)):
 				// A question closed before this subscribe is history. Sending it would show a form
 				// the phone can only close, so its content is withheld (FR-44). The event keeps its

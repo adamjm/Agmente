@@ -372,7 +372,7 @@ func (a *projectAgent) stopAgent(ctx context.Context, sid string, force bool) (s
 	}
 	others := map[string]string{}
 	for s := range turns {
-		if s != sid {
+		if s != sid && !a.s.isDraftSession(s) { // a routine draft is not listed to a phone
 			others[s] = "running"
 		}
 	}
@@ -408,7 +408,9 @@ func (a *projectAgent) stopAgent(ctx context.Context, sid string, force bool) (s
 	}
 	stopped := make([]string, 0, len(affected))
 	for s := range affected {
-		stopped = append(stopped, s)
+		if !a.s.isDraftSession(s) {
+			stopped = append(stopped, s)
+		}
 	}
 	sort.Strings(stopped)
 

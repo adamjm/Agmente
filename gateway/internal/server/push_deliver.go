@@ -16,6 +16,12 @@ type pushJob struct {
 	projectID string
 	sessionID string
 	summary   string // approvals only: the tool call summary (D-111); held in memory, never stored
+	pending   int    // actions_waiting only: how many actions the owner must answer (D-149)
+}
+
+// isRunEvent says whether an event is about a routine run (D-149), which has no session.
+func isRunEvent(e push.Event) bool {
+	return e == push.ActionsWaiting || e == push.RunFailed
 }
 
 // pushDelivery is the APNs sender and its queue (D-053).
@@ -47,6 +53,20 @@ func (s *Server) pushNotify(event push.Event, projectID, sessionID, summary stri
 	}
 }
 
+// pushNotifyRun queues a run event (D-149). It has no session, so no device is held back for being in
+// one, and it carries only the count of actions. It never blocks, like pushNotify.
+func (s *Server) pushNotifyRun(event push.Event, pending int) {
+	p := s.push
+	if p == nil || !isRunEvent(event) {
+		return
+	}
+	select {
+	case p.queue <- pushJob{event: event, pending: pending}:
+	default:
+		s.audit.Log("push_dropped", audit.Fields{Reason: string(event)})
+	}
+}
+
 func (s *Server) pushWorker(ctx context.Context, p *pushDelivery) {
 	for {
 		select {
@@ -68,7 +88,9 @@ func (s *Server) deliverPush(ctx context.Context, p *pushDelivery, job pushJob) 
 	}
 	var payload []byte
 	var err error
-	if job.event == push.ApprovalNeeded {
+	if isRunEvent(job.event) {
+		payload, err = push.BuildRun(job.event, job.pending)
+	} else if job.event == push.ApprovalNeeded {
 		payload, err = push.BuildApproval(name, job.sessionID, job.summary)
 	} else {
 		payload, err = push.Build(job.event, name, job.sessionID)
@@ -86,7 +108,7 @@ func (s *Server) deliverPush(ctx context.Context, p *pushDelivery, job pushJob) 
 		if ctx.Err() != nil {
 			return
 		}
-		if s.subscribedDevice(job.sessionID, t.Identity, t.Device) {
+		if !isRunEvent(job.event) && s.subscribedDevice(job.sessionID, t.Identity, t.Device) {
 			continue
 		}
 		fields := audit.Fields{Identity: t.Identity, Device: t.Device, Project: job.projectID}

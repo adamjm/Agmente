@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"acpcode/gateway/internal/audit"
@@ -93,6 +94,7 @@ func (s *Server) sessionIndex(ctx context.Context, who audit.Who, params *jsonv.
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read sessions"}
 	}
+	rows = slices.DeleteFunc(rows, func(r store.SessionRow) bool { return s.isDraftSession(r.SessionID) }) // routine_draft.go
 	recorded, err := s.store.SessionRunners(ctx, projectID)
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read sessions"}

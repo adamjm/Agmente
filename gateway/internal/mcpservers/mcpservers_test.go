@@ -168,3 +168,108 @@ func TestListHasAtMostMaxEntries(t *testing.T) {
 		t.Fatalf("entry %d: %v", MaxEntries+1, err)
 	}
 }
+
+// Sandbox is "srt" unless the entry says "none", and "none" is only for stdio entries (D-147).
+func TestSandboxRulesAndDefault(t *testing.T) {
+	lib := Open(t.TempDir())
+	e, err := lib.Put(Input{Name: "local", Transport: "stdio", Command: "/opt/x/bin", Sandbox: "none"})
+	if err != nil || e.SandboxMode() != "none" {
+		t.Fatalf("stdio none: %+v, %v", e, err)
+	}
+	d, err := lib.Put(Input{Name: "default", Transport: "stdio", Command: "/opt/x/bin"})
+	if err != nil || d.SandboxMode() != "srt" {
+		t.Fatalf("default: %+v, %v", d, err)
+	}
+	bad := map[string]Input{
+		"http none":   {Name: "h1", Transport: "http", URL: "https://mcp.example.test/mcp", Sandbox: "none"},
+		"unknown":     {Name: "u", Transport: "stdio", Command: "/opt/x/bin", Sandbox: "docker"},
+		"case":        {Name: "c", Transport: "stdio", Command: "/opt/x/bin", Sandbox: "NONE"},
+		"http domain": {Name: "h2", Transport: "http", URL: "https://mcp.example.test/mcp", AllowedDomains: []string{"example.test"}},
+	}
+	for label, in := range bad {
+		if _, err := lib.Put(in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", label, err)
+		}
+	}
+}
+
+// An entry on disk with a sandbox value this code does not know is read as "srt" (fail closed).
+func TestUnknownSandboxOnDiskFailsClosed(t *testing.T) {
+	for _, raw := range []string{`""`, `"srt"`, `"bogus"`, `"NONE"`, `null`} {
+		e := Entry{Transport: "stdio"}
+		if err := json.Unmarshal([]byte(`{"sandbox":`+raw+`}`), &e); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.SandboxMode(); got != "srt" {
+			t.Errorf("sandbox %s read as %q, want srt", raw, got)
+		}
+	}
+}
+
+// allowedDomains: host patterns only, stdio only; refusals name the field.
+func TestAllowedDomainsRules(t *testing.T) {
+	lib := Open(t.TempDir())
+	ok, err := lib.Put(Input{Name: "ok", Transport: "stdio", Command: "/opt/x/bin", AllowedDomains: []string{"api.example.test", "*.example.test"}})
+	if err != nil || len(ok.AllowedDomains) != 2 {
+		t.Fatalf("valid domains: %+v, %v", ok, err)
+	}
+	bad := map[string][]string{
+		"ip":        {"127.0.0.1"},
+		"bare star": {"*"},
+		"upper":     {"API.example.test"},
+		"path":      {"example.test/x"},
+		"empty":     {""},
+		"space":     {"a b.test"},
+		"count":     make([]string, 65),
+	}
+	for label, domains := range bad {
+		if label == "count" {
+			for i := range domains {
+				domains[i] = "h" + string(rune('a'+i%26)) + ".example.test"
+			}
+		}
+		_, err := lib.Put(Input{Name: "bad-" + strings.ReplaceAll(label, " ", "-"), Transport: "stdio", Command: "/opt/x/bin", AllowedDomains: domains})
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "allowedDomains") {
+			t.Errorf("%s: err = %v, want ErrInvalid naming allowedDomains", label, err)
+		}
+	}
+}
+
+// signInHelp is shown to the phone (it is text the admin wrote, no secret), and is bounded.
+func TestSignInHelpIsListedAndBounded(t *testing.T) {
+	lib := Open(t.TempDir())
+	if _, err := lib.Put(Input{Name: "mail", Transport: "stdio", Command: "/opt/x/bin", SignInHelp: "Open Mail once and allow automation."}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := lib.List()
+	if err != nil || len(listed) != 1 || listed[0].SignInHelp != "Open Mail once and allow automation." {
+		t.Fatalf("listed = %+v, %v", listed, err)
+	}
+	if _, err := lib.Put(Input{Name: "long", Transport: "stdio", Command: "/opt/x/bin", SignInHelp: strings.Repeat("a", 1025)}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("long help: %v", err)
+	}
+	if _, err := lib.Put(Input{Name: "ctl", Transport: "stdio", Command: "/opt/x/bin", SignInHelp: "a\x00b"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("control character: %v", err)
+	}
+}
+
+// An unsandboxed server needs a known program, and no host pattern may stand for an address or a
+// whole top-level domain.
+func TestUnsandboxedCommandAndDomainTraps(t *testing.T) {
+	lib := Open(t.TempDir())
+	bad := map[string]Input{
+		"relative":     {Command: "npx", Sandbox: "none"},
+		"dot relative": {Command: "./server", Sandbox: "none"},
+		"none domains": {Command: "/opt/x", Sandbox: "none", AllowedDomains: []string{"example.test"}},
+		"short ip":     {Command: "/opt/x", AllowedDomains: []string{"127.1"}},
+		"decimal ip":   {Command: "/opt/x", AllowedDomains: []string{"2130706433"}},
+		"hex ip":       {Command: "/opt/x", AllowedDomains: []string{"0x7f000001"}},
+		"wild tld":     {Command: "/opt/x", AllowedDomains: []string{"*.com"}},
+	}
+	for label, in := range bad {
+		in.Name, in.Transport = label, "stdio"
+		if _, err := lib.Put(in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", label, err)
+		}
+	}
+}

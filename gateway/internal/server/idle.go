@@ -180,6 +180,9 @@ func (a *projectAgent) idleCheck(proc *agentProcess, idle time.Duration) bool {
 		}
 		delete(a.live, sid)
 		delete(a.sessionActive, sid)
+		if a.s.wsMCP != nil {
+			a.s.wsMCP.revoke(sid) // the session is closed: its proxy token ends (FR-54)
+		}
 		a.nextID++
 		n := a.nextID
 		a.pending[n] = &pendingRequest{method: "session/close", sid: sid}

@@ -14,8 +14,7 @@ struct ACPCodeApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environment(\.managedObjectContext, persistenceController.container.viewContext)
+            rootView
         }
 #if os(macOS) || targetEnvironment(macCatalyst)
         .commands {
@@ -32,5 +31,23 @@ struct ACPCodeApp: App {
             }
         }
 #endif
+    }
+
+    @ViewBuilder
+    private var rootView: some View {
+#if DEBUG
+        if ProductivityGalleryView.requested {
+            ProductivityGalleryView()
+        } else {
+            contentView
+        }
+#else
+        contentView
+#endif
+    }
+
+    private var contentView: some View {
+        ContentView()
+            .environment(\.managedObjectContext, persistenceController.container.viewContext)
     }
 }

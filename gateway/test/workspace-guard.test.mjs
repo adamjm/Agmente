@@ -1,0 +1,137 @@
+// No shortcut reaches the productivity workspace (FR-59, D-142, T-55): each path is refused or
+// hidden, on the wire.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { auth, connect, rpc, startGateway, userProjects } from './helpers.mjs';
+import { callTool, freePort, grantToken, PUBLIC_ORIGIN } from './connector-helpers.mjs';
+import { INTENT_TOKEN, productivityConfig } from './workspace-helpers.mjs';
+
+async function boot(overrides = {}) {
+  const recDir = { path: '' };
+  const env = {};
+  const gw = await startGateway(overrides, {
+    env,
+    configFn: (dirs, config) => {
+      recDir.path = join(dirs.base, 'rec');
+      env.ACPCODE_TEST_RECORD_DIR = recDir.path;
+      productivityConfig(dirs, config);
+    },
+  });
+  const { ws } = await connect(gw.url, auth());
+  const list = await rpc(ws, '_acpcode/projects/list', {});
+  const workspace = list.result.projects.find((p) => p.kind === 'productivity');
+  const calls = () => {
+    const file = join(recDir.path, 'calls.jsonl');
+    return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+  };
+  const newSession = async (params = {}) => rpc(ws, 'session/new', { cwd: gw.dirs.workspace, mcpServers: [], ...params });
+  return { gw, ws, workspace, calls, newSession, stop: async () => { ws.close(); await gw.stop(); } };
+}
+
+const refused = (res, code, reason) => {
+  assert.equal(res.error?.code, code, JSON.stringify(res));
+  if (reason) assert.equal(res.error.data?.reason, reason, JSON.stringify(res));
+};
+
+test('other runners, phone MCP entries and auto-approve are refused; no request reaches an agent', async () => {
+  const h = await boot();
+  try {
+    refused(await h.newSession({ _meta: { 'acpcode/runner': 'bob' } }), -32602);
+    refused(await h.newSession({ mcpServers: [{ name: 'x', command: '/bin/x', args: [], env: [] }] }), -32602, 'phone_servers');
+    refused(await h.newSession({ _meta: { 'acpcode/autoApprove': true } }), -32003);
+    refused(await rpc(h.ws, '_acpcode/projects/setAutoApprove', { projectId: h.workspace.id, enabled: true }), -32001, 'productivity');
+    assert.equal(h.gw.spawned(), 0, 'no agent started');
+
+    const made = await h.newSession();
+    const sid = made.result?.sessionId;
+    assert.ok(sid, JSON.stringify(made));
+    refused(await rpc(h.ws, '_acpcode/sessions/setAutoApprove', { sessionId: sid, enabled: true }), -32001, 'productivity');
+    refused(await rpc(h.ws, '_acpcode/mcp/servers/setEnabled', { sessionId: sid, ids: [] }), -32001, 'productivity');
+    // The workspace agent gets exactly one MCP server: the gateway proxy (FR-53, D-139). It has no list.
+    const sent = h.calls().filter((c) => c.method === 'session/new').map((c) => c.params.mcpServers);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].map((s) => [s.name, s.type]), [['gw', 'http']]);
+    assert.match(sent[0][0].url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('writes into the workspace are refused, under a case variant of its path too', async () => {
+  const h = await boot();
+  try {
+    const projectId = h.workspace.id;
+    for (const [method, params] of [
+      ['_acpcode/mcp/set', { projectId, name: 'x', disabled: false, alwaysAllow: ['send'] }],
+      ['_acpcode/skills/put', { projectId, scope: 'project', name: 'a', content: 'x' }],
+      ['_acpcode/skills/delete', { projectId, scope: 'project', name: 'a' }],
+      ['_acpcode/files/upload', { projectId, path: 'a.txt', contentBase64: 'eA==' }],
+      ['_acpcode/git/push', { projectId, credentialId: '0'.repeat(12), confirm: true }],
+    ]) {
+      refused(await rpc(h.ws, method, params), -32001, 'productivity');
+    }
+    assert.equal(existsSync(join(h.gw.dirs.workspace, 'a.txt')), false);
+    assert.equal(existsSync(join(h.gw.dirs.workspace, '.bob')), false);
+    refused(await rpc(h.ws, '_acpcode/projects/createWorktree', { projectId }), -32602);
+    for (const path of [h.gw.dirs.workspace, join(h.gw.dirs.root, 'ASSISTANT'), h.gw.dirs.root]) {
+      const res = await rpc(h.ws, '_acpcode/projects/create', { name: 'code', path });
+      refused(res, -32602);
+    }
+    const after = await rpc(h.ws, '_acpcode/projects/list', {});
+    assert.deepEqual(userProjects(after.result.projects).map((p) => p.id), [projectId]);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('an intent token neither sees the workspace nor starts or continues a session in it', async () => {
+  const h = await boot();
+  try {
+    const made = await h.newSession();
+    const sid = made.result.sessionId;
+    const { ws } = await connect(h.gw.url, auth(INTENT_TOKEN));
+    const states = [];
+    ws.on('message', (d) => {
+      const msg = JSON.parse(d.toString());
+      if (msg.method === '_acpcode/project/state') states.push(msg.params.projectId);
+    });
+    const list = await rpc(ws, '_acpcode/projects/list', {});
+    assert.equal(list.result.projects.some((p) => p.id === h.workspace.id), false);
+    const prompt = [{ type: 'text', text: 'hello' }];
+    refused(await rpc(ws, 'session/new', { cwd: h.gw.dirs.workspace }), -32003);
+    refused(await rpc(ws, '_acpcode/sessions/create', { cwd: h.gw.dirs.workspace, prompt }), -32003);
+    refused(await rpc(ws, '_acpcode/sessions/prompt', { sessionId: sid, prompt }), -32003);
+    refused(await rpc(ws, 'session/prompt', { sessionId: sid, prompt }), -32003);
+    assert.equal(states.includes(h.workspace.id), false, 'no workspace state for this token');
+    assert.equal(h.calls().filter((c) => c.method === 'session/prompt').length, 0);
+    ws.close();
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a connector grant for all projects neither lists nor reaches the workspace', async () => {
+  const connectorPort = await freePort();
+  const h = await boot({
+    connector: { enabled: true, port: connectorPort, publicOrigin: PUBLIC_ORIGIN, allowedOrigins: ['https://claude.ai'], pairingTimeoutSeconds: 3 },
+  });
+  try {
+    const made = await h.newSession();
+    const sid = made.result.sessionId;
+    const gw = { ...h.gw, connectorPort, connectorUrl: `http://127.0.0.1:${connectorPort}` };
+    const { token } = await grantToken(gw, h.ws, { projects: 'all' });
+    for (const [tool, args] of [['list_projects', {}], ['list_sessions', {}], ['list_sessions', { projectId: h.workspace.id }]]) {
+      const text = JSON.stringify(await callTool(gw, token, tool, args));
+      assert.equal(text.includes(sid) || text.includes(h.workspace.id), false, `${tool} shows the workspace: ${text}`);
+    }
+    for (const [tool, args] of [['get_context', { sessionId: sid }], ['send_prompt', { sessionId: sid, text: 'hello' }]]) {
+      const res = await callTool(gw, token, tool, args);
+      assert.equal(res.isError, true, JSON.stringify(res));
+    }
+    assert.equal(h.calls().filter((c) => c.method === 'session/prompt').length, 0);
+  } finally {
+    await h.stop();
+  }
+});

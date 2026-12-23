@@ -135,7 +135,11 @@ test('the gateway answers initialize itself, with the captured agent capabilitie
   try {
     const { ws } = await connect(gw.url, auth());
     const before = await rpc(ws, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true } } });
-    assert.equal(before.result.agentInfo.version, '2.0.9', 'the Bob 2.0.9 fixture before any agent ran');
+    // Before any agent has run: Bob 2.0.9's capabilities, but the configured runner's name and no
+    // version, so a gateway running another agent is never shown as Bob.
+    const fixture = JSON.parse(readFileSync(new URL('./fixtures/bob-initialize-2.0.9.json', import.meta.url), 'utf8'));
+    assert.deepEqual(before.result.agentCapabilities, (fixture.result ?? fixture).agentCapabilities);
+    assert.deepEqual(before.result.agentInfo, { name: 'default', title: 'default', version: '' });
     assert.deepEqual(before.result._meta['acpcode/gateway'], {
       version: '0.3.0-dev',
       extensions: ['projects', 'sessions', 'approvals', 'git', 'push', 'files'],

@@ -161,6 +161,9 @@ func (a *projectAgent) elicitationRequest(proc *agentProcess, msg *jsonv.Value, 
 		_, _ = a.write(proc, append(rpcErrorResponse(id, refusal), '\n'))
 		return
 	}
+	if a.s.draftElicitation(a, proc, id, sid) { // a routine draft asks the owner nothing
+		return
+	}
 	gwID := a.s.addElicitation(a, proc, id, sid)
 	msg.Obj["id"] = jsonv.Str(gwID)
 	a.s.emit(a.id, sid, "elicitation_request", msg.Marshal(), nil)

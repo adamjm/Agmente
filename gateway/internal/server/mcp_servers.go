@@ -129,6 +129,9 @@ func (a *projectAgent) closeLiveLocked(sid string) (*agentProcess, []byte) {
 		return nil, nil
 	}
 	delete(a.live, sid)
+	if a.s.wsMCP != nil {
+		a.s.wsMCP.revoke(sid) // the session is closed: its proxy token ends (FR-54)
+	}
 	delete(a.sessionActive, sid)
 	a.nextID++
 	n := a.nextID
@@ -247,6 +250,16 @@ func (s *Server) mcpForRequest(a *projectAgent, method, sid string, params *json
 	if params == nil || params.Kind != jsonv.Object {
 		return nil, false
 	}
+	if ws, err := s.projectIsWorkspace(context.Background(), a.id); err != nil || ws {
+		if err != nil { // fail closed: an unknown project gets no MCP server
+			if method == "session/new" {
+				dropEnabledIDs(params)
+			}
+			params.Set("mcpServers", emptyList())
+			return nil, false
+		}
+		return s.workspaceMCPForRequest(a, method, sid, params) // the proxy is the only server (FR-53)
+	}
 	if method != "session/new" {
 		params.Set("mcpServers", s.loadMCPLocked(a, sid, mcpKept(params)))
 		return nil, false
@@ -267,6 +280,13 @@ func (s *Server) mcpForRequest(a *projectAgent, method, sid string, params *json
 // loadMCPLocked is the list a session's load carries: the phone's own entries, then the enabled
 // gateway servers stored for the session. It must be called with a.mu held.
 func (s *Server) loadMCPLocked(a *projectAgent, sid string, own *jsonv.Value) *jsonv.Value {
+	// Also the gateway's own load after an idle stop: the workspace gets no server there either.
+	if ws, err := s.projectIsWorkspace(context.Background(), a.id); err != nil || ws {
+		if err != nil {
+			return emptyList()
+		}
+		return s.workspaceLoadList(a, sid)
+	}
 	ids, err := s.store.SessionMCP(context.Background(), sid)
 	if err != nil {
 		s.audit.Log("store_error", a.fields(audit.Fields{Reason: "session_mcp"}))

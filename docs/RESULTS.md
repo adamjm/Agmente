@@ -2131,3 +2131,160 @@ Same Mac as the entries above.
 - Simulator (iPhone 17 Pro, iOS 26.2), local gateway with the fake agent, 110-turn thread: it opened at the bottom with no scroll-down button; "Show earlier (22 hidden)" kept turn 12 on screen. It moved up about 93 px on the 721 px wide image, probably the large title collapsing (not confirmed). This check ran before the last fix (keeping the first row in place).
 - Not checked on screen: the last fix, "Show more", streaming after the upgrade, rotation. Streaming and a width change are covered by unit tests only. Device scrolling is not checked.
 - Review (Sonnet, read-only) found the two scroll jumps above and a trap on duplicate row ids; all three are fixed.
+
+## 2026-12-23 Productivity probes 10.2, 10.3, 10.5 and screens (scripted model, not a real one)
+
+**Setup.** Downloaded with the owner's yes into `~/acpcode-probes`: bun 1.5.0, oh-my-pi 19.8.11 and 18.2.3, `@anthropic-ai/sandbox-runtime` 0.0.83. The live gateway was not touched; its installed omp version is still unknown (it is not on this machine), so task 10.1 is not complete. The model is a stand-in that asks for one tool per case; the MCP server is a fake.
+
+**10.2 and 10.5, approvals.** `OMP_BIN=<omp> BUN_DIR=<bun bin> node gateway/scripts/probe-omp-approvals.mjs`. "direct" means `tools.commands: false` and `tools.xdev: false`. `asked` is what the ACP client was sent; `ran` is whether the tool took effect. In `cmd` rows the model calls the MCP tool as a bash command (omp 19 only; on 18 that command does not exist).
+
+```
+=== omp 19
+cmd default                                asked=nothing                                              ran=true called=true
+cmd always-ask reject                      asked=permission[allow_once,allow_always,reject_once]      ran=false called=true
+cmd always-ask allow                       asked=permission[allow_once,allow_always,reject_once]      ran=true called=true
+mcp default (commands on)                  asked=nothing                                              ran=false called=false
+mcp direct default                         asked=nothing                                              ran=true called=true
+mcp direct always-ask reject               asked=permission[allow_once,allow_always,reject_once]      ran=false called=true
+mcp direct always-ask allow                asked=permission[allow_once,allow_always,reject_once]      ran=true called=true
+bash direct default                        asked=permission[allow_once,allow_always,reject_once,reject_always] ran=false called=true
+bash direct always-ask reject              asked=permission[allow_once,allow_always,reject_once,reject_always] ran=false called=true
+bash direct always-ask allow               asked=permission[allow_once,allow_always,reject_once,reject_always] ran=true called=true
+write direct default                       asked=nothing                                              ran=true called=true
+write direct always-ask reject             asked=permission[allow_once,allow_always,reject_once]      ran=false called=true
+write direct always-ask allow              asked=permission[allow_once,allow_always,reject_once]      ran=true called=true
+mcp ask: overlay vs project yolo           asked=permission[allow_once,allow_always,reject_once]      ran=false called=true
+mcp ask: overlay vs project per-tool allow asked=nothing                                              ran=true called=true
+mcp ask: overlay vs project commands on    asked=permission[allow_once,allow_always,reject_once]      ran=false called=true
+mcp: overlay per-tool prompt vs project allow asked=permission[allow_once,reject_once]                   ran=false called=true
+mcp: overlay per-tool deny vs project allow asked=nothing                                              ran=false called=true
+mcp ask, overlay allows the tool           asked=nothing                                              ran=true called=true
+=== omp 18
+cmd default                                asked=permission[allow_once,allow_always,reject_once,reject_always] ran=false called=true
+cmd always-ask reject                      asked=permission[allow_once,allow_always,reject_once,reject_always] ran=false called=true
+cmd always-ask allow                       asked=permission[allow_once,allow_always,reject_once,reject_always] ran=false called=true
+mcp default (commands on)                  asked=nothing                                              ran=false called=false
+mcp direct default                         asked=nothing                                              ran=true called=true
+mcp direct always-ask reject               asked=elicitation                                          ran=false called=true
+mcp direct always-ask allow                asked=elicitation                                          ran=true called=true
+bash direct default                        asked=permission[allow_once,allow_always,reject_once,reject_always] ran=false called=true
+bash direct always-ask reject              asked=permission[allow_once,allow_always,reject_once,reject_always] ran=false called=true
+bash direct always-ask allow               asked=permission[allow_once,allow_always,reject_once,reject_always] ran=true called=true
+write direct default                       asked=nothing                                              ran=true called=true
+write direct always-ask reject             asked=elicitation                                          ran=false called=true
+write direct always-ask allow              asked=elicitation                                          ran=true called=true
+mcp ask: overlay vs project yolo           asked=elicitation                                          ran=false called=true
+mcp ask: overlay vs project per-tool allow asked=nothing                                              ran=true called=true
+mcp ask: overlay vs project commands on    asked=elicitation                                          ran=false called=true
+mcp: overlay per-tool prompt vs project allow asked=elicitation                                          ran=false called=true
+mcp: overlay per-tool deny vs project allow asked=nothing                                              ran=false called=true
+mcp ask, overlay allows the tool           asked=nothing                                              ran=true called=true
+```
+
+Findings:
+- **Default config, both versions:** an MCP call and a file write run with no prompt. A bash command asks.
+- **omp 19 default** does not offer MCP tools to the model. It mounts them as bash commands (`tools.commands: true`). With no approval mode set, such a call ran unprompted.
+- With `tools.approvalMode: always-ask`: omp 19 sends `session/request_permission`; omp 18 sends a form elicitation.
+- A `--config` overlay beats a project `.omp/config.yml` that sets `yolo` or `commands: true`.
+- **A project per-tool `allow` beats an overlay that sets only the mode.** An overlay per-tool `prompt` or `deny` beats it. So the overlay must name every tool it wants to guard.
+- A `deny` tool stays offered to the model and is refused when called.
+
+Not tested: edit and delete, the wait timeout for a prompt, project extensions, hooks and `.mcp.json`, subagents, omp 18's default `xd://` route to MCP tools, any real model.
+
+**10.3, sandbox reach.** `SRT_BIN=<srt> node gateway/scripts/probe-proxy-reach.mjs` (curl inside srt, servers on the Mac).
+
+| srt setting | gateway port | another local program | Unix socket |
+| --- | --- | --- | --- |
+| none | blocked | blocked | blocked |
+| `allowLocalBinding` | reached (direct) | reached (direct) | blocked |
+| `allowedDomains: ['localhost']` | reached (via srt proxy) | reached (via srt proxy) | blocked |
+| `allowUnixSockets: [path]` | blocked | blocked | reached |
+
+omp 19.8.11 under srt: with `allowLocalBinding` it ran a turn and called the fake MCP tool after a prompt. Without it the turn failed: the model provider on localhost was unreachable (EPERM). So C-2 stands. A Unix socket would close it only if the model were also reached through a socket; not tested.
+
+**AppleScript MCP servers (10.3a), read in source, nothing run.** srt 0.0.83 denies Apple events by default. `allowAppleEvents: true` allows them, and srt's own description says this "removes code-execution isolation: sandboxed commands can launch other applications unsandboxed with no user prompt" (`dist/sandbox/sandbox-config.js`). So an AppleScript server cannot be both sandboxed and useful.
+
+**Screens (sample data, no gateway code).** `xcodebuild ... -destination 'platform=iOS Simulator,name=iPhone 17' test -only-testing:ACPCodeTests` → pass: 861 XCTest tests (1 skipped: the cache file protection check, which the simulator cannot report), 376 Swift Testing tests. Screens were looked at in the simulator with `-productivityGallery <screen>` (debug builds), light appearance, default text size. Not checked: VoiceOver, large text, dark appearance, iPad, any device, taps beyond opening each screen.
+
+## 2026-12-23 Productivity gateway: read path (tasks 10.9 to 10.15, pure parts of 10.16 and 12.1)
+
+Built by Haiku agents, each part reviewed and fixed by a Sonnet agent ("accept with gaps" for all).
+
+**What exists.** `productivity` config block; schema v13; `internal/mcpclient`, `upstream`, `proxy`, `toolrules`, `overlay`, `schedule`, `proposals`; `mcp-server sync` and `tool-rule list|set`; the workspace project and its guards; a workspace session gets one MCP server, the proxy, which lists and runs only reviewed `read` tools set to Runs.
+
+**Checks.** `scripts/check.sh` → exit 1 at the wire suite: 388 of 389 pass. Failing: `supervisor.test.mjs` "the gateway answers initialize itself, ..." (recorded earlier as failing on a clean HEAD; not rechecked). Go vet, unit tests and simulation tests passed. Later check steps did not run.
+
+**One end-to-end turn (review agent).** Real `srt` 0.0.83 and omp 19.8.11, scripted model, short `stateDir`: only `mcp__gw_mail_read_mail` was offered and it ran with no prompt; the Off tool, bash, write and read were "not found"; no proxy token in state files or the audit log.
+
+**Found and fixed after that turn.** A project `.omp/config.yml` (`mcp.acpServers` plus a per-tool allow) with `.mcp.json` made omp load a second MCP server and call it unprompted. The overlay now sets `mcp.acpServers: []` and `mcp.enableProjectConfig: false`. `TestContentStopsProjectMCPServers` failed before the change and passes after. The reviewer saw these two settings block it in a scratch copy; the end-to-end turn was not rerun with the final code.
+
+**Open.**
+- With a long `stateDir`, `session/new` fails under srt: omp uses a socket in `/tmp/omp-501/` (EPERM).
+- omp 18 is refused: it still loads project tools. The live install must move to 19.x (10.1).
+- omp extensions or config in the agent's home (writable in the shell runner, shared by both runners): not tested. Shell runner and two concurrent sessions: not tested end to end.
+- An oversize tool result is refused, not cut and marked (NFR-19). Secrets inside a successful result reach the agent.
+- Not wired: scheduler, routines, proposals, Asks calls, and the app. No real mail or calendar server has been connected.
+- 10.11's `fake-mcp.mjs` fixture and `server/mcp_upstream.go` were replaced by `internal/upstream`; 10.9's example config and `deploy/omp-config` are not done.
+
+## 2026-12-23 Approvals for Asks tool calls (tasks 10.4, 12.1 store, 12.2, 12.8, and the app's review of arguments)
+
+Built by Haiku agents, each part reviewed and fixed by a Sonnet agent.
+
+**10.4, omp 19.8.11 MCP call wait** (`gateway/scripts/probe-omp-mcp-timeout.mjs`, scripted model, fake server). Default 600 s (a 630 s call failed at 600.0 s). `OMP_MCP_TIMEOUT_MS` raises it; longest proved 3900 s. A per-server `timeout` in `session/new` is ignored. omp re-runs a call by itself on HTTP 404, 502, 503 and on JSON-RPC "Session not found". On timeout it closes the request.
+
+**What works.** A workspace session's Asks call is held until the phone answers `allow_once`; the limit is min(approval timeout, 3600 s) and omp's timeout is that plus 120 s. Reject, timeout, stop, agent exit, restart and a cancelled request run nothing. The phone shows every argument before Allow can be tapped. The Live Activity offers no answer for a workspace approval.
+
+**Checks.** `scripts/check.sh` → exit 1: 402 of 403 wire tests pass; the failure is the older `supervisor.test.mjs` initialize test. `xcodebuild ... -only-testing:ACPCodeTests` on iPhone 17 → TEST SUCCEEDED (376 Swift Testing tests and the XCTest suite).
+
+**End to end** (review agent, real srt, omp 19.8.11, scripted model): after 71 s of waiting there were 0 upstream calls; approved over the gateway socket, it ran once; a reject ran nothing.
+
+**Not done or not verified.**
+- Proposal methods and the executor (12.3 server, 12.4): only routines would create proposals, and routines do not exist. The store and proxy halves are built.
+- Change tools set to Runs now execute with no prompt, as D-140 says.
+- Nothing checked on a device; no tap-through of the inbox or the running strip. The in-session approval may appear as a second card beside omp's own tool row.
+- Long decimals can be shown rounded; the app warns on numbers.
+- Approval ids repeat across gateways, so a stale Live Activity could answer another server's approval of the same number (older than this work).
+- Approved and then revoked before running: the phone gets no outcome event.
+
+## 2026-12-24 Routines on the gateway, and the productivity screens connected (tasks 10.16, 11.1, 11.2, 11.6, 11.7, 12.3 to 12.7, 14.1 to 14.7, in part)
+
+Built by Haiku agents; each part reviewed and fixed by a Sonnet agent.
+
+**Built.** `_acpcode/productivity/info`, `mcp/rules/*`, `proposals/*`, `routines/*`; the run queue and executor; the scheduler; run push events; Swift client types; a Productivity entry with Approvals, Tools, New session and Routines.
+
+**Checks.**
+- `scripts/check.sh` → exit 1: 432 of 433 wire tests pass; the failure is the older `supervisor.test.mjs` initialize test. Go vet, unit and simulation tests pass. Later steps of the script did not run.
+- `swift test` in `ACPClient/` → 402 XCTest and 10 Swift Testing tests, 0 failures.
+- `xcodebuild ... -only-testing:ACPCodeTests` (simulator) → 939 XCTest (1 skipped) and 376 Swift Testing tests, 0 failures.
+- Review agent: a locally built gateway with the fake agent and fake MCP server, driven by the app's client; only the two approved calls reached the MCP server. Screens were looked at on an iPhone 17 Pro simulator.
+
+**Not built.**
+- A model-written routine draft (`gateway_draft_routine`) and drafting from a session. A description becomes the routine's instructions under a fixed header.
+- `gateway_note`, the `productivity/changed` notification, server reachability updates.
+- Today, Upcoming and Tasks (need the owner's servers, task 10.8), and the Code/Productivity area switch.
+
+**Not verified.** No device, no real mail or calendar server, no real model run of a routine. Approve, Face ID and session start were not tapped in the UI. Approving a stored action asks for no Face ID (Q-7 open).
+
+**Known limits.** A routine on the shell runner sends shell and file approvals to the phone, outside its narrowed rules and action cap. A finished run's session gets no tools again. A hung run is marked failed but its agent is only asked to stop.
+
+## 2026-12-24 Model-written routine draft (D-151, task 14.2, T-80 in part)
+
+Design: `docs/design/routine-model-draft.md`, tasks D1 to D6. Built by Haiku agents, reviewed and fixed by Sonnet agents.
+
+- `scripts/check.sh` -> exit 1. Wire tests 447 of 448 pass. The failure is the older "the gateway answers initialize itself ..." (supervisor.test.mjs). go vet and Go tests pass; the script stops there.
+- `swift test --package-path ACPClient` -> 412 XCTest and 10 Swift Testing, 0 failures.
+- `xcodebuild ... iPhone 17 -only-testing:ACPCodeTests test` -> 966 XCTest (1 skipped) and 376 Swift Testing, 0 failures.
+- `gofmt -l gateway` flags only `session_list_test.go`, which this work did not change.
+- Review fixes: a phone that knew a draft session id could reach it; a cancelled or timed-out draft could leave a visible session or still save; revoking the phone's token during a draft could crash the gateway; in the app, a gateway restart left "Drafting" running forever, and an old draft could open over new words.
+
+Not done or not verified:
+- T-80 with a real omp and local model (design task D7) has not run.
+- No app button drafts from a finished session; the gateway and client support it.
+- A permission request with another or empty session id during a draft would reach the phone as a normal approval. It is never auto-allowed.
+- What omp puts in a tool call title, and whether it deletes a session transcript, are not checked.
+
+## 2026-12-24 The older initialize wire test (T-1)
+
+- Cause: commit 7f613ab changed the answer before any agent has run (runner's name, empty version, so another agent is not shown as Bob) and did not update `gateway/test/supervisor.test.mjs`.
+- Fix: the test now asserts that behaviour exactly, and also that the capabilities equal the Bob 2.0.9 fixture. No gateway code changed.
+- `scripts/check.sh` -> exit 0, "All checks passed."

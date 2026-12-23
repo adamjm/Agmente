@@ -44,6 +44,8 @@ final class ApprovalAnswerServiceTests: XCTestCase {
         let service = ApprovalAnswerService()
         service.clientProvider = { GatewayClient(fake) }
         service.onClosed = closed
+        // The coordinator sets this rule at launch (task 12.8). These tests are about the answer path, so they allow it.
+        service.answerAllowed = { _ in true }
         return service
     }
 

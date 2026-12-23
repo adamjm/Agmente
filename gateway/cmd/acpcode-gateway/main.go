@@ -3,7 +3,8 @@
 //	acpcode-gateway --config <file> [--dry-run]
 //	acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]
 //	acpcode-gateway --config <file> revoke-token <device-id>
-//	acpcode-gateway --config <file> mcp-server list|put|delete [id]   (the gateway's MCP list, D-107)
+//	acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]   (the gateway's MCP list, D-107)
+//	acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule ...   (FR-55)
 package main
 
 import (
@@ -30,7 +31,7 @@ import (
 	"acpcode/gateway/internal/store"
 )
 
-const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway --config <file> revoke-token <device-id>\n"
+const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n"
 
 // pidFileName is the running gateway's process id, in the state directory. revoke-token signals it.
 const pidFileName = "gateway.pid"
@@ -44,6 +45,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "mcp-server" {
 		os.Exit(mcpServerCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "tool-rule" {
+		os.Exit(toolRuleCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
 	}
 	os.Exit(run(os.Args[1:]))
 }
@@ -193,6 +197,8 @@ func printSummary(cfg *config.Config) int {
 		Limits        config.Limits `json:"limits"`
 		Push          any           `json:"push"`
 		Files         any           `json:"files"`
+		// Left out when the block is absent, so such a summary is unchanged.
+		Productivity *config.Productivity `json:"productivity,omitempty"`
 	}{
 		Files:         filesSummary(cfg.Files),
 		Listen:        fmt.Sprintf("%s:%d", cfg.ListenHost, cfg.ListenPort),
@@ -205,6 +211,7 @@ func printSummary(cfg *config.Config) int {
 		StateDir:      cfg.StateDir,
 		Limits:        cfg.Limits,
 		Push:          pushSummary(cfg.Push),
+		Productivity:  cfg.Productivity,
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)

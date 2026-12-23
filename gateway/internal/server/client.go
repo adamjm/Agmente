@@ -114,7 +114,8 @@ func (c *client) slow() {
 
 // closeWith starts a close handshake once. After it, nothing more is sent or forwarded.
 func (c *client) closeWith(code int, reason string) {
-	if c.closing.CompareAndSwap(false, true) {
+	// A gateway-made client (sessions_create.go) has no socket to close.
+	if c.closing.CompareAndSwap(false, true) && c.ws != nil {
 		go func() { _ = c.ws.Close(websocket.StatusCode(code), reason) }()
 	}
 }

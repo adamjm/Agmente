@@ -1,0 +1,145 @@
+import Combine
+import Foundation
+import SwiftUI
+
+/// Logic for the "Ask or add a task" field (6.1). Return starts a workspace session with the text;
+/// the "Add as task" chip adds a task. The chip reuses one client id per text, so a retry cannot add twice.
+@MainActor
+final class ProductivityComposerModel: ObservableObject {
+    struct StartedSession: Equatable {
+        let sessionId: String
+        let prompt: String
+    }
+
+    @Published var draft = ""
+    @Published private(set) var isBusy = false
+    @Published private(set) var errorMessage: String?
+
+    private let service: any ProductivityService
+    private var taskAttempt: (text: String, clientId: UUID)?
+
+    init(service: any ProductivityService) {
+        self.service = service
+    }
+
+    var trimmedDraft: String {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The "Add as task" chip shows only when there is text.
+    var canAddTask: Bool { !trimmedDraft.isEmpty && !isBusy }
+    var canStart: Bool { !trimmedDraft.isEmpty && !isBusy }
+
+    /// Starts a workspace session with the text. The gateway's `startSession` takes no prompt text, so the caller
+    /// delivers `prompt` to the returned session. Clears the draft on success.
+    func startSession() async -> StartedSession? {
+        let text = trimmedDraft
+        guard !text.isEmpty, !isBusy else { return nil }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let id = try await service.startSession(serverIds: [], shell: false)
+            draft = ""
+            errorMessage = nil
+            return StartedSession(sessionId: id, prompt: text)
+        } catch let error as ProductivityError {
+            errorMessage = error.message
+        } catch {
+            errorMessage = "Something went wrong. Try again."
+        }
+        return nil
+    }
+
+    /// For a screen that cannot yet open a session and send it the text. The draft is kept.
+    func reportCannotStart() {
+        errorMessage = "Can't start a session from here yet. Add it as a task, or start one from the menu."
+    }
+
+    /// Adds the text as a task. Returns the task on success and clears the draft.
+    func addTask() async -> ProdTask? {
+        let text = trimmedDraft
+        guard !text.isEmpty, !isBusy else { return nil }
+        let clientId: UUID
+        if let attempt = taskAttempt, attempt.text == text {
+            clientId = attempt.clientId
+        } else {
+            clientId = UUID()
+            taskAttempt = (text, clientId)
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let task = try await service.addTask(title: text, clientId: clientId)
+            // Text typed while the request ran is kept.
+            if trimmedDraft == text { draft = "" }
+            taskAttempt = nil
+            errorMessage = nil
+            return task
+        } catch let error as ProductivityError {
+            errorMessage = error.message
+        } catch {
+            errorMessage = "Something went wrong. Try again."
+        }
+        return nil
+    }
+}
+
+/// The composer field with its two actions. Text from the field is sent as typed; nothing is rendered as Markdown.
+struct ProductivityComposer: View {
+    @StateObject private var model: ProductivityComposerModel
+    private let prompt: String
+    private let onStarted: ((ProductivityComposerModel.StartedSession) -> Void)?
+    private let onTaskAdded: () -> Void
+
+    init(service: any ProductivityService,
+         prompt: String = "Ask or add a task",
+         onStarted: ((ProductivityComposerModel.StartedSession) -> Void)? = nil,
+         onTaskAdded: @escaping () -> Void = {}) {
+        _model = StateObject(wrappedValue: ProductivityComposerModel(service: service))
+        self.prompt = prompt
+        self.onStarted = onStarted
+        self.onTaskAdded = onTaskAdded
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ForkSpacing.s8) {
+            if let message = model.errorMessage {
+                Text(verbatim: message)
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.tone(.error))
+            }
+            if model.canAddTask {
+                Button {
+                    Task { if await model.addTask() != nil { onTaskAdded() } }
+                } label: {
+                    Label("Add as task", systemImage: "checkmark.circle")
+                        .font(ForkType.rowMeta)
+                }
+                .forkHitTarget()
+                .accessibilityHint("Adds the text as a task")
+            }
+            HStack(spacing: ForkSpacing.s8) {
+                TextField(prompt, text: $model.draft)
+                    .font(ForkType.rowTitle.weight(.regular))
+                    .submitLabel(.send)
+                    .onSubmit {
+                        guard model.canStart else { return }
+                        // Without someone to deliver the text, starting a session would lose it.
+                        guard let onStarted else {
+                            model.reportCannotStart()
+                            return
+                        }
+                        Task {
+                            if let started = await model.startSession() { onStarted(started) }
+                        }
+                    }
+                    .accessibilityHint(onStarted == nil ? "" : "Return starts a session with this text")
+            }
+            .padding(.horizontal, ForkSpacing.s16)
+            .padding(.vertical, ForkSpacing.s12)
+            .background(Capsule().fill(ForkColor.surfaceRow))
+        }
+        .padding(.horizontal, ForkSpacing.s16)
+        .padding(.vertical, ForkSpacing.s8)
+    }
+}

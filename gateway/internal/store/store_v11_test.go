@@ -14,6 +14,7 @@ import (
 // the schema 12 step fail with "duplicate column name".
 func dropV11Columns(t *testing.T, db *sql.DB) {
 	t.Helper()
+	dropV13(t, db) // schema 13 is taken off too: reopening would re-run its steps
 	for _, q := range []string{
 		`ALTER TABLE sessions DROP COLUMN auto_approve`,
 		`ALTER TABLE sessions DROP COLUMN runner`,

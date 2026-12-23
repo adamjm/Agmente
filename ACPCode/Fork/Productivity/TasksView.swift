@@ -1,0 +1,202 @@
+import SwiftUI
+
+/// All open tasks, grouped by time (docs/design/productivity-area-plan.md 6.5). Logic is in `TasksModel`.
+struct TasksView: View {
+    @StateObject private var model: TasksModel
+    @FocusState private var composerFocused: Bool
+    @State private var draft = ""
+    @State private var showsAllLater = false
+    private let service: any ProductivityService
+
+    /// Rows of "Later" shown before "Show all".
+    private static let laterPreviewLimit = 20
+
+    /// `queue` and `cache` are optional so the screen can be shown on its own; pass them to keep tasks and copies on the phone.
+    init(service: any ProductivityService, queue: PendingTaskQueue? = nil, cache: ProductivityCache? = nil, serverId: String? = nil) {
+        self.service = service
+        _model = StateObject(wrappedValue: TasksModel(service: service, queue: queue, cache: cache, serverId: serverId))
+    }
+
+    var body: some View {
+        List {
+            if model.isOffline {
+                Section {
+                    OfflineBanner(lastAnswered: model.lastAnswered,
+                                  detail: "Nothing can be sent from here. A task you add waits on this phone.",
+                                  retry: { Task { await model.load() } })
+                }
+            }
+            switch model.state {
+            case .loading:
+                Section {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+            case .failed(let message):
+                Section {
+                    Text(verbatim: message)
+                    Button("Try again") { Task { await model.load() } }
+                        .forkHitTarget()
+                }
+            case .loaded:
+                loadedContent
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Tasks")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    composerFocused = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Add a task")
+                .forkHitTarget()
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            composer
+        }
+        .task { await model.load() }
+        .refreshable { await model.load() }
+    }
+
+    @ViewBuilder
+    private var loadedContent: some View {
+        if !model.hasNothingSaved {
+            Section {
+                Text(verbatim: "\(model.openCount) open")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+            }
+        }
+        if model.isEmpty {
+            Section {
+                Text(model.hasNothingSaved ? "Nothing saved yet." : "No open tasks")
+                    .foregroundStyle(ForkColor.textSecondary)
+            }
+        }
+        if !model.pendingTaskProposals.isEmpty {
+            Section {
+                ForEach(model.pendingTaskProposals) { proposal in
+                    NavigationLink {
+                        ProposalReviewView(service: service, proposalId: proposal.id)
+                    } label: {
+                        proposalRow(proposal)
+                    }
+                }
+            } header: {
+                ProdSectionHeader(title: "Needs approval")
+            }
+        }
+        if !model.queuedItems.isEmpty {
+            Section {
+                ForEach(model.queuedItems) { item in
+                    queuedRow(item)
+                }
+            } header: {
+                ProdSectionHeader(title: "Waiting to send")
+            }
+        }
+        ForEach(model.groups) { group in
+            Section {
+                let limited = group.section == .later && !showsAllLater
+                ForEach(limited ? Array(group.tasks.prefix(Self.laterPreviewLimit)) : group.tasks) { task in
+                    taskRow(task)
+                }
+                if limited && group.tasks.count > Self.laterPreviewLimit {
+                    Button("Show all (\(group.tasks.count))") { showsAllLater = true }
+                        .forkHitTarget()
+                }
+            } header: {
+                ProdSectionHeader(title: group.section.rawValue, detail: "\(group.tasks.count)")
+            }
+        }
+        if let message = model.actionMessage {
+            Section {
+                Text(verbatim: message)
+                    .foregroundStyle(ForkColor.tone(.error))
+            }
+        }
+    }
+
+    private var composer: some View {
+        HStack(spacing: ForkSpacing.s8) {
+            TextField("Add a task", text: $draft)
+                .focused($composerFocused)
+                .submitLabel(.done)
+                .onSubmit(submit)
+            Button("Add", action: submit)
+                .buttonStyle(.borderless)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .forkHitTarget()
+        }
+        .padding(.horizontal, ForkSpacing.s16)
+        .padding(.vertical, ForkSpacing.s8)
+        .background(.bar)
+    }
+
+    private func submit() {
+        let text = draft
+        draft = ""
+        Task { await model.add(title: text) }
+    }
+
+    private func taskRow(_ task: ProdTask) -> some View {
+        let done = task.doneAt != nil
+        return HStack(alignment: .center, spacing: ForkSpacing.s12) {
+            Button {
+                Task { await model.complete(task) }
+            } label: {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(done ? ForkColor.tone(.accent) : ForkColor.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .forkHitTarget()
+            .disabled(done || model.isOffline)
+            .accessibilityLabel(done ? "\(task.title), done" : "Mark \(task.title) done")
+
+            VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                Text(verbatim: task.title)
+                    .font(ForkType.rowTitle)
+                    .strikethrough(done)
+                Text(verbatim: model.detail(for: task))
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+            }
+        }
+    }
+
+    private func proposalRow(_ proposal: ProdProposal) -> some View {
+        VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+            ProdPill(text: "Needs approval", glyph: "exclamationmark.circle", tone: .approval)
+            Text(verbatim: proposal.title)
+                .font(ForkType.rowTitle)
+            Text(verbatim: proposal.summary)
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func queuedRow(_ item: PendingTask) -> some View {
+        HStack(spacing: ForkSpacing.s12) {
+            VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                Text(verbatim: item.title)
+                    .font(ForkType.rowTitle)
+                Text(verbatim: item.refusal ?? "Waiting to send")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+            }
+            Spacer(minLength: ForkSpacing.s8)
+            Button("Remove") {
+                model.removeQueued(id: item.id)
+            }
+            // Borderless, so a tap elsewhere on the row does not remove the task.
+            .buttonStyle(.borderless)
+            .forkHitTarget()
+            .accessibilityLabel("Remove \(item.title) from the queue")
+        }
+    }
+}

@@ -13,6 +13,7 @@ import (
 
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/jsonv"
+	"acpcode/gateway/internal/store"
 )
 
 // autoApprovedBy is the answeredBy value the store and the phones see for an automatic answer.
@@ -42,6 +43,10 @@ func allowOutcome(options *jsonv.Value) *jsonv.Value {
 // project's switch decides. An empty session id uses the project's switch. Any read error means no:
 // the request goes to the phones.
 func (s *Server) autoApproves(ctx context.Context, projectID, sessionID string) bool {
+	p, err := s.store.ProjectByID(ctx, projectID)
+	if err != nil || p == nil || p.Kind == store.KindProductivity {
+		return false // the workspace never auto-approves (D-142)
+	}
 	if sessionID != "" {
 		v, err := s.store.SessionAutoApprove(ctx, sessionID)
 		if err != nil {
@@ -51,8 +56,7 @@ func (s *Server) autoApproves(ctx context.Context, projectID, sessionID string) 
 			return *v
 		}
 	}
-	p, err := s.store.ProjectByID(ctx, projectID)
-	return err == nil && p != nil && p.AutoApprove
+	return p.AutoApprove
 }
 
 // tryAutoApprove answers the permission request itself when the project's switch is on and the
@@ -85,6 +89,12 @@ func (s *Server) setAutoApprove(ctx context.Context, who audit.Who, params *json
 	v := params.Get("enabled")
 	if v == nil || v.Kind != jsonv.Bool {
 		return nil, invalidParams("enabled must be true or false")
+	}
+	if ws, err := s.projectIsWorkspace(ctx, id); err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"}
+	} else if ws {
+		s.audit.Log("workspace_refused", with(who, audit.Fields{Project: id, Reason: "auto_approve"}))
+		return nil, refusedInWorkspace("auto-approve cannot be set in the productivity workspace")
 	}
 	p, err := s.store.SetAutoApprove(ctx, id, v.B)
 	if err != nil {
@@ -139,6 +149,12 @@ func (s *Server) setSessionAutoApprove(ctx context.Context, who audit.Who, param
 	}
 	if pid == "" {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown session", Data: map[string]string{"reason": "unknown_session"}}
+	}
+	if ws, err := s.projectIsWorkspace(ctx, pid); err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"}
+	} else if ws {
+		s.audit.Log("workspace_refused", with(who, audit.Fields{Project: pid, Reason: "auto_approve"}))
+		return nil, refusedInWorkspace("auto-approve cannot be set in the productivity workspace")
 	}
 	if err := s.store.SetSessionAutoApprove(ctx, sid, val); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot save the session"}

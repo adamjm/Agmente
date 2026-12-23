@@ -432,6 +432,16 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             projectName: { [weak self] projectId in
                 self?.gatewayHome.projects.first { $0.id == projectId }?.name ?? "Project"
             },
+            projects: { [weak self] in
+                // Only a loaded list of the selected server counts (D-142). Otherwise the coordinator asks the gateway.
+                guard let self, self.gatewayHome.hasLoaded, self.gatewayHome.listServerId == self.selectedServerId else { return nil }
+                let home = self.gatewayHome
+                return home.projects
+            },
+            projectsChanged: gatewayHome.$projects
+                .combineLatest(gatewayHome.$hasLoaded)
+                .map { _ in () }
+                .eraseToAnyPublisher(),
             client: { [weak self] in self?.selectedGatewayClient() }
         )
 
@@ -2600,7 +2610,8 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 }
             }
             if request.method == "session/request_permission" {
-                sessionViewModel?.handlePermissionRequest(request)
+                sessionViewModel?.handlePermissionRequest(request, projectKind: approvalProjectKind(
+                    sessionId: request.params["sessionId"]?.stringValue ?? sessionId))
                 Task { @MainActor in
                     guard let server = selectedServerViewModel, !server.isGatewayServer,
                           let serverId = selectedServerId,
@@ -3381,6 +3392,8 @@ struct ToolCallDisplay: Equatable {
     var approvalReason: String? = nil
     var approvalCommand: String? = nil
     var approvalCwd: String? = nil
+    /// Set for a productivity tool approval (FR-56): its arguments, shown before Allow can be tapped.
+    var productivityApproval: ProductivityToolApproval? = nil
 }
 
 // MARK: - Helper Extensions

@@ -54,6 +54,14 @@ type Server struct {
 	conns      atomic.Int64
 	// connector is the remote connector's listener (D-095). Disabled by default: no listener starts.
 	connector *connector.Connector
+	// wsMCP is the productivity workspace's MCP proxy (workspace_proxy.go). Nil without the block.
+	wsMCP *workspaceMCP
+	// runs says which proxy keys belong to a routine run (routine_api.go).
+	runs runRegistry
+	// launches holds the run sessions being started, and sched is the routine scheduler (routine_runs.go,
+	// scheduler.go). sched is nil without the productivity block.
+	launches runLaunches
+	sched    *scheduler
 
 	mu          sync.Mutex
 	perIdentity map[string]int64 // open sockets per identity
@@ -84,6 +92,8 @@ type Server struct {
 	gits    gitStates     // the last git/status of each project: the diff allow-list (git.go)
 	watches gitWatches    // projects whose git status is being watched (watch.go)
 
+	draft draftMgr // the routine draft in progress and its maps (routine_draft.go)
+
 	revokedMu sync.Mutex      // guards revoked
 	revoked   map[string]bool // token ids refused at every upgrade and request (token_revoke.go)
 }
@@ -109,6 +119,10 @@ func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 		caps:        map[string][]byte{},
 	}
 	s.initApprovals()
+	s.initDrafts() // a draft session left by a restart is removed (routine_draft.go)
+	if sr, ok := s.runner.(*srtRunner); ok {
+		sr.workspace = s.workspaceAgentFiles // the overlay and the omp version check (D-146)
+	}
 	s.connector = connector.New(connector.Options{
 		Config: cfg.Connector, StateDir: cfg.StateDir, Version: Version, Audit: logger,
 		Projects: func(ctx context.Context) ([]string, error) {
@@ -144,18 +158,28 @@ func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 
 // Listen binds the configured loopback address.
 func (s *Server) Listen() (net.Listener, error) {
+	if err := s.ensureWorkspace(context.Background()); err != nil { // the productivity workspace (workspace.go)
+		return nil, err
+	}
+	if err := s.startWorkspaceMCP(); err != nil { // the workspace's MCP proxy, when the block is present (workspace_proxy.go)
+		return nil, err
+	}
+	s.startProposalSweep() // stored proposals: recovery at start, then expiry (proposals.go, executor.go)
 	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.ListenHost, strconv.Itoa(s.cfg.ListenPort)))
 	if err != nil {
+		s.closeWorkspaceMCP()
 		return nil, err
 	}
 	if err := s.connector.Listen(); err != nil { // the connector listener, when enabled (D-095)
 		_ = ln.Close()
+		s.closeWorkspaceMCP()
 		return nil, err
 	}
 	return ln, nil
 }
 
 func (s *Server) Serve(ln net.Listener) error {
+	s.startScheduler()  // routine runs: recovery, then the 30 s poll (scheduler.go); no-op without the block
 	s.connector.Start() // no-op unless the connector is enabled
 	return s.http.Serve(ln)
 }
@@ -165,6 +189,7 @@ func (s *Server) Serve(ln net.Listener) error {
 func (s *Server) Shutdown() {
 	s.pushCancel()
 	s.connector.Close()
+	s.closeWorkspaceMCP()
 	_ = s.http.Close()
 	s.mu.Lock()
 	clients := make([]*client, 0, len(s.clients))
@@ -276,6 +301,9 @@ func (s *Server) initializeResult() *jsonv.Value {
 	exts := &jsonv.Value{Kind: jsonv.Array}
 	for _, e := range extensions {
 		exts.Arr = append(exts.Arr, jsonv.Str(e))
+	}
+	if s.cfg.Productivity != nil { // plan 5.2: the productivity methods exist only with the block
+		exts.Arr = append(exts.Arr, jsonv.Str("productivity"))
 	}
 	gw := jsonv.Obj()
 	gw.Set("version", jsonv.Str(Version))
@@ -573,6 +601,16 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 		}
 		return
 	}
+	// A routine draft's session is the gateway's own: to a socket it does not exist, so it cannot be
+	// read, prompted, stopped, changed or deleted (routine_draft.go). draftStart refuses it as a source.
+	if c.ws != nil && hasMethod && method != "_acpcode/routines/draftStart" {
+		if sid, _ := msg.Get("params").Get("sessionId").StringValue(); s.isDraftSession(sid) {
+			if !id.IsNull() {
+				reply(id, nil, &rpcError{Code: rpcInvalidParams, Message: "unknown session", Data: map[string]string{"reason": "unknown_session"}})
+			}
+			return
+		}
+	}
 	switch {
 	case !hasMethod:
 		// A response: the only requests the gateway forwards to phones are permission requests.
@@ -667,6 +705,11 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 	a, rerr := s.route(ctx, c, msg, method)
 	if rerr != nil {
 		s.audit.Log("route_refused", with(who, audit.Fields{Method: method, Reason: rerr.Message}))
+		reply(id, nil, rerr)
+		return
+	}
+	if rerr := s.workspaceGate(ctx, who, a, method, msg.Get("params")); rerr != nil {
+		// The productivity workspace's rules (workspace.go): refused before any agent sees the request.
 		reply(id, nil, rerr)
 		return
 	}

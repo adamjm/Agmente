@@ -1093,7 +1093,11 @@ private extension SessionDetailView {
             }
 
             // Show permission options if awaiting permission
-            if isAwaitingPermission, let options = permissionOptions, let requestId = permissionRequestId {
+            if isAwaitingPermission, segment.toolCall?.productivityApproval != nil {
+                Text("Review this action in the Approvals list.")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            } else if isAwaitingPermission, let options = permissionOptions, let requestId = permissionRequestId {
                 permissionOptionsView(options: options, requestId: requestId)
             }
 

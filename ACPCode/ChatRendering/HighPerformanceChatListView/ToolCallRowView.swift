@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import UIKit
+import SwiftUI
 import ACP
 import ACPClient
 
@@ -136,11 +137,13 @@ final class ToolCallRowView: BaseRowView {
         let approvalReason: String?
         let approvalCommand: String?
         let approvalCwd: String?
+        let productivityApproval: ProductivityToolApproval?
         let isStreaming: Bool
 
         init(entry: ChatEntry) {
             let tool = entry.segment?.toolCall
-            self.title = tool?.title ?? entry.text
+            let title = tool?.title ?? entry.text
+            self.title = tool?.productivityApproval == nil ? title : ProposalReviewModel.visible(title)
             self.status = tool?.status
             self.kind = tool?.kind
             self.output = tool?.output
@@ -151,6 +154,7 @@ final class ToolCallRowView: BaseRowView {
             self.approvalReason = tool?.approvalReason
             self.approvalCommand = tool?.approvalCommand
             self.approvalCwd = tool?.approvalCwd
+            self.productivityApproval = tool?.productivityApproval
             self.isStreaming = entry.isStreaming
         }
 
@@ -567,7 +571,9 @@ final class ToolCallRowView: BaseRowView {
         }
 
         if !payload.permissionOptions.isEmpty {
-            let optionWidths = payload.permissionOptions.map { option in
+            let optionWidths: [CGFloat] = payload.productivityApproval != nil
+                ? [measuredButtonWidth(title: Self.reviewButtonTitle, symbolName: Self.reviewButtonSymbol, availableWidth: contentWidth)]
+                : payload.permissionOptions.map { option in
                 measuredButtonWidth(
                     title: option.name.truncatedLabel(maxChars: 24),
                     symbolName: iconNameForPermissionKind(option.kind),
@@ -614,7 +620,21 @@ final class ToolCallRowView: BaseRowView {
             }
         }
 
-        if !payload.permissionOptions.isEmpty {
+        if let productivity = payload.productivityApproval {
+            // FR-56: a productivity approval is answered only from the review sheet, where its arguments are shown.
+            let review = makeButton(
+                title: Self.reviewButtonTitle,
+                tint: foregroundColorForPermissionKind(.unknown),
+                backgroundColor: backgroundColorForPermissionKind(.unknown),
+                textColor: foregroundColorForPermissionKind(.unknown),
+                symbolName: Self.reviewButtonSymbol
+            ) { [weak self] in
+                self?.presentProductivityReview(payload: payload, approval: productivity)
+            }
+            for row in makeWrappedRows(buttons: [review], availableWidth: rowAvailableWidth) {
+                buttonStack.addArrangedSubview(row)
+            }
+        } else if !payload.permissionOptions.isEmpty {
             var optionButtons: [UIButton] = []
             for option in payload.permissionOptions {
                 let tint = foregroundColorForPermissionKind(option.kind)
@@ -639,6 +659,43 @@ final class ToolCallRowView: BaseRowView {
                 buttonStack.addArrangedSubview(row)
             }
         }
+    }
+
+    static let reviewButtonTitle = "Review and answer"
+    static let reviewButtonSymbol = "doc.text.magnifyingglass"
+
+    /// Opens the review sheet for a productivity approval (FR-56). The answer is sent only when the person
+    /// taps an option in the sheet, and Allow there stays off until the arguments have appeared.
+    private func presentProductivityReview(payload: Payload, approval: ProductivityToolApproval) {
+        guard let presenter = topPresenter() else { return }
+        let choices = payload.permissionOptions.map { option in
+            ProductivityApprovalChoice(
+                optionId: option.optionId,
+                name: option.name,
+                isAllow: option.kind != .rejectOnce && option.kind != .rejectAlways
+            )
+        }
+        // Held now: the row may be reused or gone by the time the person answers.
+        let answerACP = onACPPermission
+        let answerJSONRPC = onJSONRPCPermission
+        let sheet = ProductivityApprovalSheet(approval: approval, choices: choices) { optionId in
+            if let requestId = payload.acpPermissionRequestId {
+                answerACP?(requestId, optionId)
+            } else if let requestId = payload.permissionRequestId {
+                answerJSONRPC?(requestId, optionId)
+            }
+        }
+        let host = UIHostingController(rootView: sheet)
+        host.modalPresentationStyle = .pageSheet
+        presenter.present(host, animated: true)
+    }
+
+    private func topPresenter() -> UIViewController? {
+        var controller = window?.rootViewController
+        while let presented = controller?.presentedViewController {
+            controller = presented
+        }
+        return controller
     }
 
     private func clearButtons() {

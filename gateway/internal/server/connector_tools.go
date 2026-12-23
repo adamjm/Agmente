@@ -41,8 +41,15 @@ func (b *connectorBridge) Projects(ctx context.Context) ([]connector.ProjectInfo
 	if err != nil {
 		return nil, err
 	}
+	wsID, err := b.s.workspaceID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]connector.ProjectInfo, 0, len(ps))
 	for _, p := range ps {
+		if p.ID == wsID && wsID != "" {
+			continue // the productivity workspace is never listed to the connector (D-142)
+		}
 		out = append(out, connector.ProjectInfo{ID: p.ID, Name: p.Name, Folder: folderName(p.Path)})
 	}
 	return out, nil
@@ -51,6 +58,13 @@ func (b *connectorBridge) Projects(ctx context.Context) ([]connector.ProjectInfo
 // Sessions lists the recorded sessions with their status: a turn running or a permission waiting
 // overrides the stored status, as the phone's index does.
 func (b *connectorBridge) Sessions(ctx context.Context, projectID string) ([]connector.SessionInfo, error) {
+	wsID, err := b.s.workspaceID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if projectID != "" && projectID == wsID {
+		return []connector.SessionInfo{}, nil // the workspace is not reachable from the connector (D-142)
+	}
 	rows, err := b.s.store.SessionIndex(ctx, "", projectID)
 	if err != nil {
 		return nil, err
@@ -58,6 +72,9 @@ func (b *connectorBridge) Sessions(ctx context.Context, projectID string) ([]con
 	running, awaiting := b.s.liveStatus()
 	out := make([]connector.SessionInfo, 0, len(rows))
 	for _, r := range rows {
+		if wsID != "" && r.ProjectID == wsID {
+			continue
+		}
 		out = append(out, connector.SessionInfo{
 			ID: r.SessionID, ProjectID: r.ProjectID, Title: r.Title,
 			Status: sessionStatus(r.Status, r.SessionID, running, awaiting), Usage: connectorUsage(r.Usage),
@@ -76,6 +93,11 @@ func (b *connectorBridge) Facts(ctx context.Context, sid string) (connector.Sess
 	}
 	if pid == "" {
 		return f, errors.New("unknown session")
+	}
+	if ws, err := s.projectIsWorkspace(ctx, pid); err != nil {
+		return f, err
+	} else if ws {
+		return f, errors.New("unknown session") // the workspace is refused as if it did not exist (D-142)
 	}
 	p, err := s.store.ProjectByID(ctx, pid)
 	if err != nil {
@@ -127,6 +149,11 @@ func (b *connectorBridge) StartPrompt(ctx context.Context, grantID, sid, text st
 	}
 	if pid == "" {
 		return nil, errors.New("unknown session")
+	}
+	if ws, err := s.projectIsWorkspace(ctx, pid); err != nil {
+		return nil, errors.New("cannot read projects")
+	} else if ws {
+		return nil, errors.New("unknown session") // the workspace takes no connector prompts (D-142)
 	}
 	reqID := fmt.Sprintf("connector-%d", connectorRequestSeq.Add(1))
 	body, err := json.Marshal(map[string]any{

@@ -620,7 +620,7 @@ final class ACPSessionViewModel: ObservableObject {
     }
 
     /// Handle an incoming permission request from the agent.
-    func handlePermissionRequest(_ request: ACP.AnyRequest) {
+    func handlePermissionRequest(_ request: ACP.AnyRequest, projectKind: ApprovalProjectKind = .ordinary) {
         guard let parsed = ACPPermissionRequestParser.parse(params: request.params) else {
             dependencies.append("Invalid permission request: missing params")
             return
@@ -634,13 +634,15 @@ final class ACPSessionViewModel: ObservableObject {
 
         let options = parsed.options
         pendingPermissionRequests[requestId] = (sessionId: requestSessionId, toolCallId: toolCallId)
+        let productivity = ProductivityToolApproval.review(toolCall: request.params["toolCall"], projectKind: projectKind)
 
         updateToolCallWithPermission(
             toolCallId: toolCallId,
             title: toolTitle,
             kind: toolKind,
             options: options,
-            requestId: requestId
+            requestId: requestId,
+            productivity: productivity
         )
 
         dependencies.append("Permission requested for: \(toolTitle) (options: \(options.map { $0.name }.joined(separator: ", ")))")
@@ -709,7 +711,8 @@ final class ACPSessionViewModel: ObservableObject {
         title: String,
         kind: String?,
         options: [ACPPermissionOption],
-        requestId: ACP.ID
+        requestId: ACP.ID,
+        productivity: ProductivityToolApproval? = nil
     ) {
         if let toolCallId,
            let messageIndex = chatMessages.firstIndex(where: { message in
@@ -723,6 +726,7 @@ final class ACPSessionViewModel: ObservableObject {
             chatMessages[messageIndex].segments[existingIndex].toolCall?.permissionOptions = options
             chatMessages[messageIndex].segments[existingIndex].toolCall?.acpPermissionRequestId = requestId
             chatMessages[messageIndex].segments[existingIndex].toolCall?.status = "awaiting_permission"
+            chatMessages[messageIndex].segments[existingIndex].toolCall?.productivityApproval = productivity
             rebuildAssistantContent(at: messageIndex)
             saveChatState()
             return
@@ -738,10 +742,12 @@ final class ACPSessionViewModel: ObservableObject {
             chatMessages[index].segments[existingIndex].toolCall?.permissionOptions = options
             chatMessages[index].segments[existingIndex].toolCall?.acpPermissionRequestId = requestId
             chatMessages[index].segments[existingIndex].toolCall?.status = "awaiting_permission"
+            chatMessages[index].segments[existingIndex].toolCall?.productivityApproval = productivity
         } else {
             var toolCall = ToolCallDisplay(toolCallId: toolCallId, title: title, kind: kind, status: "awaiting_permission")
             toolCall.permissionOptions = options
             toolCall.acpPermissionRequestId = requestId
+            toolCall.productivityApproval = productivity
             chatMessages[index].segments.append(AssistantSegment(kind: .toolCall, text: title, toolCall: toolCall))
         }
 

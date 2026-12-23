@@ -20,6 +20,9 @@ final class ApprovalAnswerService {
     var clientProvider: (() -> GatewayClient?)?
     /// Called once an approval is closed, so the inbox drops it.
     var onClosed: ((String) -> Void)?
+    /// Whether an approval's project may be answered from outside the app (D-142). Nil, the default, refuses
+    /// every answer: the service fails closed until the coordinator sets the rule.
+    var answerAllowed: ((String) async -> Bool)?
 
     func answer(approvalId: String, optionId: String, role: ApprovalOptionRole) async -> ApprovalAnswerOutcome {
         guard let client = clientProvider?() else {
@@ -35,6 +38,10 @@ final class ApprovalAnswerService {
         guard let approval = open.first(where: { $0.approvalId == approvalId }) else {
             onClosed?(approvalId)
             return .alreadyClosed
+        }
+        // The productivity workspace is answered only in the app's own screens (D-142, task 12.8).
+        guard let answerAllowed, await answerAllowed(approval.projectId) else {
+            return .notSent("This approval is answered in ACP Code.")
         }
         guard let option = approval.options.first(where: { $0.optionId == optionId }),
               ApprovalOptionMapping.role(forKind: option.kind) == role else {

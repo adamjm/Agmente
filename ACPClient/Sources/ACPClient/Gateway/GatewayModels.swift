@@ -19,8 +19,11 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
     public let parentId: String?
     /// The git branch of a worktree project (`acpcode/<runner>/<8 hex>`). Nil otherwise.
     public let branch: String?
+    /// The project's kind. The gateway sends `productivity` for the workspace (D-138) and no kind for an ordinary
+    /// project, so nil means ordinary. An empty string decodes to nil.
+    public let kind: String?
 
-    public init(id: String, name: String, path: String, defaultMode: String? = nil, runner: String? = nil, autoApprove: Bool = false, parentId: String? = nil, branch: String? = nil) {
+    public init(id: String, name: String, path: String, defaultMode: String? = nil, runner: String? = nil, autoApprove: Bool = false, parentId: String? = nil, branch: String? = nil, kind: String? = nil) {
         self.id = id
         self.name = name
         self.path = path
@@ -29,10 +32,11 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
         self.autoApprove = autoApprove
         self.parentId = parentId
         self.branch = branch
+        self.kind = kind
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, path, defaultMode, runner, autoApprove, parentId, branch
+        case id, name, path, defaultMode, runner, autoApprove, parentId, branch, kind
     }
 
     public init(from decoder: Decoder) throws {
@@ -45,7 +49,11 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
         autoApprove = try container.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? false
         parentId = try container.decodeIfPresent(String.self, forKey: .parentId).flatMap { $0.isEmpty ? nil : $0 }
         branch = try container.decodeIfPresent(String.self, forKey: .branch).flatMap { $0.isEmpty ? nil : $0 }
+        kind = try container.decodeIfPresent(String.self, forKey: .kind).flatMap { $0.isEmpty ? nil : $0 }
     }
+
+    /// True for the productivity workspace (D-138). Its approvals have no answer control outside the app (D-142).
+    public var isProductivityWorkspace: Bool { kind == "productivity" }
 
     /// True when this project is a git worktree of another project.
     public var isWorktree: Bool { parentId != nil }

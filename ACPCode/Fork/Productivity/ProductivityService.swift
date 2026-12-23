@@ -1,0 +1,95 @@
+import Foundation
+
+/// What the productivity screens ask of the gateway. The screens depend only on this protocol.
+/// No gateway implementation exists yet; `SampleProductivityService` stands in (tasks 11.x to 14.x).
+@MainActor
+protocol ProductivityService: AnyObject {
+    func today() async throws -> ProdToday
+    func upcoming() async throws -> [ProdDay]
+    func tasks() async throws -> [ProdTask]
+    func pendingProposals() async throws -> [ProdProposal]
+    func proposal(id: String) async throws -> ProdProposal
+    /// `argsHash` is the hash of what the person was shown.
+    func approve(id: String, argsHash: String) async throws -> ProdProposal.State
+    func discard(id: String) async throws
+    func edit(id: String, argsHash: String, arguments: [ProdProposal.Argument]) async throws -> ProdProposal
+    func addTask(title: String, clientId: UUID) async throws -> ProdTask
+    func completeTask(id: String) async throws
+    func servers() async throws -> [ProdServer]
+    func saveRules(serverId: String, tools: [ProdTool]) async throws
+    func startSession(serverIds: [String], shell: Bool) async throws -> String
+    func routines() async throws -> [ProdRoutine]
+    func routine(id: String) async throws -> ProdRoutine
+    func saveRoutine(_ routine: ProdRoutine) async throws -> ProdRoutine
+    func setRoutineEnabled(id: String, enabled: Bool) async throws -> ProdRoutine
+    func deleteRoutine(id: String) async throws
+    func templates() async throws -> [ProdTemplate]
+    func draftRoutine(description: String) async throws -> ProdRoutine
+    func rehearse(routineId: String) async throws -> ProdRehearsal
+    func files(routineId: String) async throws -> ProdRoutineFiles
+    func saveFiles(routineId: String, currentVersion: Int, agent: String, skill: String) async throws -> ProdRoutineFiles
+    /// A routine drafted from a template id (the gateway's own template, not text).
+    func draftRoutine(template id: String) async throws -> ProdRoutine
+    /// One run of the current version now. It must be rehearsed. Returns when the run has ended.
+    func runNow(routineId: String) async throws -> ProdRoutineRunOutcome
+    /// Starts a routine drafted by a model with the chosen servers. Answers at once with `running`; poll `draftStatus`.
+    func draftStart(description: String, serverIds: [String]) async throws -> ProdDraft
+    /// The draft with this id, or the latest draft when `draftId` is nil. `state` is `.none` when there is none.
+    func draftStatus(draftId: String?) async throws -> ProdDraft
+    /// Cancels a running draft. A draft already saved stays done, with its routine id.
+    func draftCancel(draftId: String) async throws -> ProdDraft
+    /// Which gateway a kept description belongs to, so it is never restored on another one.
+    var draftScope: String { get }
+}
+
+/// A model-drafted routine as the gateway reports it. `id` is nil only for `state: .none`.
+struct ProdDraft: Equatable {
+    enum State: Equatable { case running, done, failed, cancelled, none }
+    var id: String?
+    var state: State
+    var routineId: String?
+    var reason: String?
+}
+
+/// Services that do not have the newer routine calls answer them as unavailable.
+extension ProductivityService {
+    var draftScope: String { "" }
+    func draftRoutine(template id: String) async throws -> ProdRoutine { throw ProductivityError.unavailable }
+    func runNow(routineId: String) async throws -> ProdRoutineRunOutcome { throw ProductivityError.unavailable }
+    func draftStart(description: String, serverIds: [String]) async throws -> ProdDraft { throw ProductivityError.unavailable }
+    func draftStatus(draftId: String?) async throws -> ProdDraft { throw ProductivityError.unavailable }
+    func draftCancel(draftId: String) async throws -> ProdDraft { throw ProductivityError.unavailable }
+}
+
+enum ProductivityError: Error, Equatable {
+    case changed, expired, notFound, staleVersion, notRehearsed, offline, alreadyDecided
+    /// The gateway has no such feature yet (routines, today, tasks) or no productivity workspace.
+    case unavailable
+    /// The gateway refused the request for a reason it named. The text is plain words, never raw gateway output.
+    case refused(String)
+
+    var message: String {
+        switch self {
+        case .unavailable: return "This is not available on your gateway yet."
+        case .refused(let text): return text
+        case .changed: return "This changed. Read it again."
+        case .alreadyDecided: return "This was already decided. Nothing ran again."
+        case .expired: return "Expired. Nothing was sent."
+        case .notFound: return "This is no longer there."
+        case .staleVersion: return "Changed elsewhere. Reload."
+        case .notRehearsed: return "Rehearse this version before you turn it on."
+        case .offline: return "Your Mac can't be reached."
+        }
+    }
+}
+
+/// A presence check before a rule or routine change. A control in the app only: the gateway cannot see it.
+protocol ProductivityGate: Sendable {
+    func confirm(reason: String) async -> Bool
+}
+
+/// For previews, the debug gallery and tests.
+struct OpenProductivityGate: ProductivityGate {
+    var result = true
+    func confirm(reason: String) async -> Bool { result }
+}

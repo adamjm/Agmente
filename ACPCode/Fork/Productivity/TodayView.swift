@@ -1,0 +1,309 @@
+import SwiftUI
+
+/// Today / Upcoming segment (local state, 6.1).
+enum TodayUpcomingSegment: String, CaseIterable, Identifiable {
+    case today = "Today"
+    case upcoming = "Upcoming"
+    var id: String { rawValue }
+}
+
+/// The Today screen (docs/design/productivity-area-plan.md, 6.1). Assumes it sits inside a NavigationStack.
+struct TodayView: View {
+    @StateObject private var model: TodayModel
+    @State private var segment: TodayUpcomingSegment = .today
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private let service: any ProductivityService
+    private let onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)?
+
+    /// `onStartSession` opens the session and sends it the composer's text. Without it, Return keeps the draft.
+    init(service: any ProductivityService,
+         onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)? = nil) {
+        self.service = service
+        self.onStartSession = onStartSession
+        _model = StateObject(wrappedValue: TodayModel(service: service))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            switch segment {
+            case .today:
+                todayList
+            case .upcoming:
+                UpcomingView(service: service)
+            }
+            // Outside the switch, so the draft survives a change of segment.
+            ProductivityComposer(service: service,
+                                 prompt: segment == .today ? "Ask or add a task" : "Ask about the next days",
+                                 onStarted: onStartSession,
+                                 onTaskAdded: { Task { await model.load() } })
+        }
+        .background(ForkColor.surfaceGrouped)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    RoutinesView(service: service)
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+                .accessibilityLabel("Routines")
+            }
+        }
+        .task { await model.load() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                if !Task.isCancelled { await model.tick() }
+            }
+        }
+    }
+
+    /// Time beside the title, or above it at accessibility text sizes.
+    private var rowLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ForkSpacing.s4))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: ForkSpacing.s12))
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: ForkSpacing.s8) {
+            Text("Today")
+                .font(.largeTitle.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, ForkSpacing.s16)
+                .padding(.top, ForkSpacing.s8)
+
+            if let today = model.today {
+                checkedLine(today)
+                    .padding(.horizontal, ForkSpacing.s16)
+            }
+
+            Picker("Day view", selection: $segment) {
+                ForEach(TodayUpcomingSegment.allCases) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, ForkSpacing.s16)
+            .padding(.bottom, ForkSpacing.s8)
+        }
+    }
+
+    @ViewBuilder
+    private func checkedLine(_ today: ProdToday) -> some View {
+        let text = "\(ProdFormat.day(today.date)). \(TodayRows.checkedLine(checkedAt: today.checkedAt, now: model.now))"
+        if model.isStale {
+            Label(text, systemImage: "exclamationmark.triangle")
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.tone(.approval))
+                .accessibilityLabel("Out of date. \(text)")
+        } else {
+            Text(verbatim: text)
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+        }
+    }
+
+    // MARK: List
+
+    private var todayList: some View {
+        List {
+            if let notice = model.expiredNotice {
+                Section {
+                    Text(verbatim: notice)
+                        .foregroundStyle(ForkColor.tone(.error))
+                    Button("Dismiss") { model.dismissExpiredNotice() }
+                        .forkHitTarget()
+                }
+            }
+
+            if let message = model.errorMessage {
+                Section {
+                    Text(verbatim: message)
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.tone(model.isOffline ? .neutral : .error))
+                    Button("Try again") { Task { await model.load() } }
+                        .forkHitTarget()
+                }
+            }
+
+            if model.today == nil {
+                if model.loadState == .loading || model.errorMessage == nil {
+                    placeholderRows
+                }
+            } else {
+                approvalsSection
+                daySection
+                sourceErrorsSection
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable { await model.load() }
+    }
+
+    private var placeholderRows: some View {
+        Section {
+            ForEach(0..<3, id: \.self) { _ in
+                Text(verbatim: "Loading your day")
+                    .font(ForkType.rowTitle)
+            }
+        }
+        .redacted(reason: .placeholder)
+        .accessibilityLabel("Loading")
+    }
+
+    private var approvalsSection: some View {
+        Section {
+            if model.approvals.isEmpty {
+                Text("Nothing needs you")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+            } else {
+                ForEach(model.visibleApprovals) { proposal in
+                    let row = TodayApprovalRow(proposal)
+                    NavigationLink {
+                        ProposalReviewView(service: service, proposalId: proposal.id)
+                    } label: {
+                        HStack(alignment: .top, spacing: ForkSpacing.s12) {
+                            Image(systemName: row.glyph)
+                                .foregroundStyle(ForkColor.tone(.approval))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                                Text(verbatim: row.title)
+                                    .font(ForkType.rowTitle)
+                                if !row.summary.isEmpty {
+                                    Text(verbatim: row.summary)
+                                        .font(ForkType.rowMeta)
+                                        .foregroundStyle(ForkColor.textSecondary)
+                                }
+                            }
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(row.accessibilityLabel)
+                    }
+                }
+                if model.hiddenApprovalCount > 0 {
+                    Button("Show all (\(model.approvals.count))") { model.showAllApprovals() }
+                        .forkHitTarget()
+                }
+            }
+        } header: {
+            ProdSectionHeader(title: "Needs approval",
+                              detail: model.approvals.isEmpty ? nil : "\(model.approvals.count)")
+        }
+    }
+
+    private var daySection: some View {
+        Section {
+            let items = model.dayItems
+            if items.isEmpty {
+                Text("No events today")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+            } else {
+                ForEach(items) { item in
+                    switch item {
+                    case .event(let event): eventItem(event)
+                    case .task(let task): taskRow(task)
+                    }
+                }
+            }
+        } header: {
+            ProdSectionHeader(
+                title: "Your day",
+                detail: TodayRows.daySummary(events: model.events.count, tasks: model.openTasks.count))
+        }
+    }
+
+    /// A tentative event is not in the calendar yet: it says so and opens its proposal.
+    @ViewBuilder
+    private func eventItem(_ event: ProdEvent) -> some View {
+        if event.isTentative, let proposalId = event.proposalId {
+            NavigationLink {
+                ProposalReviewView(service: service, proposalId: proposalId)
+            } label: {
+                eventRow(event)
+            }
+        } else {
+            eventRow(event)
+        }
+    }
+
+    private func eventRow(_ event: ProdEvent) -> some View {
+        rowLayout {
+            Text(verbatim: event.isAllDay ? "All day" : ProdFormat.time(event.start))
+                .font(ForkType.rowTitle)
+                .monospacedDigit()
+                .frame(minWidth: 52, alignment: .leading)
+            VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                Text(verbatim: event.title)
+                    .font(ForkType.rowTitle)
+                let second = TodayRows.eventSecondLine(event)
+                if !second.isEmpty {
+                    Text(verbatim: second)
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if event.isTentative {
+                ProdPill(text: "Not set", glyph: "questionmark.circle")
+            }
+            ForEach(event.flags, id: \.self) { flag in
+                ProdPill(text: flag.rawValue, glyph: flag.glyph, tone: .approval)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(TodayRows.eventLabel(event))
+    }
+
+    private func taskRow(_ task: ProdTask) -> some View {
+        rowLayout {
+            Text("Task")
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+                .frame(minWidth: 52, alignment: .leading)
+            HStack(alignment: .top, spacing: ForkSpacing.s8) {
+                Button {
+                    Task { await model.completeTask(id: task.id) }
+                } label: {
+                    Image(systemName: "circle")
+                        .font(.title3)
+                        .foregroundStyle(ForkColor.textSecondary)
+                        .forkHitTarget()
+                }
+                // Borderless, so a tap on the row does not mark the task done.
+                .buttonStyle(.borderless)
+                .accessibilityLabel(TodayRows.taskDoneLabel(task))
+                VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                    Text(verbatim: task.title)
+                        .font(ForkType.rowTitle)
+                    if !task.note.isEmpty {
+                        Text(verbatim: task.note)
+                            .font(ForkType.rowMeta)
+                            .foregroundStyle(ForkColor.textSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(TodayRows.taskLabel(task))
+            }
+        }
+    }
+
+    private var sourceErrorsSection: some View {
+        Group {
+            ForEach(model.sourceErrors) { error in
+                Section {
+                    Text(verbatim: TodayRows.sourceErrorLine(error, checkedAt: model.today?.checkedAt ?? model.now))
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.tone(.error))
+                    Button("Try again") { Task { await model.load() } }
+                        .forkHitTarget()
+                }
+            }
+        }
+    }
+}

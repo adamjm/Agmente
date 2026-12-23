@@ -296,7 +296,9 @@ const permissionLog = [];
 
 const handlers = {
   initialize: (msg) => reply(msg.id, fixture.result),
-  'session/new': (msg) => {
+  'session/new': async (msg) => {
+    // Test-only (routines-draft.test.mjs): answer session/new late, so a draft can be cancelled first.
+    if (process.env.ACPCODE_TEST_NEW_DELAY_MS) await sleep(Number(process.env.ACPCODE_TEST_NEW_DELAY_MS));
     const record = {
       sessionId: `sess-${randomBytes(8).toString('hex')}`,
       cwd: msg.params?.cwd ?? null,

@@ -8,10 +8,12 @@ package server
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/jsonv"
+	"acpcode/gateway/internal/store"
 )
 
 // acpSessionListRow is one row of an ACP session/list result. The phone's parser reads sessionId,
@@ -48,6 +50,7 @@ func (s *Server) sessionList(ctx context.Context, who audit.Who, params *jsonv.V
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read sessions"}
 	}
+	rows = slices.DeleteFunc(rows, func(r store.SessionRow) bool { return s.isDraftSession(r.SessionID) }) // routine_draft.go
 
 	// cwd in the result is the project's recorded path, so a phone that lists by one cwd sees the same
 	// path it sent. Paths are resolved once per project, not per session.
