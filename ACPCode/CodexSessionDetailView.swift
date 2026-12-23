@@ -9,7 +9,6 @@ struct CodexSessionDetailView: View {
     @ObservedObject var serverViewModel: CodexServerViewModel
     @ObservedObject var sessionViewModel: ACPSessionViewModel
     @FocusState private var isTextEditorFocused: Bool
-    @State private var textEditorWidth: CGFloat = 0
     @State private var showDeleteSessionConfirm = false
     @State private var showArchiveSessionConfirm = false
     @State private var expandedThoughts: Set<UUID> = []
@@ -31,24 +30,6 @@ struct CodexSessionDetailView: View {
         let items: [FileChangeSummaryItem]
     }
 
-    private var textEditorHeight: CGFloat {
-#if os(iOS)
-        let uiFont = UIFont.preferredFont(forTextStyle: .body)
-        let sizingTextView = makeSizingTextView(font: uiFont)
-        return PromptComposerTextFieldHeight.iOS(
-            text: sessionViewModel.promptText,
-            width: textEditorWidth,
-            font: uiFont,
-            inset: sizingTextView.textContainerInset
-        )
-#else
-        return PromptComposerTextFieldHeight.fallback(
-            text: sessionViewModel.promptText,
-            width: textEditorWidth
-        )
-#endif
-    }
-
     private var selectedCommand: SessionCommand? {
         sessionViewModel.availableCommands.first { $0.name == sessionViewModel.selectedCommandName }
     }
@@ -59,15 +40,6 @@ struct CodexSessionDetailView: View {
         }
         return "Message the agent…"
     }
-
-#if os(iOS)
-    private func makeSizingTextView(font: UIFont) -> UITextView {
-        let textView = UITextView()
-        textView.font = font
-        textView.isScrollEnabled = false
-        return textView
-    }
-#endif
 
     var body: some View {
         ZStack {
@@ -463,13 +435,11 @@ private extension CodexSessionDetailView {
     }
 
     var composer: some View {
-        let hasPrompt = !sessionViewModel.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasImages = !sessionViewModel.attachedImages.isEmpty
-        let hasCommand = sessionViewModel.selectedCommandName != nil
-        let canSendPrompt = model.connectionState == .connected
+        let isReady = model.connectionState == .connected
             && !serverViewModel.sessionId.isEmpty
             && !serverViewModel.isStreaming
-            && (hasPrompt || hasImages || hasCommand)
+        let hasImages = !sessionViewModel.attachedImages.isEmpty
+        let hasCommand = sessionViewModel.selectedCommandName != nil
         let canCancelPrompt = serverViewModel.canInterruptActiveTurn
         let canResetLikelyInFlightState = serverViewModel.canResetLikelyInFlightState
 
@@ -523,41 +493,18 @@ private extension CodexSessionDetailView {
 
             // Text input and send button
             HStack(alignment: .bottom, spacing: 8) {
-                ZStack(alignment: .topLeading) {
-                    PromptComposerTextField(
-                        text: $sessionViewModel.promptText,
-                        isFocused: $isTextEditorFocused,
-                        canSend: canSendPrompt,
-                        onSend: {
-                            // Return sends only when the send button would. Otherwise it inserts a newline.
-                            guard canSendPrompt else { return }
-                            sendPrompt()
-                        }
-                    )
-                        .frame(height: textEditorHeight)
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear
-                                    .onAppear { textEditorWidth = geo.size.width }
-                                    .onChange(of: geo.size.width) { _, newWidth in
-                                        textEditorWidth = newWidth
-                                    }
-                            }
-                        )
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .font(.body)
-                        .scrollContentBackground(.hidden)
-                        .accessibilityIdentifier("codexPromptEditor")
-
-                    if sessionViewModel.promptText.isEmpty && sessionViewModel.attachedImages.isEmpty {
-                        Text(promptPlaceholderText)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .allowsHitTesting(false)
-                    }
-                }
+                ComposerEditor(
+                    draft: sessionViewModel.draft,
+                    isFocused: $isTextEditorFocused,
+                    isReady: isReady,
+                    hasImages: hasImages,
+                    hasCommand: hasCommand,
+                    canCancel: false,
+                    placeholder: promptPlaceholderText,
+                    style: .codex,
+                    onSend: sendPrompt,
+                    onCancel: {}
+                )
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(Color(.systemBackground))
@@ -569,37 +516,19 @@ private extension CodexSessionDetailView {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button {
-                    if canCancelPrompt {
-                        serverViewModel.interruptActiveTurn()
-                    } else if canResetLikelyInFlightState {
-                        serverViewModel.clearLikelyInFlightState()
-                    } else {
-                        sendPrompt()
-                    }
-                } label: {
-                    let showsPendingAction = serverViewModel.isStreaming
-                    let isConnected = model.connectionState == .connected
-                    Image(systemName: showsPendingAction ? "stop.fill" : "paperplane.fill")
-                        .accessibilityLabel(showsPendingAction ? "Stop response" : "Send message")
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(showsPendingAction ? Color.primary : Color.white)
-                        .frame(width: 44, height: 44)
-                        .background(
-                            Circle()
-                                .fill(showsPendingAction ? Color(.systemGray5) : (isConnected ? Color.black : Color.gray))
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(Color(.systemGray3), lineWidth: showsPendingAction ? 1 : 0)
-                        )
-                }
-                .disabled(!canSendPrompt && !canCancelPrompt && !canResetLikelyInFlightState)
-                .buttonStyle(.plain)
-                .accessibilityLabel(
-                    canCancelPrompt ? "Stop" : (canResetLikelyInFlightState ? "Reset" : "Send")
+                CodexComposerSendButton(
+                    draft: sessionViewModel.draft,
+                    isReady: isReady,
+                    hasImages: hasImages,
+                    hasCommand: hasCommand,
+                    isStreaming: serverViewModel.isStreaming,
+                    isConnected: model.connectionState == .connected,
+                    canCancel: canCancelPrompt,
+                    canReset: canResetLikelyInFlightState,
+                    send: sendPrompt,
+                    interrupt: { serverViewModel.interruptActiveTurn() },
+                    reset: { serverViewModel.clearLikelyInFlightState() }
                 )
-                .accessibilityIdentifier("codexSendButton")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

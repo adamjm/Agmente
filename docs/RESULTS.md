@@ -2087,3 +2087,47 @@ The FR-24 idle-close failure seen in the sandbox did not occur here. `session-au
 
 **Full gate and remaining checks:** `scripts/check.sh` passed Go vet, unit tests, build, and the deterministic simulation steps, then failed in the Node wire suite with 379 of 381 tests passing. The two failures were T-29 (IBM Vault Radar blocked the fixture commit) and "the gateway answers initialize itself, with the captured agent capabilities and its own _meta" (actual `""`, expected `"2.0.9"`), which is also listed in earlier failure entries. The script stopped before the later steps. Separately, the gateway dry run, `node scripts/check-docs.mjs`, and full `swift test --package-path ACPClient` passed (342 XCTest tests and 10 Swift Testing tests).
 
+
+## 2026-12-23 — Build machine check: 8 GB Mac, app only (gateway runs elsewhere)
+
+macOS 27.3, Xcode 27.3 (27C47), iOS 26.2 simulator, iPhone 17 Pro.
+
+- `SIM="iPhone 17 Pro" scripts/app-lowmem.sh build`: BUILD SUCCEEDED.
+- `SIM="iPhone 17 Pro" scripts/app-lowmem.sh test`: TEST SUCCEEDED, 764 XCTest tests (0 failures) and 248 Swift Testing tests. UI tests not run.
+- `swift test --package-path <pkg> --jobs 3`: PASS for ACPCodeTransport (1 skipped), ACPClient and AppServerClient.
+- The app launched in the simulator. No connection to the remote gateway was tried. No device build or signing was tried.
+- `scripts/check.sh` not run: local Go is 1.25.5 (needs 1.26) and `gateway/node_modules` is absent.
+
+## 2026-12-23 — Long-thread performance plan, steps 1 to 5 (D-134, D-135)
+
+Same Mac as the entry above. Gateway Go commands used `GOTOOLCHAIN=auto` (go1.26.0).
+
+- `SIM="iPhone 17 Pro" scripts/app-lowmem.sh test`: TEST SUCCEEDED, 781 XCTest tests (0 failures) and 267 Swift Testing tests. UI tests not run.
+- `go vet ./...`, `go build`, `go test ./...` in `gateway/`: PASS.
+- `go test -race ./internal/server -run '^TestSim'`: PASS. Example config `--dry-run`: PASS.
+- `npm test --prefix gateway`: 381 of 382 pass. FAIL: "the gateway answers initialize itself, with the captured agent capabilities and its own _meta" (also listed in earlier entries).
+- `gateway/test/replay-skipped.test.mjs`: fails against the gateway built from the previous `subscribe.go`, passes with the change.
+- `scripts/check.sh` not run end to end. Swift package tests not rerun (no package source changed). No macOS build.
+
+**Not done:** step 6 (device trace; no speed gain is measured) and step 7. A Codex approval closed elsewhere or by an interrupted turn may stay open in memory (from review, not tested); the window then reaches back to it.
+
+## 2026-12-23 — Streaming no longer redraws the app shell (D-136)
+
+- `SIM="iPhone 17 Pro" scripts/app-lowmem.sh test`: TEST SUCCEEDED, 791 XCTest tests (0 failures) and 267 Swift Testing tests. UI tests not run.
+- Fault check: with the forwarding and the plain-notification redraw put back, the two `StreamingRedrawTests` chunk tests failed (40 to 60 app publishes for 20 chunks; 0 with the change).
+- Simulator (iPhone 17 Pro) against a local gateway with the fake agent: a 60-chunk reply streamed into the open chat, the stop button returned to send, and stopping the gateway showed a connection error. Server Logs, Codex and macOS screens were not checked on screen.
+- Review found that Codex deltas still redrew the shell; fixed, with a test through the app model.
+
+**Not done:** device trace (step 6); the ListViewKit upgrade (step 7, part 1). No speed gain is measured.
+
+## 2026-12-23 — Chat list on ListViewKit 4.12.2 (D-137)
+
+Same Mac as the entries above.
+
+- `SIM="iPhone 17 Pro" scripts/app-lowmem.sh test`: TEST SUCCEEDED, 803 XCTest tests (0 failures) and 267 Swift Testing tests. UI tests not run. No macOS build.
+- One earlier run of the same command crashed in `GatewaySessionStopTests.testTheRecoveryReattachesAndReopensWithoutAskingWhenTheLoadWorks` (malloc: pointer being freed was not allocated). The crash report shows `StopFakeGateway.gatewayCall` appending to an array from concurrent calls, in test code this change does not touch. The next run passed. Not fixed.
+- New tests in `ACPCodeTests/ChatListMeasurementTests.swift`. Failed before their fix: the at-bottom state after background measuring; "Show more" on a cut reply; a partly visible row growing while the reader is scrolled up (the reader was moved thousands of points).
+- Correction to an earlier expectation: 4.12.2 does not skip measuring rows off screen. It measures the rows on screen first, then all the others in 2 ms slices on the main run loop. The total work is about the same; it no longer runs in one block. No time is measured.
+- Simulator (iPhone 17 Pro, iOS 26.2), local gateway with the fake agent, 110-turn thread: it opened at the bottom with no scroll-down button; "Show earlier (22 hidden)" kept turn 12 on screen. It moved up about 93 px on the 721 px wide image, probably the large title collapsing (not confirmed). This check ran before the last fix (keeping the first row in place).
+- Not checked on screen: the last fix, "Show more", streaming after the upgrade, rotation. Streaming and a width change are covered by unit tests only. Device scrolling is not checked.
+- Review (Sonnet, read-only) found the two scroll jumps above and a trap on duplicate row ids; all three are fixed.

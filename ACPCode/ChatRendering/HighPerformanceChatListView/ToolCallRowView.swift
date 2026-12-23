@@ -3,6 +3,56 @@ import UIKit
 import ACP
 import ACPClient
 
+/// The tool output preview a row shows (`truncatedToolOutput(maxLines: 6, maxChars: 1200)`), kept by raw output so that
+/// `configure` and `estimatedHeight` share one truncation. The truncation counts the whole output for the "N more
+/// characters" number, so a long output costs a full walk each time it is computed.
+///
+/// Bounded: at most `maxEntries` previews and `maxTotalKeyBytes` of output kept as keys; a single output over that
+/// is truncated each time. Thread-safe with a lock; the list calls it on the main thread.
+final class ToolOutputPreviewCache: @unchecked Sendable {
+    static let shared = ToolOutputPreviewCache()
+
+    static let maxLines = 6
+    static let maxChars = 1_200
+    static let maxEntries = 64
+    static let maxTotalKeyBytes = 4 * 1_024 * 1_024
+
+    private let lock = NSLock()
+    private var previews: [String: String] = [:]
+    private var keyBytes = 0
+
+    /// Large outputs are cached too: truncating one counts every character, which costs more than the lookup.
+    func preview(for output: String) -> String {
+        lock.lock()
+        if let cached = previews[output] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let computed = output.truncatedToolOutput(maxLines: Self.maxLines, maxChars: Self.maxChars)
+
+        let bytes = output.utf8.count
+        guard bytes <= Self.maxTotalKeyBytes else { return computed }
+        lock.lock()
+        if previews.count >= Self.maxEntries || keyBytes + bytes > Self.maxTotalKeyBytes {
+            previews.removeAll(keepingCapacity: true)
+            keyBytes = 0
+        }
+        if previews.updateValue(computed, forKey: output) == nil {
+            keyBytes += bytes
+        }
+        lock.unlock()
+        return computed
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return previews.count
+    }
+}
+
 final class ToolCallRowView: BaseRowView {
     private enum Style {
         static let cardBackground = UIColor { traitCollection in
@@ -137,6 +187,43 @@ final class ToolCallRowView: BaseRowView {
     private var onApprove: ((JSONRPCID, Bool?) -> Void)?
     private var onDecline: ((JSONRPCID) -> Void)?
 
+    /// Everything that changes the heights measured in `layoutSubviews`. Two layouts with equal keys measure the same.
+    private struct MeasureKey {
+        let title: String
+        let titleFont: UIFont
+        let subtitle: String
+        let output: String?
+        let titleWidth: CGFloat
+        let availableWidth: CGFloat
+        let isCompact: Bool
+        let contentSizeCategory: String
+
+        func matches(_ other: MeasureKey) -> Bool {
+            title == other.title
+                && titleFont.isEqual(other.titleFont)
+                && subtitle == other.subtitle
+                && output == other.output
+                && titleWidth == other.titleWidth
+                && availableWidth == other.availableWidth
+                && isCompact == other.isCompact
+                && contentSizeCategory == other.contentSizeCategory
+        }
+    }
+
+    private struct LayoutMetrics {
+        let key: MeasureKey
+        let titleHeight: CGFloat
+        let subtitleHeight: CGFloat
+        let outputHeight: CGFloat
+    }
+
+    /// Number of real measurement passes (labels and text view sized). Read by RowCostTests.
+    private(set) var measureCount = 0
+
+    /// The last measured heights. Kept across `prepareForReuse` on purpose: `configure` compares the key and only
+    /// measures again when a part of it changed.
+    private var cachedMetrics: LayoutMetrics?
+
     private var payload: Payload?
     private var lastButtonLayoutWidth: CGFloat = -1
 
@@ -253,7 +340,7 @@ final class ToolCallRowView: BaseRowView {
         subtitleLabel.text = details.joined(separator: "\n")
 
         if let output = payload.output?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty {
-            outputTextView.text = output.truncatedToolOutput(maxLines: 6, maxChars: 1200)
+            outputTextView.text = ToolOutputPreviewCache.shared.preview(for: output)
             outputTextView.isHidden = false
             resultIcon.isHidden = true
             resultLabel.isHidden = true
@@ -309,14 +396,15 @@ final class ToolCallRowView: BaseRowView {
         let titleX = iconX + titleIconSize + 8
         let trailingReservedWidth: CGFloat = hasTrailingStatus ? (statusSize + 8) : 0
         let titleWidth = max(1, card.bounds.width - titleX - inset - trailingReservedWidth)
-        let measuredTitleHeight = ceil(titleLabel.sizeThatFits(CGSize(width: titleWidth, height: .greatestFiniteMagnitude)).height)
+        let isCompact = payload?.usesCompactStyle == true
+        let metrics = layoutMetrics(titleWidth: titleWidth, availableWidth: availableWidth, isCompact: isCompact)
+        let measuredTitleHeight = metrics.titleHeight
         let titleHeight = max(measuredTitleHeight, ceil(titleLabel.font.lineHeight))
         let subtitleText = subtitleLabel.text ?? ""
         let hasSubtitle = !subtitleText.isEmpty
         let hasOutput = !outputTextView.isHidden
         let hasButtons = !buttonStack.arrangedSubviews.isEmpty
         let hasSupplementaryContent = hasSubtitle || hasOutput || hasButtons
-        let isCompact = payload?.usesCompactStyle == true
         let isCompactMultiline = isCompact && measuredTitleHeight > ceil(titleLabel.font.lineHeight * 1.4)
         let compactTopInset = isCompactMultiline ? Style.compactMultilineTopInset : Style.compactSingleLineTopInset
         let titleY = isCompact
@@ -347,7 +435,7 @@ final class ToolCallRowView: BaseRowView {
         var currentY = titleLabel.frame.maxY + 10
 
         if hasSubtitle {
-            let subtitleHeight = ceil(subtitleLabel.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height)
+            let subtitleHeight = metrics.subtitleHeight
             subtitleLabel.frame = CGRect(x: inset, y: currentY, width: availableWidth, height: subtitleHeight)
             currentY = subtitleLabel.frame.maxY + 10
         } else {
@@ -357,7 +445,7 @@ final class ToolCallRowView: BaseRowView {
         if !outputTextView.isHidden {
             resultIcon.frame = .zero
             resultLabel.frame = .zero
-            let outputHeight = ceil(outputTextView.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height)
+            let outputHeight = metrics.outputHeight
             outputTextView.frame = CGRect(x: inset, y: currentY, width: availableWidth, height: outputHeight)
             currentY = outputTextView.frame.maxY + 10
         } else {
@@ -387,6 +475,36 @@ final class ToolCallRowView: BaseRowView {
             width: rowContainer.bounds.width,
             height: min(desiredHeight, rowContainer.bounds.height)
         )
+    }
+
+    /// The heights of the title, subtitle and output, measured again only when a part of the key changed.
+    private func layoutMetrics(titleWidth: CGFloat, availableWidth: CGFloat, isCompact: Bool) -> LayoutMetrics {
+        let key = MeasureKey(
+            title: titleLabel.text ?? "",
+            titleFont: titleLabel.font,
+            subtitle: subtitleLabel.text ?? "",
+            output: outputTextView.isHidden ? nil : outputTextView.text,
+            titleWidth: titleWidth,
+            availableWidth: availableWidth,
+            isCompact: isCompact,
+            contentSizeCategory: traitCollection.preferredContentSizeCategory.rawValue
+        )
+        if let cachedMetrics, cachedMetrics.key.matches(key) {
+            return cachedMetrics
+        }
+
+        measureCount += 1
+        let titleHeight = ceil(titleLabel.sizeThatFits(CGSize(width: titleWidth, height: .greatestFiniteMagnitude)).height)
+        let subtitleHeight: CGFloat = key.subtitle.isEmpty
+            ? 0
+            : ceil(subtitleLabel.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height)
+        let outputHeight: CGFloat = outputTextView.isHidden
+            ? 0
+            : ceil(outputTextView.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height)
+
+        let metrics = LayoutMetrics(key: key, titleHeight: titleHeight, subtitleHeight: subtitleHeight, outputHeight: outputHeight)
+        cachedMetrics = metrics
+        return metrics
     }
 
     static func estimatedHeight(for payload: Payload, width: CGFloat) -> CGFloat {
@@ -425,7 +543,7 @@ final class ToolCallRowView: BaseRowView {
         }
 
         if let output = payload.output?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty {
-            let displayOutput = output.truncatedToolOutput(maxLines: 6, maxChars: 1200)
+            let displayOutput = ToolOutputPreviewCache.shared.preview(for: output)
             total += 10
             let outputHeight = (displayOutput as NSString).boundingRect(
                 with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),

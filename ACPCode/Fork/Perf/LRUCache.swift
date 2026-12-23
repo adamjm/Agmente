@@ -9,7 +9,7 @@ import Foundation
 /// rebuilt from the live entries when the dead front or the stale records outgrow the live ones, so its length
 /// stays within a small multiple of `capacity` and every call is amortised O(1).
 struct LRUCache<Key: Hashable, Value> {
-    let capacity: Int
+    private(set) var capacity: Int
     private var storage: [Key: (value: Value, tick: UInt64)] = [:]
     private var order: [(key: Key, tick: UInt64)] = []
     private var head = 0
@@ -18,6 +18,11 @@ struct LRUCache<Key: Hashable, Value> {
     init(capacity: Int) {
         precondition(capacity > 0, "LRUCache needs a positive capacity")
         self.capacity = capacity
+    }
+
+    /// Raises the capacity to at least `newCapacity`. A smaller value is ignored, so the cap never shrinks.
+    mutating func grow(to newCapacity: Int) {
+        if newCapacity > capacity { capacity = newCapacity }
     }
 
     var count: Int { storage.count }

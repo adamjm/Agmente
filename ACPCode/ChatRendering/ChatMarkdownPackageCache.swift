@@ -22,6 +22,8 @@ final class ChatMarkdownPackageCache {
 
     private var cache: LRUCache<String, CacheEntry>
     private let lock = NSLock()
+    /// Parses done by this cache, guarded by `lock`. Read by tests through `parseCount`.
+    private var parsedTotal = 0
     /// Cuts very long entries before parsing. Nil keeps the full text (tests of the cache alone).
     private let longMessages: LongMessagePolicy?
 
@@ -62,6 +64,7 @@ final class ChatMarkdownPackageCache {
         }
 
         lock.lock()
+        parsedTotal += 1
         cache.set(
             CacheEntry(
                 contentHash: entry.contentHash,
@@ -74,6 +77,14 @@ final class ChatMarkdownPackageCache {
         lock.unlock()
 
         return package
+    }
+
+    /// Raises the capacity to at least `count`, so a pass that parses `count` entries does not evict its own
+    /// packages. The capacity never shrinks.
+    func ensureCapacity(_ count: Int) {
+        lock.lock()
+        cache.grow(to: count)
+        lock.unlock()
     }
 
     /// Drops every package of an entry id that is not in `liveIds`.
@@ -93,6 +104,13 @@ final class ChatMarkdownPackageCache {
         lock.lock()
         defer { lock.unlock() }
         return cache.count
+    }
+
+    /// The number of parses this cache has made. For tests: an unchanged row must not parse again.
+    var parseCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return parsedTotal
     }
 
     /// Whether a package is cached for `id`, without marking it used. For tests.

@@ -20,13 +20,23 @@ import Foundation
 /// `render` maps on a background queue. The lock guards only the dictionary swap, never the mapping, and each call
 /// stores a dictionary holding just the messages it saw, so the cache never grows beyond the transcript.
 final class ChatEntryMappingCache: @unchecked Sendable {
+    /// The rows one content segment produced, kept with the segment they came from.
+    struct SegmentItem {
+        let segment: AssistantSegment
+        let isStreaming: Bool
+        let entries: [ChatEntry]
+    }
+
     struct Item {
         let message: ChatMessage
         let entries: [ChatEntry]
+        /// Rows of each content segment of `message`, by segment id. Empty for a message with no `segments`.
+        var segments: [UUID: SegmentItem] = [:]
     }
 
     private let lock = NSLock()
     private var items: [UUID: Item] = [:]
+    private var segmentMappings = 0
 
     func snapshot() -> [UUID: Item] {
         lock.lock()
@@ -44,5 +54,19 @@ final class ChatEntryMappingCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return items.count
+    }
+
+    /// Number of content segments the mapper has mapped (not reused). Tests read it to see that only changed segments
+    /// were mapped.
+    func recordSegmentMapping() {
+        lock.lock()
+        segmentMappings += 1
+        lock.unlock()
+    }
+
+    var segmentMappingCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return segmentMappings
     }
 }

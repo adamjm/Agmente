@@ -38,7 +38,6 @@ final class CodexServerViewModel: ObservableObject, Identifiable, ServerViewMode
     // MARK: - Sessions (Codex calls them "threads")
 
     private var sessionViewModels: [String: ACPSessionViewModel] = [:]
-    private var sessionViewModelCancellables: [String: AnyCancellable] = [:]
 
     @Published var sessionSummaries: [SessionSummary] = []
     @Published var selectedSessionId: String?
@@ -50,7 +49,6 @@ final class CodexServerViewModel: ObservableObject, Identifiable, ServerViewMode
         if sessionViewModels[sessionId] == nil {
             let viewModel = createSessionViewModel(for: sessionId)
             sessionViewModels[sessionId] = viewModel
-            setupSessionViewModelObservation(for: sessionId, viewModel: viewModel)
         }
 
         return sessionViewModels[sessionId]
@@ -279,28 +277,16 @@ final class CodexServerViewModel: ObservableObject, Identifiable, ServerViewMode
         return viewModel
     }
 
-    private func setupSessionViewModelObservation(for sessionId: String, viewModel: ACPSessionViewModel) {
-        let cancellable = viewModel.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
-        sessionViewModelCancellables[sessionId] = cancellable
-    }
-
     func migrateSessionViewModel(from placeholderId: String, to resolvedId: String) {
         guard placeholderId != resolvedId else { return }
 
         if let viewModel = sessionViewModels.removeValue(forKey: placeholderId) {
             sessionViewModels[resolvedId] = viewModel
-
-            if let cancellable = sessionViewModelCancellables.removeValue(forKey: placeholderId) {
-                sessionViewModelCancellables[resolvedId] = cancellable
-            }
         }
     }
 
     func removeSessionViewModel(for sessionId: String) {
         sessionViewModels.removeValue(forKey: sessionId)
-        sessionViewModelCancellables.removeValue(forKey: sessionId)?.cancel()
         sessionMessageKeys.removeValue(forKey: sessionId)
         turnStreamingMessageIds.removeAll()
         lastStreamingEventAtByThreadId.removeValue(forKey: sessionId)
@@ -310,10 +296,6 @@ final class CodexServerViewModel: ObservableObject, Identifiable, ServerViewMode
         cancelOpenSessionTask()
         cancelPostResumeRefreshTask()
         sessionViewModels.removeAll()
-        for cancellable in sessionViewModelCancellables.values {
-            cancellable.cancel()
-        }
-        sessionViewModelCancellables.removeAll()
         sessionMessageKeys.removeAll()
         turnStreamingMessageIds.removeAll()
         lastStreamingEventAtByThreadId.removeAll()
@@ -2107,7 +2089,7 @@ final class CodexServerViewModel: ObservableObject, Identifiable, ServerViewMode
 
     private func hasStreamingAssistantMessage(in sessionId: String?) -> Bool {
         guard let sessionId, !sessionId.isEmpty else { return false }
-        return sessionViewModels[sessionId]?.chatMessages.contains(where: { $0.isStreaming }) ?? false
+        return sessionViewModels[sessionId]?.hasStreamingMessage ?? false
     }
 
     private func shouldPreserveLocalChatState(

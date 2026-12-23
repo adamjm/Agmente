@@ -34,7 +34,7 @@ extension AppViewModel {
         case .duplicate:
             return
         case .gap:
-            server.subscribeToGatewaySession(event.sessionId) // from the last event applied
+            server.resubscribeGatewaySessionAfterGap(event.sessionId) // from the last event applied
             return
         case .apply:
             break

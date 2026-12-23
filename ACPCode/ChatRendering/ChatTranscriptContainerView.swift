@@ -29,11 +29,15 @@ struct ChatTranscriptContainerView: UIViewRepresentable {
     let actionHandlers: ChatEntryActionHandlers
     var onAtBottomChanged: ((Bool) -> Void)?
     var config: ChatRendererConfig = .default
+    /// True while the session's history is replaying. The list then shows the newest rows and moves no reader's place
+    /// (long-thread-performance-plan, section 3). The caller sets it; this view only passes it on.
+    var isReplayingHistory: Bool = false
 
     final class Coordinator {
         var hasRendered = false
         var lastMessages: [ChatMessage] = []
         var lastRevision: UInt64?
+        var lastIsReplayingHistory = false
         var lastInsets: ChatTranscriptInsets = .zero
         var onAtBottomChanged: ((Bool) -> Void)?
     }
@@ -68,7 +72,9 @@ struct ChatTranscriptContainerView: UIViewRepresentable {
             uiView.updateContentInsets(contentInsets.platformInsets)
             context.coordinator.lastInsets = contentInsets
         }
-        if ChatTranscriptRenderDecision.shouldRender(
+        // A change of the replay flag renders even when the messages did not change, so the window is re-anchored.
+        let replayChanged = context.coordinator.lastIsReplayingHistory != isReplayingHistory
+        if replayChanged || ChatTranscriptRenderDecision.shouldRender(
             hasRendered: context.coordinator.hasRendered,
             revision: revision,
             lastRevision: context.coordinator.lastRevision,
@@ -83,12 +89,14 @@ struct ChatTranscriptContainerView: UIViewRepresentable {
             uiView.render(
                 messages: messages,
                 animated: false,
-                scrollToBottomAnimated: shouldAnimateScrollToBottom
+                scrollToBottomAnimated: shouldAnimateScrollToBottom,
+                isReplayingHistory: isReplayingHistory
             )
             context.coordinator.lastMessages = messages
             context.coordinator.lastRevision = revision
             context.coordinator.hasRendered = true
         }
+        context.coordinator.lastIsReplayingHistory = isReplayingHistory
         state.listView = uiView
         state.scrollToBottomHandler = nil
     }
@@ -117,6 +125,8 @@ struct ChatTranscriptContainerView: View {
     let actionHandlers: ChatEntryActionHandlers
     var onAtBottomChanged: ((Bool) -> Void)?
     var config: ChatRendererConfig = .default
+    /// Accepted so call sites compile on both platforms; the SwiftUI fallback shows every message.
+    var isReplayingHistory: Bool = false
 
     var body: some View {
         ScrollViewReader { proxy in

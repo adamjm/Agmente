@@ -14,6 +14,14 @@ final class SessionStorage {
     let identities: ClientIdentityStore
     private var viewContext: NSManagedObjectContext { container.viewContext }
 
+    /// Sessions per server, read by `fetchSessions`. Cleared by every write and by any change to the view context.
+    /// The lock covers the notification handlers, which can run on another thread.
+    private let sessionsCacheLock = NSLock()
+    private var sessionsCache: [UUID: [StoredSessionInfo]] = [:]
+    /// Bumped on every clear, so a fetch that started before a clear does not store its older result.
+    private var sessionsCacheGeneration: UInt64 = 0
+    private var changeObservers: [NSObjectProtocol] = []
+
     private func insertStoredServer() -> StoredServer? {
         guard let entity = NSEntityDescription.entity(forEntityName: "StoredServer", in: viewContext) else {
             return nil
@@ -46,6 +54,35 @@ final class SessionStorage {
         self.container = container
         self.keychain = keychain
         self.identities = identities
+
+        let center = NotificationCenter.default
+        let context = container.viewContext
+        for name in [NSNotification.Name.NSManagedObjectContextObjectsDidChange, .NSManagedObjectContextDidSave] {
+            let observer = center.addObserver(forName: name, object: context, queue: nil) { [weak self] _ in
+                self?.invalidateSessionsCache()
+            }
+            changeObservers.append(observer)
+        }
+    }
+
+    deinit {
+        for observer in changeObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    /// Clears the session cache. Called before every save and on every change to the view context.
+    private func invalidateSessionsCache() {
+        sessionsCacheLock.lock()
+        sessionsCache.removeAll()
+        sessionsCacheGeneration &+= 1
+        sessionsCacheLock.unlock()
+    }
+
+    /// Every write in this class saves through here, so a write always clears the session cache.
+    private func saveViewContext() throws {
+        invalidateSessionsCache()
+        try viewContext.save()
     }
 
     /// In-memory store for tests and previews. Uses its own Keychain service so it never touches real secrets.
@@ -135,7 +172,7 @@ final class SessionStorage {
             }
             stored.usedWorkingDirectories = usedDirectories as NSArray
 
-            try viewContext.save()
+            try saveViewContext()
         } catch {
         }
     }
@@ -156,7 +193,7 @@ final class SessionStorage {
             let results = try viewContext.fetch(request)
             if let stored = results.first {
                 viewContext.delete(stored)
-                try viewContext.save()
+                try saveViewContext()
             }
             try? keychain.deleteAll(serverId: id)
             try? identities.delete(serverId: id)
@@ -195,7 +232,7 @@ final class SessionStorage {
                 if !directories.contains(directory) {
                     directories.append(directory)
                     stored.usedWorkingDirectories = directories as NSArray
-                    try viewContext.save()
+                    try saveViewContext()
                     return true
                 }
             }
@@ -206,27 +243,47 @@ final class SessionStorage {
     
     // MARK: - Session Operations
     
-    /// Fetch all sessions for a given server.
+    /// Fetch all sessions for a given server. The result is cached per server until the next write or change.
     func fetchSessions(forServerId serverId: UUID) -> [StoredSessionInfo] {
-        let request = NSFetchRequest<StoredSession>(entityName: "StoredSession")
-        request.predicate = NSPredicate(format: "server.id == %@", serverId as CVarArg)
-        request.sortDescriptors = [NSSortDescriptor(keyPath: \StoredSession.updatedAt, ascending: false)]
-        
+        sessionsCacheLock.lock()
+        if let cached = sessionsCache[serverId] {
+            sessionsCacheLock.unlock()
+            return cached
+        }
+        let generation = sessionsCacheGeneration
+        sessionsCacheLock.unlock()
+
+        let sessions: [StoredSessionInfo]
         do {
-            let results = try viewContext.fetch(request)
-            return results.map { stored in
-                StoredSessionInfo(
-                    sessionId: stored.sessionId ?? "",
-                    title: stored.title,
-                    cwd: stored.cwd,
-                    updatedAt: stored.updatedAt
-                )
-            }
+            sessions = try loadSessionsFromStore(forServerId: serverId)
         } catch {
             return []
         }
+
+        sessionsCacheLock.lock()
+        if generation == sessionsCacheGeneration {
+            sessionsCache[serverId] = sessions
+        }
+        sessionsCacheLock.unlock()
+        return sessions
     }
-    
+
+    private func loadSessionsFromStore(forServerId serverId: UUID) throws -> [StoredSessionInfo] {
+        let request = NSFetchRequest<StoredSession>(entityName: "StoredSession")
+        request.predicate = NSPredicate(format: "server.id == %@", serverId as CVarArg)
+        request.sortDescriptors = [NSSortDescriptor(keyPath: \StoredSession.updatedAt, ascending: false)]
+
+        let results = try viewContext.fetch(request)
+        return results.map { stored in
+            StoredSessionInfo(
+                sessionId: stored.sessionId ?? "",
+                title: stored.title,
+                cwd: stored.cwd,
+                updatedAt: stored.updatedAt
+            )
+        }
+    }
+
     /// Save or update a session for a given server.
     func saveSession(_ session: StoredSessionInfo, forServerId serverId: UUID) {
         // First, find the server
@@ -275,7 +332,7 @@ final class SessionStorage {
                 stored.updatedAt = nil
             }
             
-            try viewContext.save()
+            try saveViewContext()
         } catch {
         }
     }
@@ -300,7 +357,7 @@ final class SessionStorage {
                 if touchUpdatedAt {
                     stored.updatedAt = Date()
                 }
-                try viewContext.save()
+                try saveViewContext()
             }
         } catch {
         }
@@ -318,7 +375,7 @@ final class SessionStorage {
         do {
             if let stored = try viewContext.fetch(request).first {
                 viewContext.delete(stored)
-                try viewContext.save()
+                try saveViewContext()
             }
         } catch {
         }
@@ -334,7 +391,7 @@ final class SessionStorage {
             for session in results {
                 viewContext.delete(session)
             }
-            try viewContext.save()
+            try saveViewContext()
         } catch {
         }
     }
@@ -357,7 +414,7 @@ final class SessionStorage {
                 }
             }
             if viewContext.hasChanges {
-                try viewContext.save()
+                try saveViewContext()
             }
             return deleted
         } catch {
@@ -443,7 +500,7 @@ final class SessionStorage {
             }
             
             if viewContext.hasChanges {
-                try viewContext.save()
+                try saveViewContext()
             }
         } catch {
         }
@@ -499,7 +556,7 @@ final class SessionStorage {
                 viewContext.delete(message)
             }
 
-            try viewContext.save()
+            try saveViewContext()
         } catch {
         }
     }

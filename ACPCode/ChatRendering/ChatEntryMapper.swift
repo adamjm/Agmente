@@ -29,9 +29,20 @@ struct ChatEntryMapper {
                 continue
             }
             var mapped: [ChatEntry] = []
-            mapMessage(message, into: &mapped)
+            var segmentMemo: [UUID: ChatEntryMappingCache.SegmentItem] = [:]
+            if message.role == .assistant {
+                // Segments unchanged since the last map reuse their rows (P2.3, row cost). Legacy messages with no
+                // `segments` are parsed from content with new ids each time, so they are mapped whole.
+                segmentMemo = mapAssistantMessage(
+                    message,
+                    previous: known[message.id]?.segments ?? [:],
+                    into: &mapped
+                )
+            } else {
+                mapMessage(message, into: &mapped)
+            }
             entries.append(contentsOf: mapped)
-            kept[message.id] = ChatEntryMappingCache.Item(message: message, entries: mapped)
+            kept[message.id] = ChatEntryMappingCache.Item(message: message, entries: mapped, segments: segmentMemo)
         }
 
         cache.replace(with: kept)
@@ -55,7 +66,7 @@ struct ChatEntryMapper {
         case .user:
             mapUserMessage(message, into: &entries)
         case .assistant:
-            mapAssistantMessage(message, into: &entries)
+            _ = mapAssistantMessage(message, previous: [:], into: &entries)
         case .system:
             mapSystemMessage(message, into: &entries)
         }
@@ -72,49 +83,54 @@ struct ChatEntryMapper {
         }
     }
 
-    private func mapAssistantMessage(_ message: ChatMessage, into entries: inout [ChatEntry]) {
+    /// Maps an assistant message. A content segment whose `AssistantSegment` is equal to the one in `previous`, and whose
+    /// message streaming flag is the same, reuses the rows it had before; every other content segment is mapped. The
+    /// file-change summary and the streaming indicator are always built from the current segments.
+    /// Returns the memo for the next map. It is empty for a legacy message, which has no `segments`.
+    private func mapAssistantMessage(
+        _ message: ChatMessage,
+        previous: [UUID: ChatEntryMappingCache.SegmentItem],
+        into entries: inout [ChatEntry]
+    ) -> [UUID: ChatEntryMappingCache.SegmentItem] {
         let segments = resolvedSegments(for: message)
-        let fileChangeSegments = segments.filter { FileChangeSummary.isFileChangeSegment($0) }
-        let contentSegments = segments.filter { !FileChangeSummary.isFileChangeSegment($0) }
+        let usesSegmentMemo = !message.segments.isEmpty
+        // A file change that waits for an approval stays a tool card (with its buttons), not a summary row.
+        let fileChangeSegments = segments.filter {
+            FileChangeSummary.isFileChangeSegment($0) && !FileChangeSummary.hasOpenApproval($0)
+        }
+        let contentSegments = segments.filter {
+            !FileChangeSummary.isFileChangeSegment($0) || FileChangeSummary.hasOpenApproval($0)
+        }
 
         var hasVisibleContent = false
+        var memo: [UUID: ChatEntryMappingCache.SegmentItem] = [:]
 
         for segment in contentSegments {
-            switch segment.kind {
-            case .message:
-                if let media = segment.media {
-                    entries.append(.media(messageId: message.id, segmentId: segment.id, item: media))
-                    hasVisibleContent = true
-                    continue
-                }
-                let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                entries.append(.assistantMarkdown(messageId: message.id, segmentId: segment.id, text: text))
-                // PLAN 5.4: a fenced html block gets its own row with the "HTML preview" button, after the text.
-                let htmlBlocks = HTMLFencePrefilter.mayContainHTMLFence(text) ? HTMLFenceScanner.htmlBlocks(in: text) : []
-                for (index, html) in htmlBlocks.enumerated() {
-                    entries.append(.media(
-                        messageId: message.id,
-                        segmentId: segment.id,
-                        item: ForkMediaItem(content: .html(html)),
-                        index: index
-                    ))
-                }
-                hasVisibleContent = true
-            case .thought:
-                let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                entries.append(.assistantThought(messageId: message.id, segmentId: segment.id, text: text, isStreaming: message.isStreaming))
-                hasVisibleContent = true
-            case .plan:
-                let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                entries.append(.assistantPlan(messageId: message.id, segmentId: segment.id, text: text, isStreaming: message.isStreaming))
-                hasVisibleContent = true
-            case .toolCall:
-                entries.append(.toolCall(messageId: message.id, segment: segment, isStreaming: message.isStreaming))
+            let produced: [ChatEntry]
+            if usesSegmentMemo,
+               let old = previous[segment.id],
+               old.isStreaming == message.isStreaming,
+               old.segment == segment {
+                produced = old.entries
+            } else {
+                var rows: [ChatEntry] = []
+                mapContentSegment(segment, of: message, into: &rows)
+                cache?.recordSegmentMapping()
+                produced = rows
+            }
+            // A segment makes the message visible exactly when it produces a row. Each case above appends one only when
+            // it would have marked the message visible before.
+            if !produced.isEmpty {
                 hasVisibleContent = true
             }
+            if usesSegmentMemo {
+                memo[segment.id] = ChatEntryMappingCache.SegmentItem(
+                    segment: segment,
+                    isStreaming: message.isStreaming,
+                    entries: produced
+                )
+            }
+            entries.append(contentsOf: produced)
         }
 
         let fileChangeItems = FileChangeSummary.items(from: fileChangeSegments)
@@ -125,6 +141,41 @@ struct ChatEntryMapper {
 
         if message.isStreaming {
             entries.append(.streamingIndicator(messageId: message.id, suffix: hasVisibleContent ? "tail" : "solo"))
+        }
+        return memo
+    }
+
+    /// The rows of one content segment (not a file-change summary segment).
+    private func mapContentSegment(_ segment: AssistantSegment, of message: ChatMessage, into entries: inout [ChatEntry]) {
+        switch segment.kind {
+        case .message:
+            if let media = segment.media {
+                entries.append(.media(messageId: message.id, segmentId: segment.id, item: media))
+                return
+            }
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            entries.append(.assistantMarkdown(messageId: message.id, segmentId: segment.id, text: text))
+            // PLAN 5.4: a fenced html block gets its own row with the "HTML preview" button, after the text.
+            let htmlBlocks = HTMLFencePrefilter.mayContainHTMLFence(text) ? HTMLFenceScanner.htmlBlocks(in: text) : []
+            for (index, html) in htmlBlocks.enumerated() {
+                entries.append(.media(
+                    messageId: message.id,
+                    segmentId: segment.id,
+                    item: ForkMediaItem(content: .html(html)),
+                    index: index
+                ))
+            }
+        case .thought:
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            entries.append(.assistantThought(messageId: message.id, segmentId: segment.id, text: text, isStreaming: message.isStreaming))
+        case .plan:
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            entries.append(.assistantPlan(messageId: message.id, segmentId: segment.id, text: text, isStreaming: message.isStreaming))
+        case .toolCall:
+            entries.append(.toolCall(messageId: message.id, segment: segment, isStreaming: message.isStreaming))
         }
     }
 

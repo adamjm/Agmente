@@ -46,7 +46,6 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
 
     /// Dictionary of session view models keyed by session ID (from Phase 1)
     private var sessionViewModels: [String: ACPSessionViewModel] = [:]
-    private var sessionViewModelCancellables: [String: AnyCancellable] = [:]
 
     @Published var sessionList: [String] = []
     @Published var sessionSummaries: [SessionSummary] = []
@@ -60,14 +59,13 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if sessionViewModels[sessionId] == nil {
             let viewModel = createSessionViewModel(for: sessionId)
             sessionViewModels[sessionId] = viewModel
-            setupSessionViewModelObservation(for: sessionId, viewModel: viewModel)
         }
 
         return sessionViewModels[sessionId]
     }
 
     var isStreaming: Bool {
-        currentSessionViewModel?.chatMessages.contains(where: { $0.isStreaming }) ?? false
+        currentSessionViewModel?.hasStreamingMessage ?? false
     }
 
     /// True when the active session hasn't been materialized on the server yet.
@@ -208,6 +206,9 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
             pendingSessionLoad = id
             return
         }
+        gatewaySubscribeTicket += 1
+        let ticket = gatewaySubscribeTicket
+        gatewaySubscribesInFlight[id] = ticket
         let after = gatewayLastSeq(for: id)
         gatewayReplayWindows[id] = GatewayReplayWindow()
         sessionViewModels[id]?.isReplayingHistory = false
@@ -219,6 +220,10 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         connectionManager.markSessionMaterialized(id)
         pendingSessionLoad = nil
         Task { @MainActor in
+            defer {
+                // Clear the in-flight mark only if no later subscribe took it over.
+                if gatewaySubscribesInFlight[id] == ticket { gatewaySubscribesInFlight[id] = nil }
+            }
             do {
                 let head = try await client.subscribe(sessionId: id, afterSeq: after)
                 gatewayReplayStarted(id, head: head)
@@ -238,6 +243,18 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
 
     /// Set by the app: called when the gateway does not know a session this app opens (D-106).
     var onGatewaySessionUnknown: ((String) -> Void)?
+
+    /// The ticket of the subscribe in flight for each session, set by `subscribeToGatewaySession`.
+    /// Only `resubscribeGatewaySessionAfterGap` reads it, so repeated gaps send one subscribe.
+    private var gatewaySubscribesInFlight: [String: Int] = [:]
+    private var gatewaySubscribeTicket = 0
+
+    /// Subscribes again after a gap in `seq`, unless a subscribe for the session is already in flight.
+    /// A gap while that subscribe is pending would send the same request again and again.
+    func resubscribeGatewaySessionAfterGap(_ id: String) {
+        guard gatewaySubscribesInFlight[id] == nil else { return }
+        subscribeToGatewaySession(id)
+    }
 
     /// Set by the app: reloads the gateway home (projects and sessions). A gateway's session list is loaded this way.
     var onGatewayHomeRefresh: (() -> Void)?
@@ -357,14 +374,6 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         return viewModel
     }
 
-    /// Sets up observation for a session view model to forward its changes.
-    private func setupSessionViewModelObservation(for sessionId: String, viewModel: ACPSessionViewModel) {
-        let cancellable = viewModel.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
-        sessionViewModelCancellables[sessionId] = cancellable
-    }
-
     /// Migrates a session view model from placeholder ID to resolved ID.
     func migrateSessionViewModel(from placeholderId: String, to resolvedId: String) {
         guard placeholderId != resolvedId else { return }
@@ -372,27 +381,17 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if let viewModel = sessionViewModels.removeValue(forKey: placeholderId) {
             sessionViewModels[resolvedId] = viewModel
             viewModel.setSessionContext(serverId: id, sessionId: resolvedId)
-
-            // Migrate cancellable
-            if let cancellable = sessionViewModelCancellables.removeValue(forKey: placeholderId) {
-                sessionViewModelCancellables[resolvedId] = cancellable
-            }
         }
     }
 
-    /// Removes a session view model and cleans up its observation.
+    /// Removes a session view model.
     func removeSessionViewModel(for sessionId: String) {
         sessionViewModels.removeValue(forKey: sessionId)
-        sessionViewModelCancellables.removeValue(forKey: sessionId)?.cancel()
     }
 
     /// Removes all session view models for this server.
     func removeAllSessionViewModels() {
         sessionViewModels.removeAll()
-        for cancellable in sessionViewModelCancellables.values {
-            cancellable.cancel()
-        }
-        sessionViewModelCancellables.removeAll()
     }
 
     // MARK: - Session Helper Methods
@@ -903,6 +902,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         }
 
         // Clear messages before loading from server - the server will replay history.
+        currentSessionViewModel?.followsNewestRows = true
         currentSessionViewModel?.setChatMessages([])
         currentSessionViewModel?.resetStreamingState()
 
@@ -934,6 +934,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                     }
                     appendClosure("session/load disabled for this agent (Method not found)")
                 }
+                currentSessionViewModel?.followsNewestRows = false
                 currentSessionViewModel?.loadChatState(
                     serverId: self.id,
                     sessionId: sessionIdToLoad,

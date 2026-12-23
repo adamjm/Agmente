@@ -15,6 +15,18 @@ class BaseRowView: ListRowView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// The list's scroll view this row sits in. ListViewKit 4 has no `superListView`.
+    var superListScrollView: UIScrollView? {
+        var view = superview
+        while let current = view {
+            if let scrollView = current as? UIScrollView {
+                return scrollView
+            }
+            view = current.superview
+        }
+        return nil
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         rowContainer.frame = CGRect(

@@ -1,5 +1,5 @@
 {
-  "originHash" : "2181c307b232eace7b2266b0e1e80113efa380b4118590f8d5874d74c60818eb",
+  "originHash" : "c7c2a25bf80935f0be25e86b3f7f45cb7b93e2be4d8d8e00b5adae18dc415195",
   "pins" : [
     {
       "identity" : "acp-swift-sdk",
@@ -8,6 +8,15 @@
       "state" : {
         "branch" : "main",
         "revision" : "b800b3f2c251e3453fdd10172d671123e1908301"
+      }
+    },
+    {
+      "identity" : "displaylink",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Lakr233/DisplayLink.git",
+      "state" : {
+        "revision" : "dbe72cc026bed8996c3a0c01f1ad12720770afbd",
+        "version" : "3.0.2"
       }
     },
     {
@@ -24,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Lakr233/ListViewKit",
       "state" : {
-        "revision" : "5dea05a52a6c2c7bb013a5925c517d6e32940605",
-        "version" : "1.1.8"
+        "revision" : "0389ff9fedf2aad31ce2ea5291d2100b20332252",
+        "version" : "4.12.2"
       }
     },
     {
@@ -53,24 +62,6 @@
       "state" : {
         "revision" : "8b8c1eecd251051c5ec2bdd5f31a2243efd9be6c",
         "version" : "3.6.2"
-      }
-    },
-    {
-      "identity" : "msdisplaylink",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Lakr233/MSDisplayLink",
-      "state" : {
-        "revision" : "ebf5823cb5fc1326639d9a05bc06d16bbe82989f",
-        "version" : "2.0.8"
-      }
-    },
-    {
-      "identity" : "springinterpolation",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Lakr233/SpringInterpolation",
-      "state" : {
-        "revision" : "cdb556516daa9b43c16aae9436dd39e19ff930fd",
-        "version" : "1.4.0"
       }
     },
     {

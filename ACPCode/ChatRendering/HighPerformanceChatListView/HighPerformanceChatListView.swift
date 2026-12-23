@@ -5,20 +5,6 @@ import MarkdownView
 import ACP
 import ACPClient
 
-enum RowType {
-    case userText
-    case userImages
-    case assistantMarkdown
-    case assistantThought
-    case assistantPlan
-    case toolCall
-    case fileChanges
-    case media
-    case system
-    case error
-    case streaming
-}
-
 enum MarkdownStyle {
     case assistant
     case thought
@@ -62,14 +48,19 @@ final class HighPerformanceChatListView: UIView {
     /// Drops a render pass that a newer `render` call has replaced (text-performance-plan P2.1).
     private let renderGate = LatestWinsGate()
 
-    private lazy var listView: ListViewKit.ListView = .init()
-    private lazy var dataSource: ListViewDiffableDataSource<ChatEntry> = .init(listView: listView)
+    private lazy var listView: ListViewKit.ListView<ChatEntry> = .init()
+    /// Measured height rows (height-cache misses), for tests.
+    private var rowMeasurementCount = 0
+    /// Rows measured while the last snapshot was applied, before the list's background measuring.
+    private var rowsMeasuredByLastApply = 0
 
     private let mapper = ChatEntryMapper()
     /// Which long entries show only a cut prefix and which the person expanded (text-performance-plan P3.1).
     private let longMessages: LongMessagePolicy
     private let markdownCache: ChatMarkdownPackageCache
     private let heightCache = ChatHeightCache()
+    /// Which rows are shown: the last `ChatWindow.pageSize` rows, or from the held id (long-thread-performance-plan, section 3).
+    private var chatWindow = ChatWindow()
     /// The entry ids of the last completed render, so caches are pruned only when an id went away (P3.3).
     private var lastLiveEntryIds: Set<String> = []
 
@@ -95,6 +86,7 @@ final class HighPerformanceChatListView: UIView {
     private var isAutoScrollingToBottom = true
     private var autoScrollTolerance: CGFloat = 4
     private var lastReportedAtBottom: Bool?
+    private var isAtBottomCheckScheduled = false
 
     var actionHandlers: ChatEntryActionHandlers = .none
     var config: ChatRendererConfig = .default {
@@ -147,7 +139,8 @@ final class HighPerformanceChatListView: UIView {
         autoScrollTolerance = config.autoScrollTolerance
 
         listView.delegate = self
-        listView.adapter = self
+        listView.estimatedRowHeight = 60
+        registerRows()
         listView.backgroundColor = .clear
         listView.alwaysBounceVertical = true
         listView.alwaysBounceHorizontal = false
@@ -185,19 +178,37 @@ final class HighPerformanceChatListView: UIView {
     func render(
         messages: [ChatMessage],
         animated: Bool = true,
-        scrollToBottomAnimated: Bool? = nil
+        scrollToBottomAnimated: Bool? = nil,
+        isReplayingHistory: Bool = false
     ) {
         let scrollToBottomAnimated = scrollToBottomAnimated ?? animated
         let theme = self.theme
         let thoughtTheme = currentThoughtTheme()
         let version = themeVersion
+        let anchor = !isReplayingHistory
+        // Copies taken on the main thread. The background pass reads only these values, never the view's state.
+        let windowCopy = chatWindow
+        let expandedThoughtIds = expandedThoughtEntryIds
+        let longMessages = self.longMessages
         let ticket = renderGate.begin()
         updateQueue.async { [weak self] in
             guard let self, self.renderGate.isCurrent(ticket) else { return } // a newer pass will run with newer messages
             let newEntries = ChatPerf.interval("map entries") { self.mapper.entries(from: messages) }
 
-            for entry in newEntries where entry.kind == .assistantMarkdown || entry.kind == .assistantThought || entry.kind == .assistantPlan {
-                guard !entry.text.isEmpty else { continue }
+            // Parse only the rows the window shows, and only the thoughts the person expanded.
+            var passWindow = windowCopy
+            passWindow.hold(newEntries, anchor: anchor)
+            let start = passWindow.startIndex(in: newEntries)
+            let toParse: [ChatEntry] = newEntries[start...].compactMap { entry in
+                guard entry.kind == .assistantMarkdown || entry.kind == .assistantThought || entry.kind == .assistantPlan else {
+                    return nil
+                }
+                guard !entry.text.isEmpty else { return nil }
+                if entry.kind == .assistantThought, !expandedThoughtIds.contains(entry.id) { return nil }
+                return Self.displayEntry(entry, expandedThoughtIds: expandedThoughtIds, longMessages: longMessages)
+            }
+            markdownCache.ensureCapacity(toParse.count)
+            for entry in toParse {
                 let entryTheme = entry.kind == .assistantThought ? thoughtTheme : theme
                 _ = markdownCache.package(for: entry, theme: entryTheme, themeVersion: version)
             }
@@ -205,11 +216,11 @@ final class HighPerformanceChatListView: UIView {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.renderGate.isCurrent(ticket) else { return }
                 self.rawEntries = newEntries
+                self.chatWindow.hold(newEntries, anchor: anchor)
                 self.pruneExpandedThoughtState(using: newEntries)
                 self.pruneCaches(using: newEntries)
                 let visibleEntries = self.visibleEntries(from: newEntries)
-                let diff = ChatRenderDiff.make(old: self.renderedEntries, new: visibleEntries)
-                if diff.isEmpty {
+                if visibleEntries == self.renderedEntries {
                     self.flushPendingEntriesIfPossible()
                     return
                 }
@@ -229,11 +240,8 @@ final class HighPerformanceChatListView: UIView {
             reportAtBottomIfChanged(true)
             return
         }
-        if animated {
-            listView.scroll(to: target)
-        } else {
-            listView.setContentOffset(target, animated: false)
-        }
+        // The list measures the last rows before it moves, which matters now that unmeasured rows are estimates.
+        listView.scrollToBottom(animated: animated)
         isAutoScrollingToBottom = true
         reportAtBottomIfChanged(true)
     }
@@ -282,22 +290,61 @@ final class HighPerformanceChatListView: UIView {
         heightCache.prune(keeping: liveIds)
     }
 
-    private func isLongMessageKind(_ kind: ChatEntry.Kind) -> Bool {
-        kind == .assistantMarkdown || kind == .assistantThought || kind == .assistantPlan
+    /// The entries the list shows: the window's rows, mapped for expand state, with "Show earlier" first when rows are hidden.
+    /// The cut happens here, after the mapping, so expand state survives it (long-thread-performance-plan, section 3).
+    private func visibleEntries(from rawEntries: [ChatEntry]) -> [ChatEntry] {
+        let start = chatWindow.startIndex(in: rawEntries)
+        var visible: [ChatEntry] = []
+        visible.reserveCapacity(rawEntries.count - start + 1)
+        if start > 0 {
+            visible.append(.showEarlier(hidden: start))
+        }
+        // The list traps on a repeated id. None is produced today; drop one rather than crash on it.
+        var seenIds = Set<String>()
+        for entry in rawEntries[start...] where seenIds.insert(entry.id).inserted {
+            visible.append(Self.displayEntry(entry, expandedThoughtIds: expandedThoughtEntryIds, longMessages: longMessages))
+        }
+        return visible
     }
 
-    private func visibleEntries(from rawEntries: [ChatEntry]) -> [ChatEntry] {
-        rawEntries.map { entry in
-            var visible = entry
-            if entry.kind == .assistantThought, isThoughtExpanded(for: entry) {
-                visible = visible.withContentHashSalt(Self.thoughtExpandedHashSalt)
-            }
-            // An expanded long entry changes its hash, so the diff, the caches and the row token all see the change.
-            if isLongMessageKind(entry.kind), longMessages.isExpandedLong(id: entry.id, text: entry.text) {
-                visible = visible.withContentHashSalt(LongMessagePolicy.expandedHashSalt)
-            }
-            return visible
+    /// One entry as the list shows it: the expanded salt for an expanded thought or long entry.
+    private static func displayEntry(
+        _ entry: ChatEntry,
+        expandedThoughtIds: Set<String>,
+        longMessages: LongMessagePolicy
+    ) -> ChatEntry {
+        var visible = entry
+        if entry.kind == .assistantThought, expandedThoughtIds.contains(entry.id) {
+            visible = visible.withContentHashSalt(thoughtExpandedHashSalt)
         }
+        // An expanded long entry changes its hash, so the diff, the caches and the row token all see the change.
+        let isLongKind = entry.kind == .assistantMarkdown || entry.kind == .assistantThought || entry.kind == .assistantPlan
+        if isLongKind, longMessages.isExpandedLong(id: entry.id, text: entry.text) {
+            visible = visible.withContentHashSalt(LongMessagePolicy.expandedHashSalt)
+        }
+        return visible
+    }
+
+    /// "Show earlier": 200 more rows above the first shown row. The reader keeps the row they were looking at.
+    private func showEarlierRows() {
+        isAutoScrollingToBottom = false
+        pendingEntries = nil
+        pendingEntriesAnimated = false
+        pendingScrollToBottomAnimated = false
+
+        chatWindow.showEarlier(rawEntries)
+        applyEntries(visibleEntries(from: rawEntries), animated: false, scrollToBottomAnimated: false)
+        reportAtBottomIfChanged(isContentOffsetNearBottom())
+    }
+
+    /// The first shown row that is not the "Show earlier" row, with its distance from the top of the visible area.
+    private func firstVisibleContentRow() -> (id: String, offset: CGFloat)? {
+        for index in listView.indicesForVisibleRows where index < renderedEntries.count {
+            let entry = renderedEntries[index]
+            guard entry.kind != .showEarlier else { continue }
+            return (entry.id, listView.rectForRow(at: index).minY - listView.contentOffset.y)
+        }
+        return nil
     }
 
     /// The height of the "Show more" control when the entry shows only a cut prefix, else zero.
@@ -318,8 +365,7 @@ final class HighPerformanceChatListView: UIView {
         // The entry grows downward from where the person tapped, so do not jump to the bottom of a long text.
         isAutoScrollingToBottom = false
         let visibleEntries = visibleEntries(from: rawEntries)
-        let diff = ChatRenderDiff.make(old: renderedEntries, new: visibleEntries)
-        guard !diff.isEmpty else { return }
+        guard visibleEntries != renderedEntries else { return }
         applyEntries(visibleEntries, animated: false, scrollToBottomAnimated: false)
     }
 
@@ -335,8 +381,7 @@ final class HighPerformanceChatListView: UIView {
         }
 
         let visibleEntries = visibleEntries(from: rawEntries)
-        let diff = ChatRenderDiff.make(old: renderedEntries, new: visibleEntries)
-        guard !diff.isEmpty else { return }
+        guard visibleEntries != renderedEntries else { return }
         heightCache.removeAll()
         applyEntries(
             visibleEntries,
@@ -360,14 +405,32 @@ final class HighPerformanceChatListView: UIView {
         pendingEntries = nil
         pendingEntriesAnimated = false
         pendingScrollToBottomAnimated = false
-        renderedEntries = visibleEntries
-        entries = visibleEntries
+        let measuredBefore = rowMeasurementCount
         ChatPerf.interval("apply snapshot") {
-            dataSource.applySnapshot(using: visibleEntries, animatingDifferences: animated)
+            applyKeepingReader(visibleEntries, animated: animated)
         }
         if isAutoScrollingToBottom {
             scrollToBottom(animated: scrollToBottomAnimated)
         }
+        rowsMeasuredByLastApply = rowMeasurementCount - measuredBefore
+    }
+
+    /// Gives the list its rows. When the list is not following the bottom, the first row on screen stays where it
+    /// is: the library adds the growth of a row cut off at the top to the offset, which moves the text being read
+    /// ("Show more", a streaming reply, a tool card receiving its output).
+    private func applyKeepingReader(_ newEntries: [ChatEntry], animated: Bool) {
+        // Read the anchor first: it is looked up by index in the rows shown now.
+        let anchor = isAutoScrollingToBottom ? nil : firstVisibleContentRow()
+        renderedEntries = newEntries
+        entries = newEntries
+        listView.apply(newEntries, animated: animated)
+        guard let anchor, newEntries.contains(where: { $0.id == anchor.id }) else { return }
+        listView.layoutIfNeeded()
+        let minY = listView.minimumContentOffset.y
+        let maxY = listView.maximumContentOffset.y
+        let target = min(max(listView.rectForRow(with: anchor.id).minY - anchor.offset, minY), maxY)
+        guard abs(listView.contentOffset.y - target) > 0.5 else { return }
+        listView.setContentOffset(CGPoint(x: listView.contentOffset.x, y: target), animated: false)
     }
 
     private func shouldDeferEntriesApplication() -> Bool {
@@ -386,12 +449,9 @@ final class HighPerformanceChatListView: UIView {
         pendingEntriesAnimated = false
         pendingScrollToBottomAnimated = false
 
-        let diff = ChatRenderDiff.make(old: renderedEntries, new: pendingEntries)
-        guard !diff.isEmpty else { return }
+        guard renderedEntries != pendingEntries else { return }
 
-        renderedEntries = pendingEntries
-        entries = pendingEntries
-        dataSource.applySnapshot(using: pendingEntries, animatingDifferences: animated)
+        applyKeepingReader(pendingEntries, animated: animated)
         if isAutoScrollingToBottom {
             scrollToBottom(animated: scrollToBottomAnimated)
         }
@@ -421,6 +481,46 @@ final class HighPerformanceChatListView: UIView {
     }
 }
 
+// MARK: - Test access
+
+extension HighPerformanceChatListView {
+    /// The entry ids of the rows the list shows, in order (including "Show earlier").
+    var renderedEntryIdsForTesting: [String] { renderedEntries.map(\.id) }
+
+    /// The markdown cache this view parses into.
+    var markdownCacheForTesting: ChatMarkdownPackageCache { markdownCache }
+
+    /// The frame of a shown row, in the list's content coordinates.
+    func rowRectForTesting(id: String) -> CGRect { listView.rectForRow(with: id) }
+
+    var contentOffsetYForTesting: CGFloat { listView.contentOffset.y }
+
+    /// What a tap on "Show earlier" does.
+    func showEarlierForTesting() { showEarlierRows() }
+
+    /// What a tap on "Show more" does.
+    func showMoreForTesting(entryId: String) { expandLongMessage(entryId: entryId) }
+
+    func setContentOffsetYForTesting(_ y: CGFloat) {
+        listView.setContentOffset(CGPoint(x: listView.contentOffset.x, y: y), animated: false)
+    }
+
+    /// Scrolls the list to its top, as a person does by dragging.
+    func scrollToTopForTesting() {
+        listView.setContentOffset(listView.minimumContentOffset, animated: false)
+    }
+
+    /// The first shown row that is not "Show earlier", with its offset from the top of the visible area.
+    func firstVisibleContentRowForTesting() -> (id: String, offset: CGFloat)? {
+        firstVisibleContentRow()
+    }
+
+    /// How many times a row was measured (a height cache miss).
+    var rowMeasurementCountForTesting: Int { rowMeasurementCount }
+
+    var rowsMeasuredByLastApplyForTesting: Int { rowsMeasuredByLastApply }
+}
+
 extension HighPerformanceChatListView: UIScrollViewDelegate {
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         isAutoScrollingToBottom = false
@@ -439,84 +539,58 @@ extension HighPerformanceChatListView: UIScrollViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        reportAtBottomIfChanged(isContentOffsetNearBottom())
+        scheduleAtBottomCheck()
+    }
+
+    /// Checked one run loop turn later: while the list measures rows in the background it moves the offset before
+    /// it updates the content size, so a check made here would compare the new offset with the old size.
+    private func scheduleAtBottomCheck() {
+        guard !isAtBottomCheckScheduled else { return }
+        isAtBottomCheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isAtBottomCheckScheduled = false
+            self.reportAtBottomIfChanged(self.isContentOffsetNearBottom())
+        }
     }
 }
 
-extension HighPerformanceChatListView: ListViewAdapter {
-    func listView(_ listView: ListViewKit.ListView, rowKindFor item: ItemType, at index: Int) -> RowKind {
-        guard let entry = item as? ChatEntry else {
-            assertionFailure("Unexpected item type")
-            return RowType.system
-        }
+// MARK: - Rows
 
-        switch entry.kind {
-        case .userText:
-            return RowType.userText
-        case .userImages:
-            return RowType.userImages
-        case .assistantMarkdown:
-            return RowType.assistantMarkdown
-        case .assistantThought:
-            return RowType.assistantThought
-        case .assistantPlan:
-            return RowType.assistantPlan
-        case .toolCall:
-            return RowType.toolCall
-        case .fileChanges:
-            return RowType.fileChanges
-        case .media:
-            return RowType.media
-        case .system:
-            return RowType.system
-        case .error:
-            return RowType.error
-        case .streamingIndicator:
-            return RowType.streaming
+extension HighPerformanceChatListView {
+    /// One registration per entry kind. Each `when` predicate matches one kind, so a row is never ambiguous.
+    private func registerRows() {
+        listView.rows {
+            row(UserTextRowView.self, for: .userText)
+            row(UserImagesRowView.self, for: .userImages)
+            row(MarkdownRowView.self, for: .assistantMarkdown)
+            row(ThoughtRowView.self, for: .assistantThought)
+            row(PlanRowView.self, for: .assistantPlan)
+            row(ToolCallRowView.self, for: .toolCall)
+            row(FileChangesRowView.self, for: .fileChanges)
+            row(ForkMediaRowView.self, for: .media)
+            row(SystemRowView.self, for: .system)
+            row(ErrorRowView.self, for: .error)
+            row(StreamingIndicatorRowView.self, for: .streamingIndicator)
+            row(ShowEarlierRowView.self, for: .showEarlier)
         }
     }
 
-    func listViewMakeRow(for kind: RowKind) -> ListViewKit.ListRowView {
-        guard let kind = kind as? RowType else {
-            return ListRowView()
-        }
-
-        switch kind {
-        case .userText:
-            return UserTextRowView()
-        case .userImages:
-            return UserImagesRowView()
-        case .assistantMarkdown:
-            return MarkdownRowView(style: .assistant)
-        case .assistantThought:
-            return ThoughtRowView()
-        case .assistantPlan:
-            return MarkdownRowView(style: .plan)
-        case .toolCall:
-            return ToolCallRowView()
-        case .fileChanges:
-            return FileChangesRowView()
-        case .media:
-            return ForkMediaRowView()
-        case .system:
-            return SystemRowView(isError: false)
-        case .error:
-            return SystemRowView(isError: true)
-        case .streaming:
-            return StreamingIndicatorRowView()
-        }
+    private func row<RowView: ListViewKit.ListRowView>(
+        _: RowView.Type,
+        for kind: ChatEntry.Kind
+    ) -> ListRow<ChatEntry, RowView> {
+        ListRow<ChatEntry, RowView>()
+            .when { $0.kind == kind }
+            .height { [weak self] entry, context in
+                guard let self else { return 0 }
+                return ChatPerf.interval("heightFor") { self.rowHeight(for: entry, listWidth: context.width) }
+            }
+            .configure { [weak self] view, entry, _ in self?.configure(view, with: entry) }
     }
 
-    func listView(_ listView: ListViewKit.ListView, heightFor item: ItemType, at index: Int) -> CGFloat {
-        ChatPerf.interval("heightFor") { rowHeight(for: item, in: listView) }
-    }
-
-    private func rowHeight(for item: ItemType, in listView: ListViewKit.ListView) -> CGFloat {
-        guard let entry = item as? ChatEntry else {
-            return 44
-        }
-
-        let width = max(0, listView.bounds.width - Self.rowInsets.left - Self.rowInsets.right)
+    private func rowHeight(for entry: ChatEntry, listWidth: CGFloat) -> CGFloat {
+        let width = max(0, listWidth - Self.rowInsets.left - Self.rowInsets.right)
         if width <= 0 {
             return 0
         }
@@ -525,6 +599,7 @@ extension HighPerformanceChatListView: ListViewAdapter {
         if let cached = heightCache.height(for: entry, width: width, sizeCategory: sizeCategory) {
             return cached
         }
+        rowMeasurementCount += 1
 
         let height: CGFloat
         switch entry.kind {
@@ -583,6 +658,9 @@ extension HighPerformanceChatListView: ListViewAdapter {
 
         case .streamingIndicator:
             height = 34
+
+        case .showEarlier:
+            height = ShowEarlierRowView.height
         }
 
         let finalHeight = height + Self.rowInsets.bottom
@@ -590,11 +668,8 @@ extension HighPerformanceChatListView: ListViewAdapter {
         return finalHeight
     }
 
-    func listView(_ listView: ListViewKit.ListView, configureRowView rowView: ListViewKit.ListRowView, for item: ItemType, at index: Int) {
-        guard let entry = item as? ChatEntry else {
-            return
-        }
-
+    /// Fills a row view with its entry. A plan row is a MarkdownRowView and an error row is a SystemRowView, so their cases cover them.
+    private func configure(_ rowView: ListViewKit.ListRowView, with entry: ChatEntry) {
         switch rowView {
         case let row as UserTextRowView:
             row.text = entry.text
@@ -613,12 +688,16 @@ extension HighPerformanceChatListView: ListViewAdapter {
 
         case let row as ThoughtRowView:
             let thoughtTheme = currentThoughtTheme()
-            let package = markdownCache.package(for: entry, theme: thoughtTheme, themeVersion: themeVersion)
+            // A collapsed thought shows no text, so it is not parsed (long-thread-performance-plan, section 3, item 8).
+            let isExpanded = isThoughtExpanded(for: entry)
+            let package = isExpanded
+                ? markdownCache.package(for: entry, theme: thoughtTheme, themeVersion: themeVersion)
+                : nil
             row.configure(
                 markdown: package,
                 theme: thoughtTheme,
                 renderToken: "\(entry.id)#\(entry.contentHash)",
-                isExpanded: isThoughtExpanded(for: entry),
+                isExpanded: isExpanded,
                 isStreaming: entry.isStreaming,
                 onShowMore: showMoreHandler(for: entry),
                 onToggle: { [weak self] in
@@ -669,6 +748,11 @@ extension HighPerformanceChatListView: ListViewAdapter {
         case let row as StreamingIndicatorRowView:
             row.text = entry.text
 
+        case let row as ShowEarlierRowView:
+            row.configure(title: entry.text) { [weak self] in
+                self?.showEarlierRows()
+            }
+
         default:
             break
         }
@@ -700,7 +784,8 @@ final class HighPerformanceChatListView: NSView {
     func render(
         messages: [ChatMessage],
         animated: Bool = true,
-        scrollToBottomAnimated: Bool? = nil
+        scrollToBottomAnimated: Bool? = nil,
+        isReplayingHistory: Bool = false
     ) {
         onAtBottomChanged?(true)
     }

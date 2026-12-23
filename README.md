@@ -45,6 +45,9 @@ CLI build example:
 xcodebuild -project ACPCode.xcodeproj -scheme ACPCode -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
+### 8 GB Macs
+`scripts/app-lowmem.sh` builds, and `scripts/app-lowmem.sh test` runs the `ACPCodeTests` unit tests, with 3 compile jobs, no parallel simulator clones and no index store. It skips the UI tests. Override with `JOBS=2` or `SIM="iPhone 17 Pro"`. Close other heavy apps and keep one simulator booted.
+
 ## Tests
 App tests:
 ```bash

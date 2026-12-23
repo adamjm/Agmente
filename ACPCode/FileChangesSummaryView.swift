@@ -29,11 +29,17 @@ enum FileChangeSummary {
         return prefixes.contains { title.hasPrefix($0) }
     }
 
+    /// True while the agent waits for an answer to this tool call. Same rule as `ToolCallRowView.Payload.hasActions`.
+    /// Such a segment must render as a tool card with its buttons, never as a file-changes summary row.
+    static func hasOpenApproval(_ segment: AssistantSegment) -> Bool {
+        segment.toolCall?.approvalRequestId != nil || !(segment.toolCall?.permissionOptions?.isEmpty ?? true)
+    }
+
     static func items(from segments: [AssistantSegment]) -> [FileChangeSummaryItem] {
         var items: [FileChangeSummaryItem] = []
         items.reserveCapacity(segments.count)
 
-        for (index, segment) in segments.enumerated() where isFileChangeSegment(segment) {
+        for (index, segment) in segments.enumerated() where isFileChangeSegment(segment) && !hasOpenApproval(segment) {
             let title = (segment.toolCall?.title ?? segment.text).trimmingCharacters(in: .whitespacesAndNewlines)
             let (verb, path) = parseTitle(title)
             let status = segment.toolCall?.status

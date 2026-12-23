@@ -13,6 +13,8 @@ struct ChatEntry: Identifiable, Hashable {
         case system
         case error
         case streamingIndicator
+        /// The row at the top of the list that shows earlier rows (long-thread-performance-plan, section 3).
+        case showEarlier
     }
 
     let id: String
@@ -118,7 +120,7 @@ struct ChatEntry: Identifiable, Hashable {
     }
 
     static func fileChanges(messageId: UUID, items: [FileChangeSummaryItem]) -> ChatEntry {
-        let signature = items.map { "\($0.id):\($0.path):\($0.status ?? "")" }.joined(separator: "|")
+        let signature = items.map { "\($0.id):\($0.path):\($0.status ?? ""):\($0.diff ?? "")" }.joined(separator: "|")
         return ChatEntry(
             id: "message.\(messageId.uuidString).fileChanges",
             kind: .fileChanges,
@@ -158,6 +160,19 @@ struct ChatEntry: Identifiable, Hashable {
             isStreaming: true,
             messageId: messageId,
             contentHash: 1
+        )
+    }
+
+    /// The top row of the list while earlier rows are hidden. Its text gives the count.
+    static let showEarlierMessageId = UUID(uuidString: "5E0E0000-0000-4000-8000-000000000001")!
+
+    static func showEarlier(hidden: Int) -> ChatEntry {
+        ChatEntry(
+            id: "chat.showEarlier",
+            kind: .showEarlier,
+            text: "Show earlier (\(hidden) hidden)",
+            messageId: showEarlierMessageId,
+            contentHash: "chat.showEarlier.\(hidden)".hashValue
         )
     }
 

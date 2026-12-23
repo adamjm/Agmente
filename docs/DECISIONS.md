@@ -1207,3 +1207,36 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Date:** 2026-12-20
 - **Decision:** Add in-package Go tests that run the real `internal/server` under `testing/synctest` with fake phone connections, fake agent processes, seeded actions, and invariant checks. This layer sits beside the Node wire suite; D-021 still governs the wire suite. Use the standard library only initially, and keep the owner's invariant list unchanged unless a later decision supersedes it.
 - **Reason:** Recorded timing and interleaving failures need exact fake-time reproduction instead of real-time flakes. Real process, socket, and random-byte I/O must be injected behind narrow seams; exact trace comparison applies only to single-action, simulator-driven steps, while concurrent bursts use repeated invariant checks and `-race`.
+
+## D-134 A closed elicitation leaves a placeholder in the replay; one subscribe per session on a gap
+- **Date:** 2026-12-23
+- **Decision:** In an `_acpcode/event` replay, an `elicitation_request` that is already closed is sent as `_acpcode/skipped {sessionId}` at the same `seq`, instead of being left out. The plain reopen path is unchanged. The app has at most one gap subscribe in flight per session; an open or a reconnect still subscribes at once. Extends D-028 and D-090.
+- **Reason:** A hole in `seq` made the app treat every later event as a gap and subscribe again, without end (`docs/design/long-thread-performance-plan.md`, C1). A placeholder keeps the numbering the app checks, and an app that does not know the method ignores it and moves on.
+
+## D-135 The chat list shows the last 200 rows
+- **Date:** 2026-12-23
+- **Decision:** `docs/design/long-thread-performance-plan.md`, sections 3 to 5.
+  - The list shows the last 200 rows (`ChatEntry`), with "Show earlier (N hidden)" adding 200. The model, storage, copy, diffs and turn numbers keep the whole transcript.
+  - The window is held by entry id and only grows while the view is open. A replay (gateway subscribe, or a direct `session/load` until the next prompt) takes no new id, so it follows the newest rows, and keeps an id already held.
+  - A tool call with an open approval is never cut off, and an edit that waits for approval renders as a tool card with its buttons, not in the file-change summary.
+  - Markdown is parsed only for rows in the window and not for collapsed thoughts.
+  - The composer draft is its own `ObservableObject`, so typing does not publish on the session, server or app models.
+- **Reason:** Typing, scrolling, opening and rotating cost grew with the length of the thread. 200 is a starting value, not measured on a device.
+
+## D-136 Streaming content does not redraw the app shell (long-thread plan, step 7, part 2)
+- **Date:** 2026-12-23
+- **Decision:** Built before the device trace, on the owner's request. Changes D-135's note that step 7 waits for a trace; the ListViewKit upgrade (part 1) is not built.
+  - `ServerViewModel` and `CodexServerViewModel` no longer republish a session view model's changes. Session screens observe the session view model themselves.
+  - The Server Logs lines live in their own `ServerLogStore`, observed by the log views.
+  - The app model still publishes for every logged line except streaming content: ACP `session/update` (plain or inside `_acpcode/event`) and Codex `…delta` notifications.
+- **Reason:** Each streamed chunk redrew the whole shell twice over, through the forwarding and through the log list published on the app model. Keeping the publish for all other lines is deliberate: connection state and other unpublished values are read by views that refresh through it.
+- **Consequence:** A session list's last-message preview is stale while a reply streams: it refreshes on the next session bump (only when a chunk arrives 3 s or more after the last, D-129), on another event, or at the end of the turn. Codex has no per-chunk bump.
+
+## D-137 The chat list moves to ListViewKit 4.12.2 (long-thread plan, step 7, part 1)
+- **Date:** 2026-12-23
+- **Decision:** Built before the device trace, on the owner's request. Follows D-135 and D-136.
+  - `ListViewKit` goes from 1.1.8 to 4.12.2 (`https://github.com/Lakr233/ListViewKit`, MIT). It brings `Lakr233/DisplayLink`.
+  - The adapter and diffable data source are replaced by one row registration per entry kind and `apply(_:animated:)`.
+  - The first layout measures only the rows on screen; the others start at an estimate and the library then measures all of them in 2 ms slices on the main run loop, pausing while a person scrolls.
+- **Reason:** 1.1.8 measures every row it has no height for, on the main thread: up to the whole window on open, and again after a width change (read in its source; not timed).
+- **Consequence:** The same rows are measured as before, but no longer in one block. The scroll bar and scroll positions are approximate until rows are measured. Insert animations and the keyboard-resize behaviour are the library's, and differ from 1.1.8. 4.12.2 also adds the growth of a row cut off at the top of the screen to the scroll offset; the app undoes this when the list is not following the bottom, so the first row on screen keeps its place. Device behaviour is not verified.

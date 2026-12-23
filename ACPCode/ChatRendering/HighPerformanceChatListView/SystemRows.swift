@@ -1,7 +1,10 @@
 #if canImport(UIKit)
 import UIKit
 
-final class SystemRowView: BaseRowView {
+class SystemRowView: BaseRowView {
+    /// Whether a row class created by the list shows as an error. ListViewKit 4 creates rows with `init(frame:)`.
+    class var registeredIsError: Bool { false }
+
     var text: String = "" {
         didSet {
             label.text = text
@@ -14,9 +17,9 @@ final class SystemRowView: BaseRowView {
     private let iconView = UIImageView()
     private let label = UILabel()
 
-    init(isError: Bool) {
-        self.isError = isError
-        super.init(frame: .zero)
+    override init(frame: CGRect) {
+        self.isError = Self.registeredIsError
+        super.init(frame: frame)
 
         card.layer.cornerCurve = .continuous
         card.backgroundColor = isError ? UIColor.systemRed.withAlphaComponent(0.10) : UIColor.systemGray5
@@ -58,6 +61,11 @@ final class SystemRowView: BaseRowView {
         let labelX = iconView.frame.maxX + 6
         label.frame = CGRect(x: labelX, y: (cardHeight - ceil(labelSize.height)) / 2, width: cardWidth - labelX - 12, height: ceil(labelSize.height))
     }
+}
+
+/// An error system row. ListViewKit 4 creates it through `init(frame:)`, so it names its flag here.
+final class ErrorRowView: SystemRowView {
+    override class var registeredIsError: Bool { true }
 }
 
 final class StreamingIndicatorRowView: BaseRowView {

@@ -373,7 +373,7 @@ private extension ContentView {
                 openDrawer: { drawerOpen = true }
             ))
         case .developerLogs:
-            DeveloperLogsView(model: model)
+            DeveloperLogsView(log: model.serverLog)
 #if DEBUG && canImport(UIKit)
         case .testTranscript:
             ChatComponentGalleryView()
@@ -832,6 +832,8 @@ private struct SessionListPage: View {
     }
 
     var body: some View {
+        // Built once per redraw: the drawer reads these rows in several places below.
+        let allRows = allSessionRows
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -886,12 +888,12 @@ private struct SessionListPage: View {
                                 navigate(to: .session(sessionId))
                             }
                             .gitHomeTabSheet(store: model.gitStore)
-                            if !allSessionRows.isEmpty {
+                            if !allRows.isEmpty {
                                 // D-113: the other connections' sessions, below the gateway's own project sections.
                                 SidebarSectionHeader(title: "Other connections")
-                                AllSessionsSection(rows: allSessionRows, activeRowId: activeRowId, onOpen: openFromAllSessions)
+                                AllSessionsSection(rows: allRows, activeRowId: activeRowId, onOpen: openFromAllSessions)
                             }
-                        } else if model.serverSessionSummaries.isEmpty && (groupingMode == .byFolder || allSessionRows.isEmpty) {
+                        } else if model.serverSessionSummaries.isEmpty && (groupingMode == .byFolder || allRows.isEmpty) {
                             VStack(spacing: 8) {
                                 Text("Start a new session to chat with your agent")
                                     .font(.subheadline)
@@ -911,7 +913,7 @@ private struct SessionListPage: View {
                             case .byTime:
 #if os(iOS)
                                 // D-113: every connection's sessions, with each row's agent badge (folder mode stays per connection).
-                                AllSessionsSection(rows: allSessionRows, activeRowId: activeRowId, onOpen: openFromAllSessions)
+                                AllSessionsSection(rows: allRows, activeRowId: activeRowId, onOpen: openFromAllSessions)
 #else
                                 ForEach(groupedSessions, id: \.group) { group, sessions in
                                     sessionSection(title: group.title, sessions: sessions)
@@ -1653,11 +1655,11 @@ private struct NewSessionSheet: View {
 }
 
 private struct DeveloperLogsView: View {
-    @ObservedObject var model: AppViewModel
+    @ObservedObject var log: ServerLogStore
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if model.updates.isEmpty {
+                if log.lines.isEmpty {
                     ContentUnavailableView(
                         "No Logs",
                         systemImage: "doc.plaintext",
@@ -1666,7 +1668,7 @@ private struct DeveloperLogsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.updates) { update in
+                        ForEach(log.lines) { update in
                             DeveloperLogRow(log: update)
                                 .id(update.id)
                         }
@@ -1676,12 +1678,12 @@ private struct DeveloperLogsView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .onChange(of: model.updates) { _, newValue in
+            .onChange(of: log.lines) { _, newValue in
                 guard let last = newValue.last else { return }
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
             .onAppear {
-                if let last = model.updates.last {
+                if let last = log.lines.last {
                     proxy.scrollTo(last.id, anchor: .bottom)
                 }
             }

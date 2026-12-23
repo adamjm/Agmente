@@ -8,12 +8,12 @@ import ACP
 /// the transcript to find the card. A tap sends the same answer as the card (`onAnswer`); nothing is answered
 /// without a tap (D-009).
 struct RunningNowStrip: View {
-    let messages: [ChatMessage]
+    /// Computed once by the session view model (cached by transcript revision), not from the messages here.
+    let work: RunningWork
+    let approvals: [OpenApproval]
     var onAnswer: (ACP.ID, String) -> Void = { _, _ in }
 
     var body: some View {
-        let work = RunningWorkEvents.work(in: messages)
-        let approvals = RunningWorkEvents.openApprovals(in: messages)
         if !work.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if work.runningToolCount > 0 {

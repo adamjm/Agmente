@@ -198,9 +198,19 @@ private extension SessionSidebarView {
     var logSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Messages").font(.headline)
+            SessionLogLines(log: model.serverLog)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The log list observes the store, so a new line redraws only this list (D-136).
+    private struct SessionLogLines: View {
+        @ObservedObject var log: ServerLogStore
+
+        var body: some View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(model.updates) { update in
+                    ForEach(log.lines) { update in
                         Text(update.formattedLine)
                             .font(.footnote)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -210,6 +220,5 @@ private extension SessionSidebarView {
             }
             .frame(maxHeight: 220)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

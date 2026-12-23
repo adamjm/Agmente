@@ -3,7 +3,10 @@ import UIKit
 import ListViewKit
 import MarkdownView
 
-final class MarkdownRowView: BaseRowView {
+class MarkdownRowView: BaseRowView {
+    /// The style a registered row class uses when the list creates it with `init(frame:)`.
+    class var registeredStyle: MarkdownStyle { .assistant }
+
     private let style: MarkdownStyle
     private weak var boundScrollView: UIScrollView?
     private var renderedToken: String?
@@ -30,7 +33,22 @@ final class MarkdownRowView: BaseRowView {
     init(style: MarkdownStyle) {
         self.style = style
         super.init(frame: .zero)
+        configureSubviews()
+    }
 
+    /// ListViewKit 4 creates every row with this initialiser. A subclass sets its style with `registeredStyle`.
+    override init(frame: CGRect) {
+        self.style = Self.registeredStyle
+        super.init(frame: frame)
+        configureSubviews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func configureSubviews() {
         backgroundCard.layer.cornerRadius = 12
         backgroundCard.layer.cornerCurve = .continuous
         backgroundCard.backgroundColor = style.backgroundColor
@@ -40,11 +58,6 @@ final class MarkdownRowView: BaseRowView {
 
         copyController.attachContextMenu(to: backgroundCard)
         copyController.attachAccessibility(to: markdownView)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
     }
 
     /// `onShowMore` is non-nil when the text is a cut prefix of a long entry. The row then shows "Show more".
@@ -89,12 +102,17 @@ final class MarkdownRowView: BaseRowView {
             )
         }
         markdownView.frame = markdownFrame
-        let scrollView = superListView
+        let scrollView = superListScrollView
         if boundScrollView !== scrollView {
             boundScrollView = scrollView
             markdownView.bindContentOffset(from: scrollView)
         }
     }
+}
+
+/// The plan row. ListViewKit 4 creates it through `init(frame:)`, so it names its style here.
+final class PlanRowView: MarkdownRowView {
+    override class var registeredStyle: MarkdownStyle { .plan }
 }
 
 final class ThoughtRowView: BaseRowView {
@@ -157,8 +175,10 @@ final class ThoughtRowView: BaseRowView {
         chip.addSubview(contentContainer)
     }
 
+    /// `markdown` is nil while the thought is collapsed: the text is then not shown, so it is not parsed.
+    /// The row keeps the text it last showed, and its render token says which text that is.
     func configure(
-        markdown: MarkdownTextView.PreprocessedContent,
+        markdown: MarkdownTextView.PreprocessedContent?,
         theme: MarkdownTheme,
         renderToken: String,
         isExpanded: Bool,
@@ -174,7 +194,7 @@ final class ThoughtRowView: BaseRowView {
         let wasExpanded = self.isExpanded
         self.onToggle = onToggle
         self.isExpanded = isExpanded
-        if renderedToken != renderToken {
+        if let markdown, renderedToken != renderToken {
             renderedToken = renderToken
             markdownView.setMarkdown(markdown)
         }
@@ -283,7 +303,7 @@ final class ThoughtRowView: BaseRowView {
                 )
             }
             markdownView.frame = markdownFrame
-            let scrollView = superListView
+            let scrollView = superListScrollView
             if boundScrollView !== scrollView {
                 boundScrollView = scrollView
                 markdownView.bindContentOffset(from: scrollView)

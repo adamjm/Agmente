@@ -63,6 +63,18 @@ func eventNotification(sessionID string, seq int64, message []byte, replay bool)
 	return append(b, `}}`...)
 }
 
+// skippedNotification is the placeholder sent at the seq of a logged event that the replay leaves
+// out. It is `_acpcode/event` with the method `_acpcode/skipped` and nothing else from the original
+// event, so no content of a withheld event is sent. The app ignores unknown methods, so the seq
+// stays in order and the phone never resubscribes for a hole.
+func skippedNotification(sessionID string, seq int64) []byte {
+	msg := make([]byte, 0, len(sessionID)+64)
+	msg = append(msg, `{"jsonrpc":"2.0","method":"_acpcode/skipped","params":{"sessionId":`...)
+	msg = jsonv.AppendString(msg, sessionID)
+	msg = append(msg, `}}`...)
+	return eventNotification(sessionID, seq, msg, false)
+}
+
 // emit logs one session event, then delivers it: as `_acpcode/event` to the session's
 // subscribers, and as the plain message to each socket in raw that is not subscribed to the
 // session. The event is committed before anything is sent (D-027). If the write fails, the raw
@@ -182,7 +194,9 @@ func (s *Server) replay(ctx context.Context, sub *subscription, after, head int6
 				batch = append(batch, s.history(e)...)
 			case e.Kind == "elicitation_request" && !s.elicitationOpen([]byte(e.Message)):
 				// A question closed before this subscribe is history. Sending it would show a form
-				// the phone can only close, so the replay leaves it out (FR-44).
+				// the phone can only close, so its content is withheld (FR-44). The event keeps its
+				// seq with a placeholder, so the phone sees no hole and does not resubscribe.
+				batch = append(batch, skippedNotification(sub.sid, e.Seq))
 			default:
 				closed := e.Kind == "elicitation_answered" // marked replay: see eventNotification
 				batch = append(batch, eventNotification(sub.sid, e.Seq, []byte(e.Message), closed))

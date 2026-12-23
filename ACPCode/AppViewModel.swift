@@ -207,8 +207,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         return result
     }
 
-    // Logs / updates
-    @Published private(set) var updates: [LogLine] = []
+    // Logs / updates. The lines live in their own store, so a new line does not redraw the app shell (D-136).
+    let serverLog = ServerLogStore()
+    var updates: [LogLine] { serverLog.lines }
 
     /// Connection manager handles network monitoring, reconnection, and connection lifecycle.
     private let connectionManager: ACPClientManager
@@ -1132,7 +1133,8 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 // No servers left - clear remaining state
                 selectedServerId = nil
                 // Phase 2: Session state lives in ServerViewModel now
-                updates = []
+                objectWillChange.send()
+                serverLog.replace([])
                 refreshImageAttachmentSupport(for: nil)
             }
         }
@@ -1208,7 +1210,8 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     private func applyCachedState(for serverId: UUID) {
         // Only restore session list and updates - NOT the active session.
         // User must manually select a session from the list.
-        updates = updatesCache[serverId] ?? []
+        objectWillChange.send()
+        serverLog.replace(updatesCache[serverId] ?? [])
         if let cachedSummaries = sessionSummaryCache[serverId], !cachedSummaries.isEmpty {
             setCachedSessionSummaries(cachedSummaries, for: serverId)
             debugLogSessionStats(label: "applyCachedState (from memory cache)", sessions: sessionSummaries)
@@ -2565,7 +2568,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 handleGatewayProjectState(notification.params) // D-102: the project's agent state, not a log line
                 return
             }
-            append(render("Notification", method: notification.method, payload: notification.params))
+            // D-136: the log lines of streamed output must not redraw the app shell.
+            let redraws = !StreamingTraffic.isStreamingContent(message)
+            append(render("Notification", method: notification.method, payload: notification.params), redrawsApp: redraws)
             if connectedProtocols[selectedServerId ?? UUID()] == .codexAppServer {
                 selectedCodexServerViewModel?.handleCodexMessage(JSONRPCMessage(message))
             }
@@ -2574,7 +2579,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                     guard let self else { return "{}" }
                     return ACPMessageFormatter.compact(update, encoder: self.encoder)
                 }
-                append(summary)
+                append(summary, redrawsApp: redraws)
                 handleChatUpdate(notification.params)
             }
         case .request(let request):
@@ -2826,6 +2831,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     private func logWire(_ direction: String, message: ACPWireMessage) {
         let perfState = ChatPerf.begin("logWire")
         defer { ChatPerf.end("logWire", perfState) }
+        let redraws = !StreamingTraffic.isStreamingContent(message) // D-136: streamed output does not redraw the shell
         let label: String?
         switch message {
         case .request(let request): label = request.method
@@ -2847,24 +2853,24 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         }
         // D-131: a gateway history event is not encoded. Thousands of them used to be encoded twice (JSONEncoder and a
         // JSONSerialization round trip) on the main thread, for a log that keeps 500 lines.
-        if summarizeGatewayReplayEvent(message) { return }
+        if summarizeGatewayReplayEvent(message, redrawsApp: redraws) { return }
         // D-132: an outgoing subscribe, or any request of a session whose replay is pending, gets a short line.
         if case .request(let request) = message,
            let line = GatewayWireLog.outgoingSummary(direction: direction, request: request, replayPending: { [weak self] id in
                self?.selectedServerViewModel?.isGatewayReplayPending(sessionId: id) ?? false
            }) {
-            append(line)
+            append(line, redrawsApp: redraws)
             return
         }
         if shouldSummarizeServerLog(method: label) {
-            append(summarizedServerLogLine(direction: direction, label: label))
+            append(summarizedServerLogLine(direction: direction, label: label), redrawsApp: redraws)
             return
         }
         let body = JSONRPCFormatter.compact(message, encoder: encoder)
         if let label {
-            append("\(direction) \(label): \(body)")
+            append("\(direction) \(label): \(body)", redrawsApp: redraws)
         } else {
-            append("\(direction) \(body)")
+            append("\(direction) \(body)", redrawsApp: redraws)
         }
     }
 
@@ -2907,7 +2913,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
 
     /// True for an `_acpcode/event` of a session whose gateway replay is running. The first one writes a single
     /// summary line, the rest write nothing. A live event (no replay running for its session) is logged in full.
-    private func summarizeGatewayReplayEvent(_ message: ACPWireMessage) -> Bool {
+    private func summarizeGatewayReplayEvent(_ message: ACPWireMessage, redrawsApp: Bool) -> Bool {
         guard case .notification(let notification) = message,
               notification.method == GatewayEvent.method,
               let eventSessionId = notification.params.objectValue?["sessionId"]?.stringValue else { return false }
@@ -2917,7 +2923,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             return false
         }
         if gatewayReplayLogged.insert(eventSessionId).inserted {
-            append("← \(GatewayEvent.method) [\(eventSessionId.prefix(8))]: history replay, events not listed in Server Logs")
+            append("← \(GatewayEvent.method) [\(eventSessionId.prefix(8))]: history replay, events not listed in Server Logs", redrawsApp: redrawsApp)
         }
         return true
     }
@@ -2952,13 +2958,15 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     /// The log keeps the newest `maxUpdateLogLines` lines; older ones are dropped (text-performance-plan P1.4).
     static let maxUpdateLogLines = 500
 
-    private func append(_ text: String) {
+    /// `redrawsApp: false` is for streamed agent output only (see `StreamingTraffic`, D-136): the log views
+    /// still update, and the app shell is not redrawn.
+    private func append(_ text: String, redrawsApp: Bool = true) {
+        if redrawsApp {
+            objectWillChange.send()
+        }
         let now = Date()
         let log = LogLine(id: UUID(), timestamp: now, message: text)
-        updates.append(log)
-        if updates.count > Self.maxUpdateLogLines {
-            updates.removeFirst(updates.count - Self.maxUpdateLogLines)
-        }
+        serverLog.append(log, limit: Self.maxUpdateLogLines)
         cacheUpdates()
     }
 

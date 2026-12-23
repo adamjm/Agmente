@@ -806,7 +806,7 @@
 			repositoryURL = "https://github.com/Lakr233/ListViewKit";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.1.8;
+				minimumVersion = 4.12.2;
 			};
 		};
 		4C7A10022F10000100A11111 /* XCRemoteSwiftPackageReference "MarkdownView" */ = {

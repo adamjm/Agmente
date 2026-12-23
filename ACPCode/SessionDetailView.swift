@@ -18,7 +18,6 @@ struct SessionDetailView: View {
     @ObservedObject var serverViewModel: ServerViewModel
     @ObservedObject var sessionViewModel: ACPSessionViewModel
     @FocusState private var isTextEditorFocused: Bool
-    @State private var textEditorWidth: CGFloat = 0
     @State private var showingWorkingDirectoryPicker = false
     @State private var showingImagePicker = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
@@ -38,24 +37,6 @@ struct SessionDetailView: View {
     @State private var runningStripHeight: CGFloat = 0
     @State private var scrollToBottomAction: (() -> Void)?
     @State private var scrollPosition: UUID?
-
-    private var textEditorHeight: CGFloat {
-#if os(iOS)
-        let uiFont = UIFont.preferredFont(forTextStyle: .body)
-        let sizingTextView = makeSizingTextView(font: uiFont)
-        return PromptComposerTextFieldHeight.iOS(
-            text: sessionViewModel.promptText,
-            width: textEditorWidth,
-            font: uiFont,
-            inset: sizingTextView.textContainerInset
-        )
-#else
-        return PromptComposerTextFieldHeight.fallback(
-            text: sessionViewModel.promptText,
-            width: textEditorWidth
-        )
-#endif
-    }
 
     /// The agent's title when it sent one (FR-33), else the gateway's (it names a session from its first prompt),
     /// else the session summary's title.
@@ -99,15 +80,6 @@ struct SessionDetailView: View {
         return "Message the agent…"
     }
 
-#if os(iOS)
-    private func makeSizingTextView(font: UIFont) -> UITextView {
-        let textView = UITextView()
-        textView.font = font
-        textView.isScrollEnabled = false
-        return textView
-    }
-#endif
-
     var body: some View {
         ZStack {
             ForkChatSurface.page
@@ -142,7 +114,7 @@ struct SessionDetailView: View {
                     .safeAreaInset(edge: .bottom) {
                         // Measured so the scroll-to-bottom arrow can clear it (zero height when empty).
                         VStack(spacing: 0) {
-                            RunningNowStrip(messages: sessionViewModel.chatMessages) { requestId, optionId in
+                            RunningNowStrip(work: sessionViewModel.runningWork, approvals: sessionViewModel.runningApprovals) { requestId, optionId in
                                 model.sendPermissionResponse(requestId: requestId, optionId: optionId)
                             }
                         }
@@ -525,7 +497,10 @@ private extension SessionDetailView {
             ),
             onAtBottomChanged: { value in
                 isAtBottom = value
-            }
+            },
+            // The window over the rows is not anchored while history replays (long-thread plan, section 3).
+            isReplayingHistory: serverViewModel.isGatewayReplayPending(sessionId: serverViewModel.sessionId)
+                || serverViewModel.currentSessionViewModel?.followsNewestRows == true
         )
         .overlay(alignment: .top) {
             if sessionViewModel.chatMessages.isEmpty {
@@ -549,45 +524,38 @@ private extension SessionDetailView {
         }
     }
 
+    private func sendACPPrompt() {
+        isTextEditorFocused = false
+
+        // Capture state before clearing
+        let promptText = sessionViewModel.promptText
+        let images = sessionViewModel.attachedImages
+        let commandName = sessionViewModel.selectedCommandName
+
+        // Clear composer immediately for responsiveness
+        sessionViewModel.promptText = ""
+        sessionViewModel.clearImageAttachments()
+        sessionViewModel.selectedCommandName = nil
+
+        serverViewModel.sendPrompt(
+            promptText: promptText,
+            images: images,
+            commandName: commandName
+        )
+    }
+
+    private func cancelACPPrompt() {
+        guard serverViewModel.isStreaming && !serverViewModel.sessionId.isEmpty else { return }
+        model.sendCancel()
+    }
+
     var composer: some View {
-        let hasPrompt = !sessionViewModel.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasImages = !sessionViewModel.attachedImages.isEmpty
-        let hasCommand = sessionViewModel.selectedCommandName != nil
-        let canSendPrompt = model.connectionState == .connected
+        let isReady = model.connectionState == .connected
             && !serverViewModel.sessionId.isEmpty
             && !serverViewModel.isStreaming
-            && (hasPrompt || hasImages || hasCommand)
+        let hasImages = !sessionViewModel.attachedImages.isEmpty
+        let hasCommand = sessionViewModel.selectedCommandName != nil
         let canCancelPrompt = serverViewModel.isStreaming && !serverViewModel.sessionId.isEmpty
-        let composerActions = PromptComposerActions(
-            canSend: canSendPrompt,
-            send: {
-                guard canSendPrompt else { return }
-                isTextEditorFocused = false
-
-                // Phase 2: Call ServerViewModel.sendPrompt() directly
-                // Capture state before clearing
-                let promptText = sessionViewModel.promptText
-                let images = sessionViewModel.attachedImages
-                let commandName = sessionViewModel.selectedCommandName
-
-                // Clear composer immediately for responsiveness
-                sessionViewModel.promptText = ""
-                sessionViewModel.clearImageAttachments()
-                sessionViewModel.selectedCommandName = nil
-
-                // Call ServerViewModel
-                serverViewModel.sendPrompt(
-                    promptText: promptText,
-                    images: images,
-                    commandName: commandName
-                )
-            },
-            canCancel: canCancelPrompt,
-            cancel: {
-                guard canCancelPrompt else { return }
-                model.sendCancel()
-            }
-        )
 
         return VStack(alignment: .leading, spacing: 8) {
             if let selectedCommand {
@@ -602,38 +570,18 @@ private extension SessionDetailView {
 
             // One card: the prompt on top, controls and send along the bottom (design pass).
             VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    PromptComposerTextField(
-                        text: $sessionViewModel.promptText,
-                        isFocused: $isTextEditorFocused,
-                        canSend: canSendPrompt,
-                        onSend: composerActions.send
-                    )
-                        .frame(height: textEditorHeight)
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear
-                                    .onAppear { textEditorWidth = geo.size.width }
-                                    .onChange(of: geo.size.width) { _, newWidth in
-                                        textEditorWidth = newWidth
-                                    }
-                            }
-                        )
-                        .padding(.horizontal, 6)
-                        .padding(.top, 4)
-                        .font(.body)
-                        .scrollContentBackground(.hidden)
-
-                    if sessionViewModel.promptText.isEmpty && sessionViewModel.attachedImages.isEmpty {
-                        // Aligned with the editor's text inset (6 pt frame padding plus 5 pt text inset; 4 pt top plus 8 pt).
-                        Text(promptPlaceholderText)
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 11)
-                            .padding(.top, 12)
-                            .allowsHitTesting(false)
-                    }
-                }
+                ComposerEditor(
+                    draft: sessionViewModel.draft,
+                    isFocused: $isTextEditorFocused,
+                    isReady: isReady,
+                    hasImages: hasImages,
+                    hasCommand: hasCommand,
+                    canCancel: canCancelPrompt,
+                    placeholder: promptPlaceholderText,
+                    style: .acp,
+                    onSend: sendACPPrompt,
+                    onCancel: cancelACPPrompt
+                )
 
                 HStack(spacing: 10) {
                     // Attach and send stay outside the scroll view so they are always visible and hittable.
@@ -676,28 +624,17 @@ private extension SessionDetailView {
                         .padding(.horizontal, 4)
                     }
 
-                    Button {
-                        if serverViewModel.isStreaming {
-                            composerActions.cancel()
-                        } else {
-                            composerActions.send()
-                        }
-                    } label: {
-                        let isStreaming = serverViewModel.isStreaming
-                        let isConnected = model.connectionState == .connected
-                        Image(systemName: isStreaming ? "stop.fill" : "arrow.up")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(isStreaming ? Color.primary : Color(.systemBackground))
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(isStreaming ? Color(.systemGray5) : (isConnected ? Color.primary : Color(.systemGray3)))
-                            )
-                            .forkHitTarget()
-                            .accessibilityLabel(isStreaming ? "Stop response" : "Send message")
-                    }
-                    .disabled(!(canSendPrompt || canCancelPrompt))
-                    .buttonStyle(.plain)
+                    ComposerSendButton(
+                        draft: sessionViewModel.draft,
+                        isReady: isReady,
+                        hasImages: hasImages,
+                        hasCommand: hasCommand,
+                        isStreaming: serverViewModel.isStreaming,
+                        isConnected: model.connectionState == .connected,
+                        canCancel: canCancelPrompt,
+                        send: sendACPPrompt,
+                        cancel: cancelACPPrompt
+                    )
                 }
             }
             .padding(.horizontal, 12)
@@ -715,7 +652,6 @@ private extension SessionDetailView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
         .padding(.vertical, 8)
-        .focusedSceneValue(\.promptComposerActions, composerActions)
         .onChange(of: selectedPhotoItems) { _, newItems in
             Task {
                 await loadSelectedPhotos(newItems)
@@ -954,9 +890,11 @@ private extension SessionDetailView {
     @ViewBuilder
     func assistantContentView(message: ChatMessage) -> some View {
         let segments = displaySegments(for: message)
-        let fileChangeSegments = segments.filter { FileChangeSummary.isFileChangeSegment($0) }
+        let fileChangeSegments = segments.filter {
+            FileChangeSummary.isFileChangeSegment($0) && !FileChangeSummary.hasOpenApproval($0)
+        }
         let contentSegments = segments
-            .filter { !FileChangeSummary.isFileChangeSegment($0) }
+            .filter { !FileChangeSummary.isFileChangeSegment($0) || FileChangeSummary.hasOpenApproval($0) }
         let displaySegments = contentSegments.groupedThoughtSegments()
         let fileChangeItems = FileChangeSummary.items(from: fileChangeSegments)
         let lastIndex = displaySegments.indices.last

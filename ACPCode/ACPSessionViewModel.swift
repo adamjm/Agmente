@@ -78,7 +78,12 @@ final class ACPSessionViewModel: ObservableObject {
     @Published private(set) var forkMeta = ForkSessionMeta()
     @Published private(set) var sessionConfigOptions: [ACPSessionConfigOption] = []
     @Published private(set) var availableCommands: [SessionCommand] = []
-    @Published var promptText: String = ""
+    /// The composer's text. Its own object, so typing does not publish on this view model (see `ComposerDraft`).
+    let draft = ComposerDraft()
+    var promptText: String {
+        get { draft.text }
+        set { draft.text = newValue }
+    }
     @Published var selectedCommandName: String?
     @Published private(set) var attachedImages: [ImageAttachment] = []
     @Published private(set) var supportsImageAttachment: Bool = false
@@ -90,6 +95,12 @@ final class ACPSessionViewModel: ObservableObject {
     /// Changes on every write to `chatMessages`. Unique across view models. Deliberately not `@Published`.
     private(set) var chatRevision: UInt64 = ChatRevision.next()
     @Published private(set) var stopReason: String = ""
+
+    /// Scans of `chatMessages` for `hasStreamingMessage`. It counts only real scans, not cache hits.
+    private(set) var streamingScanCount = 0
+    /// Cached by `chatRevision`. Every write to `chatMessages` stamps a new revision, so a hit is never stale.
+    private var streamingCache: (revision: UInt64, value: Bool)?
+    private var runningWorkCache: (revision: UInt64, work: RunningWork, approvals: [OpenApproval])?
 
     weak var cacheDelegate: ACPSessionCacheDelegate?
     weak var eventDelegate: ACPSessionEventDelegate?
@@ -113,6 +124,42 @@ final class ACPSessionViewModel: ObservableObject {
     /// True while a gateway replay applies history. `saveChatState` waits until it ends, then saves once
     /// (docs/design/text-performance-plan.md, P1.3).
     var isReplayingHistory = false
+
+    /// True after a direct (non-gateway) `session/load` cleared the chat, until the person sends a prompt. The
+    /// agent sends the history as separate updates, before or after its response, so the chat list follows the
+    /// newest rows meanwhile instead of holding the first row that arrived.
+    var followsNewestRows = false
+
+    /// True when a message in the transcript is still streaming. Cached by `chatRevision`.
+    var hasStreamingMessage: Bool {
+        if let cache = streamingCache, cache.revision == chatRevision {
+            return cache.value
+        }
+        streamingScanCount += 1
+        let value = chatMessages.contains(where: { $0.isStreaming })
+        streamingCache = (chatRevision, value)
+        return value
+    }
+
+    /// The running tool calls of the current turn (`RunningWorkEvents.work`). Cached by `chatRevision`.
+    var runningWork: RunningWork {
+        runningWorkState().work
+    }
+
+    /// The approvals of the current turn that can be answered from the running strip. Cached by `chatRevision`.
+    var runningApprovals: [OpenApproval] {
+        runningWorkState().approvals
+    }
+
+    private func runningWorkState() -> (work: RunningWork, approvals: [OpenApproval]) {
+        if let cache = runningWorkCache, cache.revision == chatRevision {
+            return (cache.work, cache.approvals)
+        }
+        let work = RunningWorkEvents.work(in: chatMessages)
+        let approvals = RunningWorkEvents.openApprovals(in: chatMessages)
+        runningWorkCache = (chatRevision, work, approvals)
+        return (work, approvals)
+    }
 
     func resetStreamingState() {
         streamingMessageId = nil
@@ -1215,6 +1262,7 @@ final class ACPSessionViewModel: ObservableObject {
     func addUserMessage(content: String, images: [ChatImageData]) {
         let sanitizedContent = ChatMessage.sanitizedUserContent(content)
         let message = ChatMessage(role: .user, content: sanitizedContent, isStreaming: false, images: images)
+        followsNewestRows = false
         chatMessages.append(message)
         saveChatState()
     }
