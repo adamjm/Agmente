@@ -27,7 +27,8 @@ enum GatewayRoutineMapping {
             maxActions: routine.limits.maxActions,
             modelText: "",
             narrow: routine.narrow.mapValues(prodRule),
-            runs: routine.lastRuns.reversed().compactMap(prodRun)
+            runs: routine.lastRuns.reversed().compactMap(prodRun),
+            timeZone: TimeZone(identifier: routine.timezone) ?? ProdFormat.timeZone
         )
     }
 

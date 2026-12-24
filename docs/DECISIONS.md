@@ -1367,3 +1367,12 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Not built:** `productivity/source` and `plan`, messages, paging, `doneAt`, the changed notification.
 - **Not verified:** any real mail, calendar or task server (PLAN 10.8). The mappings are tested on made-up data.
 - **Amends:** D-145.
+
+## D-157 Act claims are stored, and run sessions age from their last activity
+- **Date:** 2026-12-24
+- **Status:** chosen while building; say so to change one.
+- **Decision:**
+  1. A `clientId` claim is written to `gateway.db` before the upstream call (schema 16). A claim with no stored outcome answers `no_reply` and is never sent again. A finished outcome is kept 7 days, task title included.
+  2. A `clientId` reused for a different request (identity, action, title, due, server or item) is refused with `client_id_reused`. The device is not part of the request (FR-25).
+  3. A routine run's session is removed 30 days after its last record, load or event, not 30 days after the run ended. A session in use or with a pending proposal is kept. The run record stays, without the session id.
+- **Amends:** D-155 item 3, D-148.

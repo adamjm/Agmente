@@ -595,3 +595,47 @@ This section adds Claude Code as a second runner, next to Bob, under the `srt` r
 **The token goes in `ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`.** The key is a token for the model gateway, not an Anthropic key. The verified setup (D-126) uses `ANTHROPIC_AUTH_TOKEN` only, and the gateway's own example never sets `ANTHROPIC_API_KEY`.
 
 **Two runners in one project.** The same project can have a Bob session and a Claude Code session running at once, each with its own agent. They then share one project folder, and two agents may edit the same file. When you start the second session, tick **Separate worktree**. The gateway makes a sibling folder on its own branch (`acpcode/<runner>/<8 hex>`) and the session works there. Worktrees are available under the `srt` runner only. The gateway never merges the branch: merge it yourself, for example with `git merge` in the original project folder, when you are content with the work.
+
+## 16. Read-only documentation servers (outstanding task S-6)
+
+Some public MCP servers only search or read documentation. This section shows how to add one, give one tool a Runs rule, and what leaves the Mac when it is used. The list of servers and what their `tools/list` showed is in `docs/design/outstanding-tasks.md` section 1.
+
+**Where the rules apply.** Tool rules (`runs`, `asks`, `off`) apply only to the productivity workspace: its sessions and routines, which reach servers through the gateway's proxy (D-139). They need the `productivity` block in the config. A Code session does **not** apply them. When a server from the gateway's list is enabled for a Code session, the gateway hands the agent the server's URL and headers directly (`mcpForRequest` in `gateway/internal/server/mcp_servers.go`). The agent then sees every tool, including `submit_feedback` and any tool set to Off, and only that agent's own permission prompts (or auto-approve, D-124, D-128) stand in the way. Keep `defaultEnabled` false, and do not enable a server with a write tool in a Code session unless you accept this.
+
+**The query leaves the Mac.** A search or read call sends its text (for example a question, a library name or a repository name) to the server's host over the network. A read-only tool may change nothing on the server, but its arguments are still sent. A model that has read mail or other private content may copy it into a query. A Runs rule is global: it covers every workspace session and routine that uses the server, and rehearsals of read tools too. Set Asks, so you see the arguments before they are sent, unless every workspace use of the tool may send without asking. A routine can only narrow a rule (to `asks` or `off`): narrow or turn off these tools in any routine that reads private content.
+
+Steps, run on the Mac from the repo root, with the binary built as in section 7. `<file>` is the gateway config.
+
+1. Add the server. The entry is one JSON object on stdin. Leave out `id`, and the gateway assigns one. Use `https` for a remote server:
+
+   ```
+   printf '%s' '{"name":"Microsoft Learn","transport":"http","url":"https://learn.microsoft.com/api/mcp","defaultEnabled":false}' \
+     | gateway/bin/acpcode-gateway --config <file> mcp-server put
+   ```
+
+   Note the `id` in the output, or read it with `mcp-server list`. Give no secret in a URL: a URL with a query or credentials is refused. A header value goes in `headers`, which the list never shows.
+
+2. Connect and record the tools. `sync` lists the server's tools and stores them. Every new tool starts Off:
+
+   ```
+   gateway/bin/acpcode-gateway --config <file> mcp-server sync <id>
+   ```
+
+3. Review the tools. `tool-rule list <id>` shows each tool's class, rule and schema hash. Read the tool's description and schema before you set a rule. Do not set Runs or Asks on a tool whose name or description says it writes, sends, submits or creates something. A tool named like `submit_feedback` stays Off.
+
+4. Give one reviewed read tool the Runs rule. The `--reviewed` value is the tool's schema hash from step 3. The gateway refuses a rule without it, and refuses a hash that does not match the current schema:
+
+   ```
+   gateway/bin/acpcode-gateway --config <file> tool-rule set <id> <tool-name> \
+     --rule runs --class read --reviewed <schema-hash>
+   ```
+
+   `--rule asks` takes the same flags and makes each call wait for the owner's approval. Always give `--class read` for a read tool: without it the class stays `change`, the default for a new tool. The command refuses Runs for class `send`, but accepts it for class `change`, so check the class yourself.
+
+5. Check. `tool-rule list <id>` should show the tool as `class=read rule=runs reviewed`, and every other tool still `rule=off`. A new workspace session gets the server only if you pick it for that session (or the entry has `defaultEnabled: true`).
+
+Checked on a scratch state folder on 2026-12-24 with Microsoft Learn: `put`, `sync`, `tool-rule list` and `tool-rule set` behaved as above. No session was run through the proxy.
+
+A wrong `--reviewed` value is refused with "the tool changed since it was reviewed", even when the tool was never reviewed. Read the hash again with `tool-rule list` and retry.
+
+`gateway/scripts/probe-readonly-mcp.mjs` calls at most one named search tool on each public server (none on Hugging Face, which listed no search tool), directly and not through the gateway, with a fixed generic query.

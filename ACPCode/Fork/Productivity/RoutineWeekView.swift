@@ -9,18 +9,18 @@ struct RoutineWeekView<Banners: View>: View {
     @ViewBuilder let banners: () -> Banners
 
     @State private var selected: String?
-    private let calendar = Calendar.current
     private let nameWidth: CGFloat = 200
     private let switchWidth: CGFloat = 84
 
     var body: some View {
         let now = Date()
-        let days = RoutineWeek.days(containing: now, calendar: calendar)
+        let zone = RoutineWeek.headerZone(model.routines)
+        let days = RoutineWeek.days(containing: now, calendar: ProdFormat.calendar(in: zone))
         ScrollView {
             VStack(alignment: .leading, spacing: ForkSpacing.s16) {
-                header(days)
+                header(days, zone: zone)
                 banners()
-                grid(days, now: now)
+                grid(days, zone: zone, now: now)
                 HStack(alignment: .top, spacing: ForkSpacing.s16) {
                     if let routine = chosen {
                         runPanel(routine)
@@ -39,12 +39,12 @@ struct RoutineWeekView<Banners: View>: View {
         model.routines.first { $0.id == selected } ?? model.routines.first
     }
 
-    private func header(_ days: [Date]) -> some View {
+    private func header(_ days: [Date], zone: TimeZone) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                 ForkScreenHeader(title: "Routines")
                 if let first = days.first, let last = days.last {
-                    Text(verbatim: "\(first.formatted(.dateTime.day().month(.wide))) to \(last.formatted(.dateTime.day().month(.wide)))")
+                    Text(verbatim: "\(ProdFormat.format(first, .dateTime.day().month(.wide), in: zone)) to \(ProdFormat.format(last, .dateTime.day().month(.wide), in: zone))")
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
                 }
@@ -57,13 +57,14 @@ struct RoutineWeekView<Banners: View>: View {
         }
     }
 
-    private func grid(_ days: [Date], now: Date) -> some View {
-        VStack(spacing: 0) {
+    private func grid(_ days: [Date], zone: TimeZone, now: Date) -> some View {
+        let calendar = ProdFormat.calendar(in: zone)
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Color.clear.frame(width: nameWidth, height: 1)
                 ForEach(days, id: \.self) { day in
                     let isToday = calendar.isDate(day, inSameDayAs: now)
-                    Text(verbatim: day.formatted(.dateTime.weekday(.abbreviated).day()))
+                    Text(verbatim: ProdFormat.format(day, .dateTime.weekday(.abbreviated).day(), in: zone))
                         .font(.footnote.weight(isToday ? .bold : .regular))
                         .foregroundStyle(isToday ? ForkColor.tone(.accent) : ForkColor.textSecondary)
                         .frame(maxWidth: .infinity)
@@ -74,14 +75,17 @@ struct RoutineWeekView<Banners: View>: View {
             .accessibilityHidden(true)
             ForEach(model.routines) { routine in
                 Divider()
-                row(routine, days: days, now: now)
+                row(routine, columns: days, zone: zone, now: now)
             }
         }
         .forkCard()
     }
 
-    private func row(_ routine: ProdRoutine, days: [Date], now: Date) -> some View {
-        HStack(spacing: 0) {
+    private func row(_ routine: ProdRoutine, columns: [Date], zone: TimeZone, now: Date) -> some View {
+        let rowCalendar = RoutineWeek.calendar(for: routine)
+        let header = ProdFormat.calendar(in: zone)
+        let days = columns.map { RoutineWeek.day(matching: $0, from: header, in: rowCalendar) }
+        return HStack(spacing: 0) {
             Button {
                 selected = routine.id
             } label: {
@@ -96,7 +100,7 @@ struct RoutineWeekView<Banners: View>: View {
                     .padding(.leading, ForkSpacing.s12)
                     .frame(width: nameWidth, alignment: .leading)
                     ForEach(days, id: \.self) { day in
-                        cell(RoutineWeek.cell(routine, day: day, now: now, calendar: calendar))
+                        cell(RoutineWeek.cell(routine, day: day, now: now, calendar: rowCalendar))
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -156,9 +160,10 @@ struct RoutineWeekView<Banners: View>: View {
     }
 
     private func rowLabel(_ routine: ProdRoutine, days: [Date], now: Date) -> String {
+        let rowCalendar = RoutineWeek.calendar(for: routine)
         let cells = days.compactMap { day -> String? in
-            let name = day.formatted(.dateTime.weekday(.wide))
-            switch RoutineWeek.cell(routine, day: day, now: now, calendar: calendar) {
+            let name = ProdFormat.format(day, .dateTime.weekday(.wide), in: routine.timeZone)
+            switch RoutineWeek.cell(routine, day: day, now: now, calendar: rowCalendar) {
             case .empty: return nil
             case .planned(let time): return "\(name) at \(time)"
             case .run(let mark, _): return "\(name) \(word(mark).lowercased())"
@@ -170,10 +175,15 @@ struct RoutineWeekView<Banners: View>: View {
     private func runPanel(_ routine: ProdRoutine) -> some View {
         let run = routine.runs.last
         return VStack(alignment: .leading, spacing: ForkSpacing.s8) {
-            Text(verbatim: run.map { "\(routine.name), \(ProdFormat.day($0.started)) at \(ProdFormat.time($0.started))" }
+            Text(verbatim: run.map { "\(routine.name), \(ProdFormat.day($0.started, in: routine.timeZone)) at \(ProdFormat.time($0.started, in: routine.timeZone))" }
                  ?? "\(routine.name), no runs yet")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
+            if !ProdFormat.isPhoneZone(routine.timeZone) {
+                Text(verbatim: "Times in \(ProdFormat.zoneName(routine.timeZone)) time")
+                    .font(.caption)
+                    .foregroundStyle(ForkColor.textSecondary)
+            }
             VStack(spacing: 0) {
                 if let run {
                     ProdIconRow(glyph: RunMarks.glyph(run.mark), tone: RunMarks.tone(run.mark),

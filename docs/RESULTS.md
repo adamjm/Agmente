@@ -2380,3 +2380,29 @@ Found and fixed while looking:
 - "Nothing needs you" on Today was not in a card.
 
 Not seen: Skills (no screen in the app links to it, D-114), connection detail, the other Settings subpages, the routine builder screens with live data, Today/Upcoming/Tasks on an iPhone with live data, a device. So DA.2 and 13.1 to 13.5 stay unticked. 13.1 is also blocked on 10.8 (no real server sampled).
+
+## 2026-12-24: plan audit and wave 1 (docs/design/outstanding-tasks.md)
+
+Built by haiku agents, reviewed by sonnet agents. Base `e08e80e` plus uncommitted changes.
+
+Checks on the merged work:
+- `scripts/check.sh`: exit 0, wire tests 454 of 454.
+- `xcodebuild ... -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ACPCodeTests test`: TEST SUCCEEDED, 1024 XCTest (1 skipped, 0 failures), 381 Swift Testing.
+- `(cd gateway && ACPCODE_TEST_SRT=<srt 0.0.83> go test ./internal/server -run TestSRTOverlayReadOnly -count=1)`: exit 0.
+- `node gateway/scripts/probe-omp-approvals.mjs` (omp 19.8.11, scripted model, fake MCP server): exit 0, 11 cases with expectations met, 19 only printed.
+
+**10.6** For both runners the sandboxed process can read the overlay and cannot change, replace, link or remove it, and cannot read or change `mcp-secrets.json`, `mcp-servers.json`, `gateway.db` or its WAL. Mutations of the write and read lists each fail the test. Limit: the test's state folder is under `/var/folders`, also a denied area.
+
+**10.7** (not under srt) The gateway builds `<omp> acp --no-tools --config <stateDir>/overlays/<runner>/omp-overlay.yml` for `assistant`, and the same with `--tools bash,write` after `--no-tools` for `assistant-shell`. Tools offered: `assistant`, the proxy tool only; `assistant-shell`, the proxy tool, `bash` and `write`. No `task` tool. A `deny` tool stays listed and its call is refused. `session/set_config_option` changes the model; `session/set_model` returns "Internal error", as an unknown method does.
+
+**15.5, T-81** Run sessions are removed 30 days after their last activity, never while in use or with a pending proposal. Cached items of a server with no mapping are removed. Proposal arguments were already swept. Not done: run sessions of a deleted routine are never swept.
+
+**task_add repeats** Claims are stored (schema 16). A restart test shows one upstream call. Not run: a real kill during the call.
+
+**Routine time zones** Routine screens use the routine's zone. No screen was looked at.
+
+**Flaky tests** The Apple timeout test: its fake rewrote a shim in place (`spawn ENOEXEC`); fixed in the fixture. Still open, both seen on unchanged `e08e80e`: `session-autoapprove` "created on in a project that is off" (5 of 40; the test does not wait for the first turn), and T-21 `reopen` with 6 runs in parallel (45 of 90; the restart is refused because the lock is still held). An explicit `LOCK_UN` before close in `supervisor.go` `watchExit` gave 0 of 90 in a temporary copy; not applied.
+
+**Read-only servers** One search call each succeeded on 8 public servers, directly, not through the proxy. Tool rules apply only in the Productivity workspace: a Code session with such a server gets every tool (from reading `mcp_servers.go`, not run).
+
+Found, not fixed (app, from reading): the composer keeps the same `clientId` after a refused add; the queue marks an add refused even when the gateway never made the call.

@@ -155,7 +155,7 @@ struct RoutineReviewView: View {
                 RoutineFilesView(service: service, routineId: routineId, gate: gate)
             }
             .sheet(isPresented: $editingSchedule) {
-                RoutineScheduleEditor(days: routine.days, times: routine.times) { days, times in
+                RoutineScheduleEditor(days: routine.days, times: routine.times, zone: routine.timeZone) { days, times in
                     await model.saveSchedule(days: days, times: times)
                 }
             }

@@ -169,6 +169,7 @@ func (s *Server) Listen() (net.Listener, error) {
 	}
 	s.startAgenda()        // the productivity cache refresh timer (agenda_api.go)
 	s.startProposalSweep() // stored proposals: recovery at start, then expiry (proposals.go, executor.go)
+	s.startRetention()     // run sessions and cached items of removed servers (retention.go)
 	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.ListenHost, strconv.Itoa(s.cfg.ListenPort)))
 	if err != nil {
 		s.closeWorkspaceMCP()

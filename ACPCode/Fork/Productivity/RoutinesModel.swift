@@ -45,7 +45,9 @@ final class RoutinesModel: ObservableObject {
             return (routine, next)
         }
         guard let first = upcoming.min(by: { $0.1 < $1.1 }) else { return nil }
-        return "Next: \(first.0.name) at \(ProdFormat.time(first.1))"
+        let zone = first.0.timeZone
+        let zoneNote = ProdFormat.isPhoneZone(zone) ? "" : ", \(ProdFormat.zoneName(zone)) time"
+        return "Next: \(first.0.name) at \(ProdFormat.time(first.1, in: zone))\(zoneNote)"
     }
 
     /// A routine with an open run shows the word "Running". The run is the newest mark.

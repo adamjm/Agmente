@@ -159,6 +159,8 @@ struct ProdRoutine: Identifiable, Equatable {
     var narrow: [String: ProdRule] = [:]
     /// The same runs as `lastRuns` with their times, oldest first. The wide week grid needs them.
     var runs: [ProdRun] = []
+    /// The zone the routine's schedule runs in (the gateway's `timezone`). Its times, runs and next run show in it.
+    var timeZone: TimeZone = .current
 }
 
 struct ProdRun: Identifiable, Equatable {

@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is stored in PRAGMA user_version.
-const SchemaVersion = 15
+const SchemaVersion = 16
 
 var schemaV1 = []string{
 	`CREATE TABLE projects (
@@ -316,7 +316,7 @@ func (s *Store) migrate() error {
 	steps := []struct {
 		version int
 		stmts   []string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}}
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}}
 	for _, step := range steps {
 		if version >= step.version {
 			continue
@@ -712,6 +712,14 @@ func (s *Store) DeleteSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := deleteSessionRows(ctx, tx, sessionID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// deleteSessionRows removes every row of one session.
+func deleteSessionRows(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	for _, q := range []string{
 		`DELETE FROM events WHERE session_id = ?`,
 		`DELETE FROM reads WHERE session_id = ?`,
@@ -724,7 +732,7 @@ func (s *Store) DeleteSession(ctx context.Context, sessionID string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // SessionRow is one session in the index (FR-21).

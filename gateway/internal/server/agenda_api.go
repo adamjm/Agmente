@@ -7,6 +7,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -30,6 +32,7 @@ const (
 	actItemMax     = 1024
 	actRecordMax   = 512
 	actRecordKeep  = time.Hour
+	actClaimKeep   = 7 * 24 * time.Hour // finished act outcomes are kept this long after they finish
 	defaultAgendaD = 14
 )
 
@@ -42,10 +45,11 @@ var (
 // actEntry is one clientId's act: done closes when the outcome is known. A refusal that made no call
 // is forgotten, so the same clientId may be sent again after the owner fixes the cause.
 type actEntry struct {
-	done chan struct{}
-	res  any
-	rerr *rpcError
-	at   time.Time
+	done    chan struct{}
+	request string // actDigest of the first request
+	res     any
+	rerr    *rpcError
+	at      time.Time
 }
 
 // isAgendaMethod reports one of the five methods serveAgenda answers.
@@ -620,7 +624,10 @@ func hasControl(s string) bool {
 }
 
 // agendaAct answers _acpcode/productivity/act. A clientId is one upstream call: a resend waits for
-// the first call's outcome and returns it, and a call that failed is not sent again.
+// the first call's outcome and returns it, and a call that failed is not sent again. The outcome is
+// also stored (act_claims, schema 16), so a resend after a restart is answered the same way; a claim
+// with no stored outcome means the gateway stopped during the call, and is answered no_reply.
+// A clientId belongs to one identity's one request: sent with anything else it is refused.
 func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Value) (res any, rerr *rpcError) {
 	req, perr := parseAct(params)
 	if perr != nil {
@@ -637,12 +644,29 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 	if !keep {
 		key = "done " + req.serverID + " " + req.itemID
 	}
+	digest := actDigest(who.Identity, req)
+	// Checked before this request takes the clientId, so a refused one changes nothing. A stored
+	// request never changes, and one that is still running is compared under the lock below.
+	var stored *store.ActRecord
+	if keep {
+		var err error
+		if stored, err = s.store.ActRecord(ctx, req.clientID); err != nil {
+			s.audit.Log("store_error", audit.Fields{Reason: "act_read"})
+			return nil, &rpcError{Code: rpcInternal, Message: "cannot read the act record"}
+		}
+		if stored != nil && stored.Request != digest {
+			return nil, clientIDReused()
+		}
+	}
 	r.mu.Lock()
 	if r.acts == nil {
 		r.acts = map[string]*actEntry{}
 	}
 	if e, seen := r.acts[key]; seen {
 		r.mu.Unlock()
+		if keep && e.request != digest {
+			return nil, clientIDReused()
+		}
 		select {
 		case <-e.done:
 			return e.res, e.rerr
@@ -651,7 +675,7 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 		}
 	}
 	now := r.now()
-	entry := &actEntry{done: make(chan struct{}), at: now}
+	entry := &actEntry{done: make(chan struct{}), request: digest, at: now}
 	r.acts[key] = entry
 	pruneActs(r.acts, now)
 	r.mu.Unlock()
@@ -664,6 +688,9 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 			called = true
 		}
 		entry.res, entry.rerr = res, rerr
+		if called && keep {
+			s.recordAct(ctx, req.clientID, res, rerr)
+		}
 		r.mu.Lock()
 		if !called || !keep {
 			delete(r.acts, key)
@@ -671,8 +698,92 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 		r.mu.Unlock()
 		close(entry.done)
 	}()
-	res, rerr = s.performAct(ctx, who, req, &called)
+
+	// A clientId this gateway acted on before a restart: answer from the stored record, with no call.
+	// A request that finished since the read above left its entry in the table, so was seen there.
+	if stored != nil {
+		called = true
+		return s.recordedAct(who, req, stored)
+	}
+	res, rerr = s.performAct(ctx, who, req, digest, &called)
 	return res, rerr
+}
+
+// actDigest names who asked for what. It is stored in place of the request, so it keeps no title.
+// The device is left out: every device of one identity may resend (FR-25).
+func actDigest(identity string, req actRequest) string {
+	raw, _ := json.Marshal([]string{identity, req.action, req.title, req.due, req.serverID, req.itemID})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// clientIDReused refuses a clientId that was first sent with another request or by another identity.
+func clientIDReused() *rpcError {
+	return &rpcError{Code: rpcInvalidParams, Message: "clientId was used for another request", Data: map[string]string{"reason": "client_id_reused"}}
+}
+
+// recordedAct answers a clientId whose record was stored by an earlier run. A claim with no outcome
+// is reported as no_reply: its call may have acted, so it is never made again.
+func (s *Server) recordedAct(who audit.Who, req actRequest, rec *store.ActRecord) (any, *rpcError) {
+	if rec.Done {
+		if rec.OK {
+			return json.RawMessage(rec.Result), nil
+		}
+		return nil, actErrorOf(rec.Result)
+	}
+	s.audit.Log("productivity_act", with(who, audit.Fields{Reason: req.action + " no_reply"}))
+	return nil, noReplyError()
+}
+
+// recordAct stores the outcome of a claimed clientId and drops records older than actClaimKeep.
+// A failure is audited; the claim then stays unfinished, so a resend is answered no_reply and not
+// sent again.
+func (s *Server) recordAct(ctx context.Context, clientID string, res any, rerr *rpcError) {
+	ctx = context.WithoutCancel(ctx)
+	ok := rerr == nil
+	var raw []byte
+	var err error
+	if ok {
+		raw, err = json.Marshal(res)
+	} else {
+		raw, err = json.Marshal(rerr)
+	}
+	if err != nil {
+		ok, raw = false, []byte(`{"code":-32603,"message":"internal error"}`)
+	}
+	now := s.refresher().now().UTC()
+	if err := s.store.FinishAct(ctx, clientID, actStamp(now), ok, string(raw)); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "act_finish"})
+		return
+	}
+	if err := s.store.PruneActs(ctx, actStamp(now.Add(-actClaimKeep))); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "act_prune"})
+	}
+}
+
+// actStamp is the fixed-width UTC time the act table orders by.
+func actStamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// actErrorOf decodes a stored error outcome.
+func actErrorOf(raw string) *rpcError {
+	var e struct {
+		Code    int               `json:"code"`
+		Message string            `json:"message"`
+		Data    map[string]string `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &e); err != nil {
+		return &rpcError{Code: rpcInternal, Message: "internal error"}
+	}
+	out := &rpcError{Code: e.Code, Message: e.Message}
+	if e.Data != nil {
+		out.Data = e.Data
+	}
+	return out
+}
+
+// noReplyError is the answer for a call that ended without a usable reply.
+func noReplyError() *rpcError {
+	return &rpcError{Code: rpcInternal, Message: "the server did not answer", Data: map[string]string{"reason": "no_reply"}}
 }
 
 // pruneActs forgets finished acts older than actRecordKeep once the table is full.
@@ -693,7 +804,7 @@ func pruneActs(acts map[string]*actEntry, now time.Time) {
 
 // performAct makes the one call of an act. called is set before the call, so a panic after it keeps
 // the outcome.
-func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, called *bool) (any, *rpcError) {
+func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, digest string, called *bool) (any, *rpcError) {
 	r := s.refresher()
 	maps, err := r.mappings(ctx)
 	if err != nil {
@@ -779,13 +890,22 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot build the call"}
 	}
+	// The claim is stored before the call, so a stop during the call leaves a record that forbids a
+	// second call. A refusal above makes no claim.
+	if req.clientID != "" {
+		claimed, err := s.store.ClaimAct(ctx, req.clientID, digest, actStamp(r.now()))
+		if err != nil || !claimed {
+			s.audit.Log("store_error", audit.Fields{Reason: "act_claim"})
+			return nil, &rpcError{Code: rpcInternal, Message: "cannot record the act"}
+		}
+	}
 	*called = true
 	callCtx, cancelCall := context.WithTimeout(ctx, r.timeout)
 	res, callErr := up.Call(callCtx, write.Tool, raw)
 	cancelCall()
 	if callErr != nil {
 		s.audit.Log("productivity_act", with(who, audit.Fields{Reason: req.action + " " + serverID + " no_reply"}))
-		return nil, &rpcError{Code: rpcInternal, Message: "the server did not answer", Data: map[string]string{"reason": "no_reply"}}
+		return nil, noReplyError()
 	}
 	// An answer that is an error, or cannot be read without doubt, is not success.
 	if len(res) > 0 {

@@ -83,6 +83,25 @@ enum RoutineWeek {
         case planned(String)
     }
 
+    /// The calendar a routine's runs and slots are read in: the routine's own zone.
+    static func calendar(for routine: ProdRoutine) -> Calendar {
+        ProdFormat.calendar(in: routine.timeZone)
+    }
+
+    /// The zone the column headers are read in. The gateway schedules every routine in its one configured
+    /// zone, so this is normally the zone of all rows.
+    static func headerZone(_ routines: [ProdRoutine]) -> TimeZone {
+        routines.first?.timeZone ?? ProdFormat.timeZone
+    }
+
+    /// The start, in `target`, of the calendar date that `column` has in `source`. A column is a date, not an
+    /// instant, so every row's cell under it is that date in the row's own zone.
+    static func day(matching column: Date, from source: Calendar, in target: Calendar) -> Date {
+        var parts = source.dateComponents([.era, .year, .month, .day], from: column)
+        parts.hour = 12
+        return target.date(from: parts).map { target.startOfDay(for: $0) } ?? column
+    }
+
     static func days(containing date: Date, calendar: Calendar) -> [Date] {
         let today = calendar.startOfDay(for: date)
         let back = isoWeekday(today, calendar: calendar) - 1

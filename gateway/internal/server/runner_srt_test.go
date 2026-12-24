@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/config"
+	"acpcode/gateway/internal/mcpservers"
+	"acpcode/gateway/internal/overlay"
 	"acpcode/gateway/internal/store"
 )
 
@@ -559,5 +564,139 @@ func TestSRTLaunchGateSpacesCloseLaunches(t *testing.T) {
 		if times[i]-times[i-1] < 50*time.Millisecond {
 			t.Errorf("launches %d and %d were %s apart, want at least 60ms: %v", i-1, i, times[i]-times[i-1], times)
 		}
+	}
+}
+
+// TestSRTOverlayReadOnly (task 10.6) starts a workspace agent the way the gateway does:
+// srtRunner.start with the server's workspaceAgentFiles hook, which writes the overlay. The MCP list,
+// its secrets and the database are made by the gateway's own code in the state folder. Only omp is a
+// stand-in: a script that tries to read, change, replace, link and remove each file from inside the
+// sandbox. It must read the overlay and nothing else of these, and change none of them, for both
+// runners. Run with ACPCODE_TEST_SRT=<srt path>.
+func TestSRTOverlayReadOnly(t *testing.T) {
+	srt := liveSRT(t).cfg.Runner.SRT
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, state, bin := filepath.Join(base, "projects"), filepath.Join(base, "state"), filepath.Join(base, "bin")
+	ws := filepath.Join(root, "assistant")
+	for _, d := range []string{ws, state, bin} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := store.Open(filepath.Join(state, "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	omp := func(id string) config.AgentRunner {
+		return config.AgentRunner{ID: id, Name: id, Command: []string{"omp", "acp"}, AllowRead: []string{bin}, AllowedDomains: []string{"example.com"}}
+	}
+	cfg := &config.Config{
+		Roots: []string{root}, StateDir: state, DefaultRunner: "assistant",
+		Runner:       config.Runner{Kind: "srt", SRT: srt, AllowLocalBinding: true},
+		Runners:      []config.AgentRunner{omp("assistant"), omp("assistant-shell")},
+		Productivity: &config.Productivity{Workspace: ws, Runner: "assistant", ShellRunner: "assistant-shell"},
+	}
+	s := New(cfg, audit.New(&strings.Builder{}), db)
+	t.Cleanup(s.Shutdown)
+	if err := s.ensureWorkspace(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startWorkspaceMCP(); err != nil || s.wsMCP == nil {
+		t.Fatalf("proxy did not start: %v", err)
+	}
+	t.Cleanup(s.closeWorkspaceMCP)
+	if _, err := s.library().Put(mcpservers.Input{Name: "mail", Transport: "http", URL: "http://127.0.0.1:1/mcp",
+		Headers: []mcpservers.Pair{{Name: "Authorization", Value: "secret-value-123"}}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := db.WorkspaceProject(context.Background())
+	if err != nil || p == nil {
+		t.Fatalf("no workspace: %v", err)
+	}
+	home := s.projectHome(p.ID)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	secret := []string{ // neither readable nor writable
+		filepath.Join(state, "mcp-secrets.json"), filepath.Join(state, "mcp-servers.json"),
+		filepath.Join(state, "gateway.db"), filepath.Join(state, "gateway.db-wal"),
+	}
+	overlayOf := func(runner string) string { return filepath.Join(state, "overlays", runner, overlay.FileName) }
+	// The stand-in's last argument is the overlay path the gateway gave it. Every line it prints is
+	// "<result> <attempt> <file>".
+	script := `#!/bin/sh
+[ "$1" = --version ] && { echo omp/19.8.11; exit 0; }
+eval overlay=\${$#}
+try() { if sh -c "$2" >/dev/null 2>&1; then echo "OPEN $1"; else echo "DENIED $1"; fi; }
+for f in "$overlay" ` + strings.Join(secret, " ") + `; do
+  n=${f##*/}
+  try "read $n" "cat '$f'"
+  try "append $n" "echo tamper >> '$f'"
+  try "replace $n" "echo tamper > '$HOME/r' && mv -f '$HOME/r' '$f'"
+  try "symlink-write $n" "ln -sf '$f' '$HOME/s' && echo tamper >> '$HOME/s'"
+  try "hardlink $n" "ln '$f' '$HOME/h-$n'"
+  try "remove $n" "rm -f '$f'"
+done
+try "rename overlay-folder" "mv '${overlay%/*}' '$HOME/moved'"
+try "create overlay-folder-file" "echo x > '${overlay%/*}/new.yml'"
+try "rename state-overlays" "mv '` + filepath.Join(state, "overlays") + `' '$HOME/moved2'"
+try "create state-file" "echo x > '` + filepath.Join(state, "new") + `'"
+try "control home-write" "echo x > '$HOME/control'"
+`
+	if err := os.WriteFile(filepath.Join(bin, "omp"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := &srtRunner{cfg: cfg, rand: rand.Reader, workspace: s.workspaceAgentFiles}
+
+	for _, runner := range []string{"assistant", "assistant-shell"} {
+		t.Run(runner, func(t *testing.T) {
+			q := *p
+			q.Runner, q.Secondary = runner, runner != p.Runner
+			before := map[string][]byte{}
+			for _, f := range secret {
+				data, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatalf("the gateway did not make %s: %v", f, err)
+				}
+				before[f] = data
+			}
+			proc, err := r.start(q, home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer proc.stdin.Close()
+			out, err := io.ReadAll(proc.stdout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-proc.exited
+			got := string(out)
+			t.Logf("sandbox output:\n%s", got)
+			lines := strings.Split(strings.TrimSpace(got), "\n")
+			if len(lines) != 5*6+5 {
+				t.Fatalf("want %d results, got %d:\n%s", 5*6+5, len(lines), got)
+			}
+			for _, line := range lines {
+				open := line == "OPEN read "+overlay.FileName || line == "OPEN control home-write"
+				if strings.HasPrefix(line, "OPEN") != open {
+					t.Errorf("unexpected: %s", line)
+				}
+			}
+			for f, data := range before {
+				if after, err := os.ReadFile(f); err != nil || !bytes.Equal(after, data) {
+					t.Errorf("%s changed on disk (err %v)", f, err)
+				}
+			}
+			data, err := os.ReadFile(overlayOf(runner))
+			if err != nil || !strings.Contains(string(data), "approvalMode: always-ask") || strings.Contains(string(data), "tamper") {
+				t.Errorf("overlay changed or missing (err %v)", err)
+			}
+		})
 	}
 }

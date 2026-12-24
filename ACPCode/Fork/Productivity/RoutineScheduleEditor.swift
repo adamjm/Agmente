@@ -18,8 +18,11 @@ struct RoutineScheduleEditor: View {
     @State private var isSaving = false
     @State private var message: String?
     private let onSave: Save
+    /// The routine's zone. The times are wall-clock times there.
+    private let zone: TimeZone
 
-    init(days: Set<Int>, times: [String], onSave: @escaping Save) {
+    init(days: Set<Int>, times: [String], zone: TimeZone, onSave: @escaping Save) {
+        self.zone = zone
         _days = State(initialValue: days)
         _times = State(initialValue: times.compactMap { RoutineScheduleRules.date(for: $0).map { TimeRow(date: $0) } })
         self.onSave = onSave
@@ -61,6 +64,8 @@ struct RoutineScheduleEditor: View {
                 Section {
                     ForEach($times) { $time in
                         DatePicker("Time", selection: $time.date, displayedComponents: .hourAndMinute)
+                            .environment(\.calendar, RoutineScheduleRules.editorCalendar)
+                            .environment(\.timeZone, RoutineScheduleRules.editorCalendar.timeZone)
                     }
                     .onDelete { offsets in
                         times.remove(atOffsets: offsets)
@@ -74,7 +79,12 @@ struct RoutineScheduleEditor: View {
                 } header: {
                     Text("Times, up to \(RoutineScheduleRules.maxTimes)")
                 } footer: {
-                    Text("Swipe a time to remove it.")
+                    VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                        Text("Swipe a time to remove it.")
+                        if !ProdFormat.isPhoneZone(zone) {
+                            Text(verbatim: "Times are in \(ProdFormat.zoneName(zone)) time.")
+                        }
+                    }
                 }
 
                 if let message = problem ?? message {

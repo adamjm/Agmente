@@ -15,7 +15,7 @@
 // FAKE_CONTAINER_GIT: when set, a command whose program is `git` runs this program instead (tests
 //   use it to make git hang). Exec children are detached, as a process inside a VM is not killed
 //   when the CLI is killed (the case the gateway's cleanup handles, D-079).
-import { appendFileSync, mkdirSync, openSync, closeSync, unlinkSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { appendFileSync, mkdirSync, linkSync, unlinkSync, readdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -34,6 +34,9 @@ const readRec = (name) => {
     return null;
   }
 };
+// The name record is read by other fake processes (exec, delete), so it is written whole to a temp
+// file and then renamed or linked into place: a reader never sees it empty or half-written.
+const tmpFor = (file) => `${file}.${process.pid}.tmp`;
 const free = (name) => {
   try {
     unlinkSync(nameFile(name));
@@ -51,7 +54,14 @@ function withGitShim(path, env) {
   env.FAKE_CONTAINER_GIT = process.env.FAKE_CONTAINER_GIT; // the shim reads it inside the container
   const shimDir = join(dir, 'bin');
   mkdirSync(shimDir, { recursive: true });
-  writeFileSync(join(shimDir, 'git'), '#!/bin/sh\nexec "$FAKE_CONTAINER_GIT" "$@"\n', { mode: 0o755 });
+  // Several exec calls can run at once (git status runs three), and each one writes this shim. A
+  // plain write lets another process run the file half-written (ENOEXEC, the run then fails at
+  // random). Write a private temp file and rename it over the shim, so a run sees the old or the new
+  // file, never a partial one.
+  const shim = join(shimDir, 'git');
+  const tmp = `${shim}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  writeFileSync(tmp, '#!/bin/sh\nexec "$FAKE_CONTAINER_GIT" "$@"\n', { mode: 0o755 });
+  renameSync(tmp, shim);
   return `${shimDir}:${path ?? ''}`;
 }
 const program = (argv) => argv;
@@ -168,15 +178,19 @@ if (!/^\d+:\d+$/.test(user ?? '')) fail('fake-container: run needs -u U:G (the g
 const argv = entrypoint ? [entrypoint, ...rest] : rest;
 if (argv.length === 0) fail('fake-container: need a command');
 
-let fd;
+const own = tmpFor(nameFile(name));
+writeFileSync(own, JSON.stringify({ pid: process.pid, child: null }));
+let taken = false;
 try {
-  fd = openSync(nameFile(name), 'wx');
+  linkSync(own, nameFile(name)); // fails when the name is in use
 } catch {
+  taken = true;
+}
+unlinkSync(own);
+if (taken) {
   log('refused', { name, pid: process.pid });
   fail(`Error: container with id ${name} already exists`, 1);
 }
-writeFileSync(fd, JSON.stringify({ pid: process.pid, child: null }));
-closeSync(fd);
 
 let child = null;
 let stoppedEarly = false;
@@ -196,7 +210,10 @@ setTimeout(() => {
   env.PATH = withGitShim(env.PATH, env);
   child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: 'inherit' });
   const rec = readRec(name);
-  if (rec) writeFileSync(nameFile(name), JSON.stringify({ ...rec, child: child.pid }));
+  if (rec) {
+    writeFileSync(tmpFor(nameFile(name)), JSON.stringify({ ...rec, child: child.pid }));
+    renameSync(tmpFor(nameFile(name)), nameFile(name));
+  }
   log('start', { name, pid: child.pid, args: args.slice(1, i + 1).join(' ') });
   child.on('exit', (code, signal) => {
     log('exit', { name, pid: child.pid, code, signal });

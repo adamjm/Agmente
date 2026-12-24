@@ -56,14 +56,17 @@ var agendaSchema = json.RawMessage(`{"type":"object","properties":{}}`)
 // agendaFixture is a gateway with a productivity block, two servers and a clock at 09:00 on
 // 24 December 2026 in London.
 type agendaFixture struct {
-	t    *testing.T
-	st   *store.Store
-	s    *Server
-	buf  *bytes.Buffer
-	loc  *time.Location
-	now  time.Time
-	ups  map[string]*agendaUp
-	maps map[string]mapping.Mapping
+	t        *testing.T
+	st       *store.Store
+	path     string // the database file; restart reopens it
+	stateDir string
+	s        *Server
+	buf      *bytes.Buffer
+	loc      *time.Location
+	now      time.Time
+	ups      map[string]*agendaUp
+	maps     map[string]mapping.Mapping
+	pc       *config.Productivity
 }
 
 // agendaMapping maps list_events, list_tasks, create_task (task_add) and complete_task (task_done).
@@ -82,22 +85,30 @@ func agendaMapping() mapping.Mapping {
 
 func newAgendaFixture(t *testing.T) *agendaFixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "gateway.db"))
+	path := filepath.Join(t.TempDir(), "gateway.db")
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
 	loc, err := time.LoadLocation("Europe/London")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	f := &agendaFixture{t: t, st: st, buf: &buf, loc: loc, now: time.Date(2026, 12, 24, 9, 0, 0, 0, loc),
-		ups: map[string]*agendaUp{}, maps: map[string]mapping.Mapping{}}
-	pc := &config.Productivity{Timezone: "Europe/London", WorkingStart: "09:00", WorkingEnd: "18:00", EarlyBefore: "08:30", RefreshSeconds: 900, ProposalRetentionDays: 7}
-	f.s = &Server{store: st, audit: audit.New(&buf), cfg: &config.Config{StateDir: t.TempDir(), Productivity: pc}}
+	f := &agendaFixture{t: t, st: st, path: path, stateDir: t.TempDir(), buf: &buf, loc: loc, now: time.Date(2026, 12, 24, 9, 0, 0, 0, loc),
+		ups: map[string]*agendaUp{}, maps: map[string]mapping.Mapping{},
+		pc: &config.Productivity{Timezone: "Europe/London", WorkingStart: "09:00", WorkingEnd: "18:00", EarlyBefore: "08:30", RefreshSeconds: 900, ProposalRetentionDays: 7}}
+	f.wire()
+	t.Cleanup(func() { _ = f.st.Close() })
+	return f
+}
+
+// wire builds the gateway's server and refresher over the fixture's store and upstreams. It holds
+// the in-memory state (the act table among it), so restart calls it again to start with none.
+func (f *agendaFixture) wire() {
+	f.s = &Server{store: f.st, audit: audit.New(f.buf), cfg: &config.Config{StateDir: f.stateDir, Productivity: f.pc}}
 	f.s.agenda = &refresher{
-		st: st, audit: f.s.audit, now: func() time.Time { return f.now }, loc: loc, timeout: time.Second, maxAge: 900 * time.Second,
+		st: f.st, audit: f.s.audit, now: func() time.Time { return f.now }, loc: f.loc, timeout: time.Second, maxAge: 900 * time.Second,
 		resolve: func(_ context.Context, id string) (proposalUpstream, bool) {
 			u, ok := f.ups[id]
 			if !ok {
@@ -108,7 +119,27 @@ func newAgendaFixture(t *testing.T) *agendaFixture {
 		mappings: func(context.Context) (map[string]mapping.Mapping, error) { return f.maps, nil },
 		name:     func(id string) string { return "server " + id[:4] },
 	}
-	return f
+}
+
+// restart stops the gateway and starts it again on the same database and the same upstreams. The
+// in-memory state is new; only what was stored survives, as after a crash or a restart.
+func (f *agendaFixture) restart() {
+	f.t.Helper()
+	if err := f.st.Close(); err != nil {
+		f.t.Fatal(err)
+	}
+	f.reopen()
+}
+
+// reopen starts the gateway on the database as it is now, without closing it first.
+func (f *agendaFixture) reopen() {
+	f.t.Helper()
+	st, err := store.Open(f.path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.st = st
+	f.wire()
 }
 
 // serve sets a server up: its tools, the owner's rule for each (rule, class), and its mapping.

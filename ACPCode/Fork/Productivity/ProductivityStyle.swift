@@ -103,27 +103,51 @@ enum ProdFormat {
     }
 
     static var calendar: Calendar {
+        calendar(in: timeZone)
+    }
+
+    static func calendar(in zone: TimeZone) -> Calendar {
         var calendar = Calendar.current
-        calendar.timeZone = timeZone
+        calendar.timeZone = zone
         return calendar
     }
 
     static func time(_ date: Date) -> String {
+        time(date, in: timeZone)
+    }
+
+    static func time(_ date: Date, in zone: TimeZone) -> String {
         var style = Date.FormatStyle(date: .omitted, time: .shortened)
-        style.timeZone = timeZone
+        style.timeZone = zone
         return date.formatted(style)
     }
 
     /// Any date style, shown in the gateway's zone.
     static func format(_ date: Date, _ style: Date.FormatStyle) -> String {
+        format(date, style, in: timeZone)
+    }
+
+    static func format(_ date: Date, _ style: Date.FormatStyle, in zone: TimeZone) -> String {
         var style = style
-        style.timeZone = timeZone
+        style.timeZone = zone
         return date.formatted(style)
     }
 
     static func day(_ date: Date) -> String {
-        var style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
-        style.timeZone = timeZone
-        return date.formatted(style)
+        day(date, in: timeZone)
+    }
+
+    static func day(_ date: Date, in zone: TimeZone) -> String {
+        format(date, .dateTime.weekday(.wide).day().month(.wide), in: zone)
+    }
+
+    /// True when `zone` is the phone's own zone. A routine in another zone says so on screen.
+    static func isPhoneZone(_ zone: TimeZone) -> Bool {
+        zone.identifier == TimeZone.current.identifier
+    }
+
+    /// A readable name for a zone, for example "New Zealand Time".
+    static func zoneName(_ zone: TimeZone) -> String {
+        zone.localizedName(for: .generic, locale: .current) ?? zone.identifier
     }
 }

@@ -28,7 +28,8 @@ final class GatewayRoutinesServiceTests: XCTestCase {
         rehearsedVersion: Int = 0,
         lastRuns: [ACP.Value] = [],
         problem: String? = nil,
-        narrow: [String: ACP.Value] = [:]
+        narrow: [String: ACP.Value] = [:],
+        timezone: String = "Europe/London"
     ) -> ACP.Value {
         var row: [String: ACP.Value] = [
             "id": .string(id),
@@ -38,7 +39,7 @@ final class GatewayRoutinesServiceTests: XCTestCase {
                 "days": .array([.int(1), .int(2), .int(3), .int(4), .int(5)]),
                 "times": .array([.string("07:00")]),
             ]),
-            "timezone": .string("Europe/London"),
+            "timezone": .string(timezone),
             "currentVersion": .int(currentVersion),
             "rehearsedVersion": .int(rehearsedVersion),
             "rehearsed": .bool(rehearsedVersion > 0 && rehearsedVersion == currentVersion),
@@ -124,6 +125,17 @@ final class GatewayRoutinesServiceTests: XCTestCase {
         XCTAssertEqual(routine.rehearsedVersion, 2)
     }
 
+    func testTheRoutineCarriesTheGatewaysZone() async throws {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/routines/list") { _ in
+            .object(["routines": .array([self.routineValue(timezone: "Pacific/Auckland"),
+                                         self.routineValue(id: "b1b2c3d4e5f6", timezone: "Not/AZone")])])
+        }
+        let listed = try await makeService(caller).routines()
+        XCTAssertEqual(listed.first?.timeZone.identifier, "Pacific/Auckland")
+        XCTAssertEqual(listed.last?.timeZone, ProdFormat.timeZone, "an unknown name falls back to the gateway zone")
+    }
+
     func testAnUnknownRunStateIsNeverShownAsDone() async throws {
         let caller = FakeWorkspaceCaller()
         let runs: [ACP.Value] = [
@@ -163,6 +175,7 @@ final class GatewayRoutinesServiceTests: XCTestCase {
         XCTAssertEqual(sent?["currentVersion"]?.intValue, 2)
         XCTAssertEqual(sent?["schedule"]?.objectValue?["times"]?.arrayValue?.first?.stringValue, "08:00")
         XCTAssertEqual(sent?["limits"]?.objectValue?["runMinutes"]?.intValue, 10, "limits the screen did not edit are sent as read")
+        XCTAssertNil(sent?["timezone"], "no zone is sent, so the gateway keeps the routine's own")
         XCTAssertNil(sent?["agent"], "the agent text is not sent, so the gateway keeps it")
         XCTAssertNil(sent?["skill"], "the skill text is not sent, so the gateway keeps it")
     }

@@ -119,9 +119,11 @@ final class ProductivityBuilderTests: XCTestCase {
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 9))!
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: now)!
-        XCTAssertEqual(RoutineScheduleRules.nextRunText(tomorrow, now: now, calendar: calendar),
-                       "Next run tomorrow, on your Mac's time")
-        XCTAssertEqual(RoutineScheduleRules.nextRunText(nil, now: now, calendar: calendar), "No next run set")
+        let utc = TimeZone(identifier: "UTC")!
+        let suffix = ProdFormat.isPhoneZone(utc) ? "" : ", in \(ProdFormat.zoneName(utc)) time"
+        XCTAssertEqual(RoutineScheduleRules.nextRunText(tomorrow, now: now, zone: utc),
+                       "Next run tomorrow\(suffix)")
+        XCTAssertEqual(RoutineScheduleRules.nextRunText(nil, now: now, zone: utc), "No next run set")
     }
 
     func testSaveScheduleWritesTheRoutine() async throws {

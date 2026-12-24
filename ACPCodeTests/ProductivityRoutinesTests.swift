@@ -97,7 +97,7 @@ struct ProductivityRoutinesTests {
         // Week ahead is off, so it is left out. Follow-up chaser runs at 12:00 today, before Morning review tomorrow.
         let earliest = model.routines.filter(\.isEnabled).compactMap(\.nextRun).min()
         #expect(earliest != nil)
-        #expect(model.nextRunText == "Next: Follow-up chaser at \(ProdFormat.time(earliest!))")
+        #expect(model.nextRunText == "Next: Follow-up chaser at \(ProdFormat.time(earliest!, in: .current))")
     }
 
     @Test func aRoutineWithAnOpenRunIsRunning() {

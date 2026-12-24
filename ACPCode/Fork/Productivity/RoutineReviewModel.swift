@@ -93,15 +93,24 @@ enum RoutineScheduleRules {
         return "\(dayPart) at \(times.joined(separator: " and "))"
     }
 
-    static func date(for time: String, calendar: Calendar = .current) -> Date? {
+    /// The calendar the schedule editor holds its times in. A time there is only a wall clock in the routine's
+    /// zone, not an instant, so it is kept in GMT on a fixed date: no DST gap can move or refuse it.
+    static var editorCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = .current
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return calendar
+    }
+
+    static func date(for time: String) -> Date? {
         guard isValidTime(time) else { return nil }
         let parts = time.split(separator: ":")
         guard let hour = Int(parts[0]), let minute = Int(parts[1]) else { return nil }
-        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: Date())
+        return editorCalendar.date(from: DateComponents(year: 2001, month: 1, day: 15, hour: hour, minute: minute))
     }
 
-    static func string(for date: Date, calendar: Calendar = .current) -> String {
-        let parts = calendar.dateComponents([.hour, .minute], from: date)
+    static func string(for date: Date) -> String {
+        let parts = editorCalendar.dateComponents([.hour, .minute], from: date)
         func two(_ value: Int?) -> String {
             let number = value ?? 0
             return number < 10 ? "0\(number)" : "\(number)"
@@ -109,8 +118,9 @@ enum RoutineScheduleRules {
         return "\(two(parts.hour)):\(two(parts.minute))"
     }
 
-    static func nextRunText(_ nextRun: Date?, now: Date, calendar: Calendar = .current) -> String {
+    static func nextRunText(_ nextRun: Date?, now: Date, zone: TimeZone = .current) -> String {
         guard let nextRun else { return "No next run set" }
+        let calendar = ProdFormat.calendar(in: zone)
         let startToday = calendar.startOfDay(for: now)
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: startToday)
         let when: String
@@ -119,9 +129,10 @@ enum RoutineScheduleRules {
         } else if let tomorrow, calendar.isDate(nextRun, inSameDayAs: tomorrow) {
             when = "tomorrow"
         } else {
-            when = "on " + nextRun.formatted(.dateTime.weekday(.wide))
+            when = "on " + ProdFormat.format(nextRun, .dateTime.weekday(.wide), in: zone)
         }
-        return "Next run \(when), on your Mac's time"
+        let zoneNote = ProdFormat.isPhoneZone(zone) ? "" : ", in \(ProdFormat.zoneName(zone)) time"
+        return "Next run \(when)\(zoneNote)"
     }
 }
 
@@ -259,7 +270,7 @@ final class RoutineReviewModel: ObservableObject {
     }
 
     var nextRunText: String {
-        RoutineScheduleRules.nextRunText(routine?.nextRun, now: Date())
+        RoutineScheduleRules.nextRunText(routine?.nextRun, now: Date(), zone: routine?.timeZone ?? .current)
     }
 
     /// The "Mail text isn't sent to a cloud model" line shows only for a model on this Mac. The

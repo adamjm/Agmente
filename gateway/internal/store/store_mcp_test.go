@@ -81,7 +81,7 @@ func TestSchemaV8AddsSessionMCPToAVersion7Database(t *testing.T) {
 		t.Fatalf("the table is missing after the migration: %v", err)
 	}
 	var version int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 15 {
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 16 {
 		t.Fatalf("version = %d, %v", version, err)
 	}
 }
