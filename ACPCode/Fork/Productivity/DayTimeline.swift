@@ -8,7 +8,7 @@ struct DayTimeline: View {
     @ScaledMetric(relativeTo: .footnote) private var hourHeight: CGFloat = 66
 
     private let gutter: CGFloat = 52
-    private var calendar: Calendar { .current }
+    private var calendar: Calendar { ProdFormat.calendar }
 
     var body: some View {
         let hours = DayTimelineLayout.hours(events: events, calendar: calendar)

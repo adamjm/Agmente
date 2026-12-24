@@ -23,6 +23,8 @@ func dropV13(t *testing.T, db *sql.DB) {
 		`DROP TABLE tool_catalog`,
 		`DROP TABLE proposals`,
 		`DROP TABLE tool_sources`,
+		`DROP TABLE item_sources`,
+		`DROP TABLE items`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -40,6 +42,7 @@ func TestMigrateV13(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropV13(t, s.db)
+	dropItems(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 12`); err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +54,8 @@ func TestMigrateV13(t *testing.T) {
 	}
 	defer again.Close()
 	var version int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 14 {
-		t.Fatalf("schema version = %d, %v; want 14", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 15 {
+		t.Fatalf("schema version = %d, %v; want 15", version, err)
 	}
 	p, err := again.ProjectByID(ctx, "aaaaaaaaaaaa")
 	if err != nil || p == nil || p.Kind != "" || p.Runner != "bob" {

@@ -37,37 +37,47 @@ struct GatewayConnectionsView: View {
                 if let message = model.errorMessage {
                     Label(message, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ForkColor.tone(.approval))
                         .accessibilityIdentifier("connectionsError")
+                        .forkPageRow()
                 }
-                Section("Waiting to connect") {
+                Section {
                     if model.pairings.isEmpty {
                         Text("No client is waiting. Add a connector in Claude, and its code will appear here.")
                             .font(.footnote)
                             .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("connectionsNoPairings")
+                            .forkCardRow()
                     }
-                    ForEach(model.pairings) { pairing in
+                    ForEach(Array(model.pairings.enumerated()), id: \.element.id) { index, pairing in
                         PairingRow(
                             pairing: pairing,
                             busy: model.isBusy(pairing.pairingId),
                             onApprove: { approving = pairing },
                             onDeny: { Task { await model.deny(pairing) } }
                         )
+                        .forkCardRow(ForkCardPosition(index: index, count: model.pairings.count))
                     }
+                } header: {
+                    ForkSectionHeader(title: "Waiting to connect").forkPageRow()
                 }
-                Section("Connected clients") {
+                Section {
                     if model.grants.isEmpty {
                         Text("No client is connected.")
                             .font(.footnote)
                             .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("connectionsNoGrants")
+                            .forkCardRow()
                     }
-                    ForEach(model.grants) { grant in
+                    ForEach(Array(model.grants.enumerated()), id: \.element.id) { index, grant in
                         GrantRow(grant: grant, busy: model.isBusy(grant.grantId), onRevoke: { revoking = grant })
+                            .forkCardRow(ForkCardPosition(index: index, count: model.grants.count))
                     }
+                } header: {
+                    ForkSectionHeader(title: "Connected clients").forkPageRow()
                 }
             }
+            .forkCardList()
             .refreshable { await model.refresh() }
             .task {
                 await model.refresh()
@@ -235,7 +245,7 @@ private struct ApproveSheet: View {
                     }
                 }
                 if let message = model.errorMessage {
-                    Text(message).font(.footnote).foregroundStyle(.orange)
+                    Text(message).font(.footnote).foregroundStyle(ForkColor.tone(.approval))
                         .accessibilityIdentifier("connectionsApproveError")
                 }
             }

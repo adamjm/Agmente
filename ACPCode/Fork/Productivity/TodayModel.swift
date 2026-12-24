@@ -69,6 +69,12 @@ final class TodayModel: ObservableObject {
         }
     }
 
+    /// Pull to refresh: the gateway reads its servers, then the screen is read.
+    func refresh() async {
+        await service.refresh()
+        await load()
+    }
+
     /// Marks a task done, then reads the screen again. A second tap while the first is running does nothing.
     func completeTask(id: String) async {
         guard !completingTasks.contains(id) else { return }
@@ -149,9 +155,12 @@ final class TodayModel: ObservableObject {
 
     /// "Stale": `checkedAt` older than twice the refresh interval (6.1 common rules).
     var isStale: Bool {
-        guard let checkedAt = today?.checkedAt else { return false }
+        guard let checkedAt = today?.checkedAt, checkedAt != .distantPast else { return false }
         return now.timeIntervalSince(checkedAt) > Double(2 * refreshSeconds)
     }
+
+    /// False when the gateway has no calendar or task server mapped yet.
+    var isConfigured: Bool { today?.configured ?? true }
 
     /// Source errors reported by the gateway, shown per source.
     var sourceErrors: [ProdSourceError] {

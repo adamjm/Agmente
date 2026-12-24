@@ -28,9 +28,11 @@ enum GatewayMCPRowText {
 struct GatewayMCPToggleRows: View {
     @ObservedObject var model: GatewayMCPCatalogModel
     let hint: String
+    /// True in a card list whose card ends with the row after the last toggle.
+    var inCard = false
 
     var body: some View {
-        ForEach(model.servers) { server in
+        ForEach(Array(model.servers.enumerated()), id: \.element.id) { index, server in
             Toggle(isOn: Binding(
                 get: { model.isOn(server.id) },
                 set: { model.setOn(server.id, $0) }
@@ -48,6 +50,19 @@ struct GatewayMCPToggleRows: View {
             .frame(minHeight: 44)
             .accessibilityHint(hint)
             .accessibilityIdentifier("gatewayMCPToggle.\(server.name)")
+            .modifier(GatewayMCPCardRow(position: inCard ? (index == 0 ? .first : .middle) : nil))
+        }
+    }
+}
+
+private struct GatewayMCPCardRow: ViewModifier {
+    let position: ForkCardPosition?
+
+    func body(content: Content) -> some View {
+        if let position {
+            content.forkCardRow(position)
+        } else {
+            content
         }
     }
 }
@@ -224,32 +239,37 @@ struct GatewayMCPSessionSheet: View {
                 switch model.phase {
                 case .loaded where !model.servers.isEmpty:
                     Section {
-                        GatewayMCPToggleRows(model: model, hint: GatewayMCPCopy.footerSession)
+                        GatewayMCPToggleRows(model: model, hint: GatewayMCPCopy.footerSession, inCard: true)
                         GatewayMCPBulkActions(model: model)
-                    } footer: {
-                        Text(GatewayMCPCopy.footerSession)
+                            .forkCardRow(.last)
                     }
+                    Text(GatewayMCPCopy.footerSession)
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
+                        .forkPageRow()
                 case .loading, .idle:
-                    Section { ProgressView("Loading MCP servers") }
+                    Section { ProgressView("Loading MCP servers").forkCardRow() }
                 case .failed:
                     Section {
                         Text("MCP servers could not be loaded.").foregroundStyle(ForkColor.textSecondary)
+                            .forkCardRow(.first)
                         Button("Try again") { Task { await model.load() } }
                             .frame(minHeight: 44)
+                            .forkCardRow(.last)
                     }
                 case .unsupported:
-                    Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(ForkColor.textSecondary) }
+                    Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(ForkColor.textSecondary).forkCardRow() }
                 case .loaded:
-                    Section { Text("This gateway has no MCP servers.").foregroundStyle(ForkColor.textSecondary) }
+                    Section { Text("This gateway has no MCP servers.").foregroundStyle(ForkColor.textSecondary).forkCardRow() }
                 }
                 if let message {
-                    Section {
-                        Text(message)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("gatewayMCPSessionMessage")
-                    }
+                    Text(message)
+                        .foregroundStyle(ForkColor.tone(.error))
+                        .accessibilityIdentifier("gatewayMCPSessionMessage")
+                        .forkPageRow()
                 }
             }
+            .forkCardList()
             .navigationTitle("MCP servers")
 #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

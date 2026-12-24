@@ -4,6 +4,7 @@
 //	acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]
 //	acpcode-gateway --config <file> revoke-token <device-id>
 //	acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]   (the gateway's MCP list, D-107)
+//	acpcode-gateway --config <file> mcp-server mapping put <id> < mapping.json | mapping delete <id>   (productivity mappings, D-145)
 //	acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule ...   (FR-55)
 package main
 
@@ -16,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -26,12 +28,13 @@ import (
 
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/config"
+	"acpcode/gateway/internal/mapping"
 	"acpcode/gateway/internal/push"
 	"acpcode/gateway/internal/server"
 	"acpcode/gateway/internal/store"
 )
 
-const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n"
+const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> mcp-server mapping put <id> | mapping delete <id>\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n"
 
 // pidFileName is the running gateway's process id, in the state directory. revoke-token signals it.
 const pidFileName = "gateway.pid"
@@ -42,6 +45,9 @@ func main() {
 	}
 	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "revoke-token" {
 		os.Exit(revokeTokenCommand(os.Args[2], os.Args[4:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 4 && os.Args[1] == "--config" && os.Args[3] == "mcp-server" && os.Args[4] == "mapping" {
+		os.Exit(mappingCommand(append(os.Args[1:3:3], os.Args[5:]...), os.Stdin, os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "mcp-server" {
 		os.Exit(mcpServerCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
@@ -360,4 +366,66 @@ func runnerLines(rs []config.AgentRunner) []runnerLine {
 		out = append(out, runnerLine{ID: r.ID, Name: r.Name, Command: strings.Join(r.Command, " "), EnvPassthrough: append([]string{}, r.EnvPassthrough...), Image: r.Image})
 	}
 	return out
+}
+
+// mappingUsage is the help for `mcp-server mapping`.
+const mappingUsage = "Usage: acpcode-gateway --config <file> mcp-server mapping put <id> < mapping.json\n" +
+	"       acpcode-gateway --config <file> mcp-server mapping delete <id>\n"
+
+// maxMappingInput bounds the mapping read on stdin: the largest mapping the parser accepts.
+const maxMappingInput = 64 * 1024
+
+// mappingCommand is `mcp-server mapping put <id>` (mapping read from stdin) and `mapping delete <id>`.
+// A mapping says which tool gives which record (D-145). It is stored under <stateDir>/productivity/
+// mappings and checked by the same parser the gateway uses. Its text is never printed.
+func mappingCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("mapping", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	configPath := fs.String("config", "", "config file")
+	if err := fs.Parse(args); err != nil || *configPath == "" || fs.NArg() == 0 {
+		fmt.Fprint(stderr, mappingUsage)
+		return 2
+	}
+	rest := fs.Args()
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
+	dir := mapping.Dir(cfg.StateDir)
+	logger := audit.New(stderr)
+	switch {
+	case rest[0] == "put" && len(rest) == 2:
+		data, err := io.ReadAll(io.LimitReader(stdin, maxMappingInput+1))
+		if err != nil || len(data) > maxMappingInput {
+			fmt.Fprintln(stderr, "the mapping on stdin is larger than 64 KiB or cannot be read")
+			return 1
+		}
+		if err := mapping.Save(dir, rest[1], data); err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		m, err := mapping.Parse(data)
+		if err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		logger.Log("mapping_put", audit.Fields{Reason: "id=" + rest[1]})
+		return printJSON(stdout, stderr, map[string]any{
+			"serverId": rest[1],
+			"events":   m.Events != nil,
+			"tasks":    m.Tasks != nil,
+			"messages": m.Messages != nil,
+			"writes":   slices.Sorted(maps.Keys(m.Writes)),
+		})
+	case rest[0] == "delete" && len(rest) == 2:
+		if err := mapping.Delete(dir, rest[1]); err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		logger.Log("mapping_deleted", audit.Fields{Reason: "id=" + rest[1]})
+		return printJSON(stdout, stderr, map[string]string{"deleted": rest[1]})
+	}
+	fmt.Fprint(stderr, mappingUsage)
+	return 2
 }

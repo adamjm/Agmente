@@ -1,0 +1,140 @@
+import Foundation
+import ACPClient
+
+/// Maps the gateway's agenda answers (`_acpcode/productivity/today`, `upcoming`, `tasks`) to the screen models.
+/// Pure: no connection and no clock, so tests can feed it values directly. It is main-actor only because it reuses
+/// `GatewayProductivityService.prodProposal`, which is.
+///
+/// Dates: a day ("YYYY-MM-DD") and an all-day value are midnight in the gateway's zone. A timed value is RFC 3339
+/// with its offset. Both are kept as instants, so the screens show them in the gateway's zone (`ProdFormat`).
+/// Ids are `serverId/itemId`, the same form `completeTask` and the task rows use.
+@MainActor
+enum GatewayAgendaMapping {
+    static func zone(_ name: String) -> TimeZone {
+        TimeZone(identifier: name) ?? .current
+    }
+
+    /// "YYYY-MM-DD" as midnight in `zone`.
+    static func day(_ text: String, zone: TimeZone) -> Date? {
+        formatter("yyyy-MM-dd", zone).date(from: text)
+    }
+
+    /// A value the gateway sent for an event or a task: a day when all-day, else an instant.
+    static func when(_ text: String, allDay: Bool, zone: TimeZone) -> Date? {
+        if allDay, let date = day(text, zone: zone) { return date }
+        if let instant = GatewayProductivityService.date(text) { return instant }
+        return formatter("yyyy-MM-dd'T'HH:mm:ss", zone).date(from: text)
+    }
+
+    static func section(_ id: String) -> ProdTask.Section {
+        switch id {
+        case "today": return .today
+        case "week": return .week
+        default: return .later
+        }
+    }
+
+    static func flag(_ text: String) -> ProdFlag? {
+        switch text {
+        case "clash": return .clash
+        case "early": return .early
+        case "no_time": return .noTimeSetAside
+        case "missing_preparation": return .missingPreparation
+        default: return nil
+        }
+    }
+
+    static func event(_ value: GatewayAgendaEvent, zone: TimeZone) -> ProdEvent? {
+        guard let start = when(value.start, allDay: value.allDay, zone: zone) else { return nil }
+        let end = when(value.end, allDay: value.allDay, zone: zone)
+            ?? start.addingTimeInterval(value.allDay ? 86_400 : 3_600)
+        return ProdEvent(
+            id: "\(value.serverId)/\(value.id)",
+            title: value.title,
+            start: start,
+            end: max(end, start),
+            detail: value.location ?? "",
+            people: value.people,
+            isAllDay: value.allDay,
+            flags: value.flags.compactMap(flag)
+        )
+    }
+
+    static func task(_ value: GatewayAgendaTask, section: ProdTask.Section, zone: TimeZone, now: Date) -> ProdTask {
+        let due = value.due.flatMap { when($0, allDay: value.dueAllDay, zone: zone) }
+        // A done task with no time still needs one, or the screens would show it as open.
+        let sent = value.doneAt.flatMap { GatewayProductivityService.date($0) }
+        let doneAt: Date? = value.done ? (sent ?? now) : nil
+        return ProdTask(
+            id: "\(value.serverId)/\(value.id)",
+            title: value.title,
+            note: value.note ?? "",
+            due: due,
+            origin: value.origin,
+            doneAt: doneAt,
+            section: section,
+            flags: value.flags.compactMap(flag),
+            canComplete: value.canComplete,
+            doneTimeUnknown: value.done && sent == nil
+        )
+    }
+
+    /// One line per kind that did not answer. The words name the kind; the server's name and the gateway's error text
+    /// are never shown.
+    static func sourceErrors(_ sources: [GatewayAgendaSource]) -> [ProdSourceError] {
+        var out: [ProdSourceError] = []
+        // Failures first, so a kind with one failed and one unread server reads as failed.
+        let failed = sources.filter { !$0.ok }.sorted { $0.errorCode != "not_checked" && $1.errorCode == "not_checked" }
+        for source in failed {
+            let name = source.kind == "tasks" ? "Tasks" : "Calendar"
+            guard !out.contains(where: { $0.source == name }) else { continue }
+            let pending = source.errorCode == "not_checked"
+            let message = pending ? "Still reading \(name.lowercased())." : "No answer from \(name.lowercased()). Try again later."
+            out.append(ProdSourceError(source: name, message: message, isPending: pending))
+        }
+        return out
+    }
+
+    static func today(_ value: GatewayAgendaToday, now: Date) -> ProdToday {
+        let zone = zone(value.timezone)
+        return ProdToday(
+            date: day(value.date, zone: zone) ?? now,
+            checkedAt: value.checkedAt.flatMap { GatewayProductivityService.date($0) } ?? .distantPast,
+            proposals: value.proposals.map(GatewayProductivityService.prodProposal),
+            events: value.events.compactMap { event($0, zone: zone) }.sorted { $0.start < $1.start },
+            tasks: value.tasks.map { task($0, section: .today, zone: zone, now: now) },
+            errors: sourceErrors(value.sources).sorted { $0.source < $1.source },
+            configured: value.configured,
+            canAddTask: value.canAddTask
+        )
+    }
+
+    static func upcoming(_ value: GatewayAgendaUpcoming, now: Date) -> [ProdDay] {
+        let zone = zone(value.timezone)
+        return value.days.compactMap { row in
+            guard let date = day(row.date, zone: zone) else { return nil }
+            return ProdDay(
+                date: date,
+                events: row.events.compactMap { event($0, zone: zone) },
+                due: row.due.map { task($0, section: .week, zone: zone, now: now) },
+                routines: row.routines
+            )
+        }
+    }
+
+    static func tasks(_ value: GatewayAgendaTasks, now: Date) -> [ProdTask] {
+        let zone = zone(value.timezone)
+        return value.sections.flatMap { group in
+            group.tasks.map { task($0, section: section(group.id), zone: zone, now: now) }
+        }
+    }
+
+    private static func formatter(_ format: String, _ zone: TimeZone) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = zone
+        formatter.dateFormat = format
+        return formatter
+    }
+}

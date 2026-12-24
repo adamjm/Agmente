@@ -179,7 +179,7 @@ final class ProposalReviewModel: ObservableObject {
     var expiryText: String? {
         guard let proposal, proposal.state == .pending else { return nil }
         var when = ProdFormat.time(proposal.expires)
-        if !Calendar.current.isDate(proposal.expires, inSameDayAs: now()) { when += " on \(ProdFormat.day(proposal.expires))" }
+        if !ProdFormat.calendar.isDate(proposal.expires, inSameDayAs: now()) { when += " on \(ProdFormat.day(proposal.expires))" }
         return "Expires at \(when). If you do nothing, nothing is sent."
     }
 

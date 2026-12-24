@@ -67,6 +67,9 @@ func (s *Server) serveProductivity(ctx context.Context, who audit.Who, method st
 	if result, rerr, handled := s.serveProposals(ctx, who, method, params); handled {
 		return result, rerr, true
 	}
+	if result, rerr, handled := s.serveAgenda(ctx, who, method, params); handled {
+		return result, rerr, true
+	}
 	if result, rerr, handled := s.serveRoutines(ctx, who, method, params); handled {
 		return result, rerr, true
 	}

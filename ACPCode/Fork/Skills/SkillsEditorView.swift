@@ -10,14 +10,16 @@ struct SkillsListView: View {
         List {
             if let message = model.message {
                 Section {
-                    Text(message).foregroundStyle(.red)
+                    Text(message).foregroundStyle(ForkColor.tone(.error))
+                        .forkCardRow()
                 }
             }
             Section {
                 if model.skills.isEmpty && !model.isLoading {
                     Text("No skills in this project.").foregroundStyle(ForkColor.textSecondary)
+                        .forkCardRow()
                 }
-                ForEach(model.skills) { skill in
+                ForEach(Array(model.skills.enumerated()), id: \.element.id) { index, skill in
                     NavigationLink {
                         SkillEditorView(model: model, existingName: skill.name)
                     } label: {
@@ -26,6 +28,7 @@ struct SkillsListView: View {
                             Text("\(skill.bytes) bytes").font(.caption).foregroundStyle(ForkColor.textSecondary)
                         }
                     }
+                    .forkCardRow(ForkCardPosition(index: index, count: model.skills.count))
                     .swipeActions {
                         Button(role: .destructive) {
                             pendingDelete = skill
@@ -34,10 +37,16 @@ struct SkillsListView: View {
                         }
                     }
                 }
-            } footer: {
-                Text("Skills are saved in this project's .bob/skills folder. Saving asks for Face ID.")
+            } header: {
+                ForkSectionHeader(title: "Skills")
+                    .forkPageRow()
             }
+            Text("Skills are saved in this project's .bob/skills folder. Saving asks for Face ID.")
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+                .forkPageRow()
         }
+        .forkCardList()
         .navigationTitle("Skills")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -91,18 +100,22 @@ struct SkillEditorView: View {
     private var contentTooLarge: Bool { !SkillRules.isValidContent(content) }
 
     var body: some View {
-        Form {
+        List {
             Section {
                 TextField("skill-name", text: $name)
                     .font(.body.monospaced())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .disabled(existingName != nil)
+                    .forkCardRow()
             } header: {
-                Text("Name")
-            } footer: {
-                Text("Lowercase letters, digits and single hyphens, at most 64 characters.")
+                ForkSectionHeader(title: "Name")
+                    .forkPageRow()
             }
+            Text("Lowercase letters, digits and single hyphens, at most 64 characters.")
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+                .forkPageRow()
 
             Section {
                 TextEditor(text: $content)
@@ -110,25 +123,30 @@ struct SkillEditorView: View {
                     .frame(minHeight: 260)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .forkCardRow()
             } header: {
-                Text("SKILL.md")
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(contentBytes) of \(SkillRules.maxContentBytes) bytes")
-                        .foregroundStyle(contentTooLarge ? .red : .secondary)
-                    if existingName != nil {
-                        Text("The gateway does not return a skill's content. Enter the full new content to overwrite it.")
-                    }
+                ForkSectionHeader(title: "SKILL.md")
+                    .forkPageRow()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(contentBytes) of \(SkillRules.maxContentBytes) bytes")
+                    .foregroundStyle(contentTooLarge ? ForkColor.tone(.error) : ForkColor.textSecondary)
+                if existingName != nil {
+                    Text("The gateway does not return a skill's content. Enter the full new content to overwrite it.")
                 }
             }
+            .font(ForkType.rowMeta)
+            .foregroundStyle(ForkColor.textSecondary)
+            .forkPageRow()
 
             if let message = model.message {
                 Section {
-                    Text(message).foregroundStyle(.red)
+                    Text(message).foregroundStyle(ForkColor.tone(.error))
+                        .forkCardRow()
                 }
             }
         }
-        .forkPage()
+        .forkCardList()
         .navigationTitle(existingName ?? "New skill")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

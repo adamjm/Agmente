@@ -348,6 +348,13 @@ private extension ContentView {
     func productivityView(_ page: ProductivityPage) -> some View {
         if let service = model.productivityService() {
             switch page {
+            case .today:
+                TodayView(service: service)
+            case .upcoming:
+                UpcomingView(service: service).navigationTitle("Upcoming")
+            case .tasks:
+                TasksView(service: service,
+                          queueURL: ProductivityCache.defaultQueueURL(serverId: service.draftScope))
             case .approvals:
                 ProposalInboxView(service: service, inbox: model.gatewayApprovals,
                                   projects: model.gatewayHome.projects, sessions: model.gatewayHome.sessions)

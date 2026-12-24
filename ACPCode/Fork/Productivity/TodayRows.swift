@@ -97,11 +97,13 @@ enum TodayRows {
 
     /// "Calendar didn't answer at 07:02".
     static func sourceErrorLine(_ error: ProdSourceError, checkedAt: Date) -> String {
-        "\(error.source) didn't answer at \(ProdFormat.time(checkedAt))"
+        if error.isPending { return "\(error.source) is still being read. Pull to refresh." }
+        return "\(error.source) didn't answer at \(ProdFormat.time(checkedAt))"
     }
 
     /// "Checked at 07:02", "Checked yesterday at 22:14", or "Checked Monday 5 January at 22:14".
-    static func checkedLine(checkedAt: Date, now: Date, calendar: Calendar = .current) -> String {
+    static func checkedLine(checkedAt: Date, now: Date, calendar: Calendar = ProdFormat.calendar) -> String {
+        if checkedAt == .distantPast { return "Not checked yet" }
         let time = ProdFormat.time(checkedAt)
         if calendar.isDate(checkedAt, inSameDayAs: now) { return "Checked at \(time)" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),

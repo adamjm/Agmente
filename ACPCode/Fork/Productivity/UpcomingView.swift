@@ -22,11 +22,26 @@ struct UpcomingView: View {
             case .failed(let message):
                 failure(message)
             case .loaded:
-                loaded
+                if model.configured {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(model.sourceErrors) { error in
+                            Text(verbatim: TodayRows.sourceErrorLine(error, checkedAt: model.checkedAt ?? Date()))
+                                .font(ForkType.rowMeta)
+                                .foregroundStyle(ForkColor.tone(.error))
+                                .padding(.horizontal, ForkSpacing.rowHorizontal)
+                        }
+                        loaded
+                    }
+                } else {
+                    ScrollView {
+                        AgendaSetupView().padding(ForkSpacing.rowHorizontal)
+                    }
+                }
             }
         }
         .safeAreaInset(edge: .bottom) {
-            ProductivityComposer(service: service, prompt: "Ask about the next days")
+            ProductivityComposer(service: service, prompt: "Ask about the next days", allowsTask: model.canAddTask,
+                                 onTaskAdded: { Task { await model.refresh() } })
                 .background(ForkColor.page)
         }
         .task { await model.load() }
@@ -93,7 +108,7 @@ struct UpcomingView: View {
                 }
                 .padding(.vertical, ForkSpacing.s12)
             }
-            .refreshable { await model.load() }
+            .refreshable { await model.refresh() }
         }
     }
 
@@ -266,7 +281,7 @@ private struct UpcomingDueRow: View {
                     .forkHitTarget()
             }
             .buttonStyle(.plain)
-            .disabled(isBusy)
+            .disabled(isBusy || !task.canComplete)
             .accessibilityLabel("Mark \(task.title) done")
         }
         .padding(.horizontal, ForkSpacing.rowHorizontal)

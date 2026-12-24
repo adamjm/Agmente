@@ -12,6 +12,9 @@ enum AppArea: String, CaseIterable {
 
 /// A screen of the productivity area, shown in the main area.
 enum ProductivityPage: Hashable {
+    case today
+    case upcoming
+    case tasks
     case approvals
     case routines
     case tools

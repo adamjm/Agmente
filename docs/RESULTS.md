@@ -2359,3 +2359,24 @@ Not checked: landscape (the simulator did not rotate), a device, VoiceOver and l
 Open: `saveServer` still swallows every save error.
 
 `xcodebuild ... -only-testing:ACPCodeTests test` (iPhone 17 Pro): 1,364 passed, 1 skipped, 0 failed.
+
+## 2026-12-24: Today, Upcoming and Tasks data (D-155), and unseen screens
+
+Built by haiku agents, reviewed by sonnet agents. The reviews found and fixed defects in the mapping, the gateway methods, the client types and the app.
+
+Checks:
+- `xcodebuild ... -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ACPCodeTests test`: TEST SUCCEEDED, 1013 XCTest (1 skipped, 0 failures) and 381 Swift Testing tests. Run again after the fixes below, with the same counts.
+- `cd ACPClient && swift test`: exit 0, 431 XCTest and 10 Swift Testing tests.
+- `scripts/check.sh`: first run 453 of 454 wire tests; `apple-runner.test.mjs` "a git call that times out" failed. It passed 3 of 3 alone, and the second full run passed 454 of 454, "All checks passed."
+- `node scripts/check-docs.mjs`, `git diff --check`: pass.
+
+End to end, iPad Air 13-inch (M3) simulator, a second test gateway on `127.0.0.1:8793` with a made-up calendar and tasks server: Today, Upcoming and Tasks showed the sample data; completing a task made one `complete_task` call and adding one made one `create_task` call (audit `productivity_act ... ok`).
+
+Seen on screen and styled: project, Git changes, Gateway servers, MCP servers, Git credentials, Claude connections, code New session, Tools, productivity New session.
+
+Found and fixed while looking:
+- The branch chip never appeared: `.task` on an empty SwiftUI `Group` does not run.
+- New session from a project screen offered the Productivity workspace.
+- "Nothing needs you" on Today was not in a card.
+
+Not seen: Skills (no screen in the app links to it, D-114), connection detail, the other Settings subpages, the routine builder screens with live data, Today/Upcoming/Tasks on an iPhone with live data, a device. So DA.2 and 13.1 to 13.5 stay unticked. 13.1 is also blocked on 10.8 (no real server sampled).

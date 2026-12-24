@@ -113,8 +113,9 @@ struct GatewayMCPReadOnlyList: View {
                 Section {
                     if model.servers.isEmpty {
                         Text("No servers on the gateway.").foregroundStyle(ForkColor.textSecondary)
+                            .forkCardRow()
                     }
-                    ForEach(model.servers) { server in
+                    ForEach(Array(model.servers.enumerated()), id: \.element.id) { index, server in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(server.name)
                             Text(GatewayMCPRowText.detail(server))
@@ -123,22 +124,28 @@ struct GatewayMCPReadOnlyList: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
+                        .forkCardRow(ForkCardPosition(index: index, count: model.servers.count))
                     }
-                } footer: {
-                    Text(SettingsGatewayMCPCopy.footer)
                 }
+                Text(SettingsGatewayMCPCopy.footer)
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             case .idle, .loading:
-                Section { ProgressView("Loading MCP servers") }
+                Section { ProgressView("Loading MCP servers").forkCardRow() }
             case .failed:
                 Section {
                     Text("Gateway servers could not be loaded.").foregroundStyle(ForkColor.textSecondary)
+                        .forkCardRow(.first)
                     Button("Try again") { Task { await model.load() } }
                         .frame(minHeight: 44)
+                        .forkCardRow(.last)
                 }
             case .unsupported:
-                Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(ForkColor.textSecondary) }
+                Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(ForkColor.textSecondary).forkCardRow() }
             }
         }
+        .forkCardList()
         .navigationTitle("Gateway servers")
     }
 }

@@ -12,9 +12,11 @@ struct TasksView: View {
     private static let laterPreviewLimit = 20
 
     /// `queue` and `cache` are optional so the screen can be shown on its own; pass them to keep tasks and copies on the phone.
-    init(service: any ProductivityService, queue: PendingTaskQueue? = nil, cache: ProductivityCache? = nil, serverId: String? = nil) {
+    init(service: any ProductivityService, queue: PendingTaskQueue? = nil, cache: ProductivityCache? = nil, serverId: String? = nil,
+         queueURL: URL? = nil) {
         self.service = service
-        _model = StateObject(wrappedValue: TasksModel(service: service, queue: queue, cache: cache, serverId: serverId))
+        _model = StateObject(wrappedValue: TasksModel(service: service, queue: queue, cache: cache, serverId: serverId,
+                                                  queueURL: queueURL))
     }
 
     var body: some View {
@@ -45,26 +47,43 @@ struct TasksView: View {
         .forkCardList()
         .navigationTitle("Tasks")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    composerFocused = true
-                } label: {
-                    Image(systemName: "plus")
+            if model.canAddTask && model.configured {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        composerFocused = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Add a task")
+                    .forkHitTarget()
                 }
-                .accessibilityLabel("Add a task")
-                .forkHitTarget()
             }
         }
         .safeAreaInset(edge: .bottom) {
-            composer
+            if model.canAddTask && model.configured {
+                composer
+            }
         }
         .task { await model.load() }
-        .refreshable { await model.load() }
+        .refreshable { await model.refresh() }
     }
 
     @ViewBuilder
     private var loadedContent: some View {
-        if !model.hasNothingSaved {
+        if !model.configured {
+            Section { AgendaSetupView() }
+        }
+        if !model.sourceErrors.isEmpty {
+            Section {
+                ForEach(model.sourceErrors) { error in
+                    Text(verbatim: TodayRows.sourceErrorLine(error, checkedAt: model.lastAnswered ?? Date()))
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.tone(.error))
+                        .forkPageRow()
+                }
+            }
+        }
+        if model.configured && !model.hasNothingSaved {
             Section {
                 Text(verbatim: "\(model.openCount) open")
                     .font(ForkType.rowMeta)
@@ -72,7 +91,7 @@ struct TasksView: View {
                     .forkPageRow()
             }
         }
-        if model.isEmpty {
+        if model.configured && model.isEmpty {
             Section {
                 Text(model.hasNothingSaved ? "Nothing saved yet." : "No open tasks")
                     .foregroundStyle(ForkColor.textSecondary)
@@ -169,7 +188,7 @@ struct TasksView: View {
             }
             .buttonStyle(.plain)
             .forkHitTarget()
-            .disabled(done || model.isOffline)
+            .disabled(done || model.isOffline || !task.canComplete)
             .accessibilityLabel(done ? "\(task.title), done" : "Mark \(task.title) done")
 
             VStack(alignment: .leading, spacing: ForkSpacing.s4) {

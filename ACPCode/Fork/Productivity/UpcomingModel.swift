@@ -66,17 +66,17 @@ enum UpcomingLogic {
 
     /// "Tomorrow, Wednesday 13" for tomorrow, else "Thursday 14".
     static func dayTitle(_ day: ProdDay, calendar: Calendar) -> String {
-        let name = day.date.formatted(.dateTime.weekday(.wide).day())
+        let name = ProdFormat.format(day.date, .dateTime.weekday(.wide).day())
         return calendar.isDateInTomorrow(day.date) ? "Tomorrow, \(name)" : name
     }
 
     /// Strip cell text: abbreviated weekday and the day of the month.
     static func stripWeekday(_ day: ProdDay) -> String {
-        day.date.formatted(.dateTime.weekday(.abbreviated))
+        ProdFormat.format(day.date, .dateTime.weekday(.abbreviated))
     }
 
     static func stripDayNumber(_ day: ProdDay) -> String {
-        day.date.formatted(.dateTime.day())
+        ProdFormat.format(day.date, .dateTime.day())
     }
 
     /// VoiceOver label for a strip cell: "Wednesday 13 January, 3 items" or "..., no items".
@@ -123,6 +123,12 @@ final class UpcomingModel: ObservableObject {
     /// The strip day the person tapped. Nil means the first day with rows.
     @Published private(set) var selectedDay: Date?
     @Published private(set) var actionError: String?
+    /// False when the gateway has no calendar or task server mapped yet.
+    @Published private(set) var configured = true
+    /// The sources that did not answer on the last read, as plain lines.
+    @Published private(set) var sourceErrors: [ProdSourceError] = []
+    /// False when the gateway does not allow adding tasks from the phone.
+    @Published private(set) var canAddTask = true
     /// A reload that failed while days were already on screen. The old days stay.
     @Published private(set) var reloadError: String?
     /// Tasks whose completion is in flight, so a second tap does nothing.
@@ -131,15 +137,17 @@ final class UpcomingModel: ObservableObject {
     @Published var detailEvent: ProdEvent?
 
     private let service: any ProductivityService
-    private let calendar: Calendar
+    private let fixedCalendar: Calendar?
+    /// Read each time: the gateway's zone is only known after the first answer.
+    private var calendar: Calendar { fixedCalendar ?? ProdFormat.calendar }
     private let clock: () -> Date
     private let refreshSeconds: Int
     private var generation = 0
 
-    init(service: any ProductivityService, calendar: Calendar = .current,
+    init(service: any ProductivityService, calendar: Calendar? = nil,
          now: @escaping () -> Date = Date.init, refreshSeconds: Int = 900) {
         self.service = service
-        self.calendar = calendar
+        self.fixedCalendar = calendar
         self.clock = now
         self.refreshSeconds = refreshSeconds
     }
@@ -197,8 +205,18 @@ final class UpcomingModel: ObservableObject {
             }
             return
         }
-        let checked = (try? await service.today())?.checkedAt
-        if current == generation, let checked { checkedAt = checked }
+        // The same read gives the checked time, the setup state and which sources did not answer.
+        guard let status = try? await service.today(), current == generation else { return }
+        checkedAt = status.checkedAt == .distantPast ? nil : status.checkedAt
+        configured = status.configured
+        sourceErrors = status.errors
+        canAddTask = status.canAddTask
+    }
+
+    /// Pull to refresh: the gateway reads its servers, then the days are read.
+    func refresh() async {
+        await service.refresh()
+        await load()
     }
 
     func rows(for day: ProdDay) -> [UpcomingRow] { UpcomingLogic.rows(for: day) }
@@ -230,7 +248,7 @@ final class UpcomingModel: ObservableObject {
 
     /// Marks a due task done, then reads the days again so it drops out of its day.
     func complete(_ task: ProdTask) async {
-        guard !completing.contains(task.id) else { return }
+        guard task.canComplete, !completing.contains(task.id) else { return }
         completing.insert(task.id)
         defer { completing.remove(task.id) }
         actionError = nil

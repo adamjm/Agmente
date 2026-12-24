@@ -88,6 +88,9 @@ type Server struct {
 	pushCtx    context.Context
 	pushCancel context.CancelFunc
 
+	agenda     *refresher // the productivity cache and act records (agenda_api.go)
+	agendaOnce sync.Once
+
 	snaps   turnSnapshots // turn snapshots in progress (snapshot.go)
 	gits    gitStates     // the last git/status of each project: the diff allow-list (git.go)
 	watches gitWatches    // projects whose git status is being watched (watch.go)
@@ -164,6 +167,7 @@ func (s *Server) Listen() (net.Listener, error) {
 	if err := s.startWorkspaceMCP(); err != nil { // the workspace's MCP proxy, when the block is present (workspace_proxy.go)
 		return nil, err
 	}
+	s.startAgenda()        // the productivity cache refresh timer (agenda_api.go)
 	s.startProposalSweep() // stored proposals: recovery at start, then expiry (proposals.go, executor.go)
 	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.ListenHost, strconv.Itoa(s.cfg.ListenPort)))
 	if err != nil {
@@ -189,6 +193,7 @@ func (s *Server) Serve(ln net.Listener) error {
 func (s *Server) Shutdown() {
 	s.pushCancel()
 	s.connector.Close()
+	s.stopAgenda() // before the upstream clients close
 	s.closeWorkspaceMCP()
 	_ = s.http.Close()
 	s.mu.Lock()
@@ -667,6 +672,11 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 			go s.serveGit(ctx, c, who, method, id, params, reply)
 			return
 		}
+		// These may wait for an MCP server, so they do not hold up the socket's other messages.
+		if isAgendaMethod(method) && !id.IsNull() {
+			go s.serveSlowExtension(ctx, who, method, id, msg.Get("params"), reply)
+			return
+		}
 		if !id.IsNull() {
 			result, rerr := s.handleExtension(ctx, who, method, msg.Get("params"))
 			reply(id, result, rerr)
@@ -730,6 +740,19 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 	if rerr := a.forward(c, msg, method, !id.IsNull(), sid, reopen, autoApprove); rerr != nil {
 		reply(id, nil, rerr)
 	}
+}
+
+// serveSlowExtension answers one request off the socket's read loop.
+func (s *Server) serveSlowExtension(ctx context.Context, who audit.Who, method string, id, params *jsonv.Value,
+	reply func(*jsonv.Value, any, *rpcError)) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.audit.Log("panic", with(who, audit.Fields{Method: method, Reason: fmt.Sprintf("%T", r)}))
+			reply(id, nil, &rpcError{Code: rpcInternal, Message: "internal error"})
+		}
+	}()
+	result, rerr := s.handleExtension(ctx, who, method, params)
+	reply(id, result, rerr)
 }
 
 // serveGit answers one _acpcode/git/* request. A successful git/status also adds the socket to the

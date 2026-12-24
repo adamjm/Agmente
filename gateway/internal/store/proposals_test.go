@@ -59,6 +59,7 @@ func TestMigrateV14(t *testing.T) {
 	if _, err := s.db.Exec(`DROP TABLE proposals`); err != nil {
 		t.Fatal(err)
 	}
+	dropItems(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 13`); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +71,8 @@ func TestMigrateV14(t *testing.T) {
 	}
 	defer again.Close()
 	var version, n int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 14 {
-		t.Fatalf("schema version = %d, %v; want 14", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 15 {
+		t.Fatalf("schema version = %d, %v; want 15", version, err)
 	}
 	if err := again.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'proposals'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("proposals table count = %d, %v", n, err)

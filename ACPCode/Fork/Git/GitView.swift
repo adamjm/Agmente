@@ -77,6 +77,9 @@ private struct GitHomeChipInner: View {
                 Button(action: open) { Image(systemName: "arrow.triangle.branch") }
                     .accessibilityLabel("Git")
                     .accessibilityIdentifier("gitOpenButton")
+            } else {
+                // SwiftUI runs no task on an empty group, so the first load needs a view to hang on.
+                Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
             }
         }
         .task(id: store.epoch) { await model.loadIfNeeded() }
@@ -185,34 +188,38 @@ struct GitTabView: View {
     private func statusList(_ status: GatewayGitStatus) -> some View {
         List {
             Section {
-                HStack {
-                    Image(systemName: "arrow.triangle.branch")
-                    Text(GatewayGitHeadText.label(branch: status.branch, unborn: status.unborn)).font(.headline)
-                    Spacer()
-                    if let upstream = status.upstream {
-                        Text(upstream).font(.caption).foregroundStyle(ForkColor.textSecondary)
+                VStack(alignment: .leading, spacing: ForkSpacing.s8) {
+                    HStack {
+                        Image(systemName: "arrow.triangle.branch")
+                        Text(GatewayGitHeadText.label(branch: status.branch, unborn: status.unborn)).font(.headline)
+                        Spacer()
+                        if let upstream = status.upstream {
+                            Text(upstream).font(.caption).foregroundStyle(ForkColor.textSecondary)
+                        }
+                    }
+                    if status.ahead > 0 || status.behind > 0 {
+                        Text("\(status.ahead) ahead, \(status.behind) behind")
+                            .font(.footnote).foregroundStyle(ForkColor.textSecondary)
+                    }
+                    if case .failed(let message) = model.state {
+                        Label("Refresh failed: \(message)", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(ForkColor.tone(.approval))
+                            .accessibilityIdentifier("gitRefreshError")
+                    }
+                    if status.truncated {
+                        Label("The list was cut because the output was too large. Some files may be missing.", systemImage: "scissors")
+                            .font(.footnote).foregroundStyle(ForkColor.tone(.approval))
+                            .accessibilityIdentifier("gitTruncated")
                     }
                 }
-                if status.ahead > 0 || status.behind > 0 {
-                    Text("\(status.ahead) ahead, \(status.behind) behind")
-                        .font(.footnote).foregroundStyle(ForkColor.textSecondary)
-                }
-                if case .failed(let message) = model.state {
-                    Label("Refresh failed: \(message)", systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.orange)
-                        .accessibilityIdentifier("gitRefreshError")
-                }
-                if status.truncated {
-                    Label("The list was cut because the output was too large. Some files may be missing.", systemImage: "scissors")
-                        .font(.footnote).foregroundStyle(.orange)
-                        .accessibilityIdentifier("gitTruncated")
-                }
+                .forkCardRow()
             }
-            Section(status.files.isEmpty ? "" : "Changed files (\(status.files.count))") {
+            Section {
                 if status.files.isEmpty {
                     Text("No changes").foregroundStyle(ForkColor.textSecondary).accessibilityIdentifier("gitClean")
+                        .forkCardRow()
                 }
-                ForEach(status.files) { file in
+                ForEach(Array(status.files.enumerated()), id: \.element.id) { index, file in
                     Button {
                         showDiff = true
                         Task { await model.openDiff(path: file.path, staged: file.staged) }
@@ -220,11 +227,15 @@ struct GitTabView: View {
                         GitFileRow(file: file)
                     }
                     .buttonStyle(.plain)
+                    .forkCardRow(ForkCardPosition(index: index, count: status.files.count))
                     .accessibilityIdentifier("gitFile.\(file.path)")
                 }
+            } header: {
+                ForkSectionHeader(title: status.files.isEmpty ? "Changes" : "Changed files (\(status.files.count))")
+                    .forkPageRow()
             }
         }
-        .listStyle(.insetGrouped).forkPage()
+        .forkCardList()
         .refreshable { await model.refresh() }
     }
 }
@@ -363,7 +374,7 @@ struct GitDiffBody: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if diff.truncated {
                     Label("This diff was cut because it was too large.", systemImage: "scissors")
-                        .font(.footnote).foregroundStyle(.orange)
+                        .font(.footnote).foregroundStyle(ForkColor.tone(.approval))
                         .accessibilityIdentifier("gitDiffTruncated")
                 }
                 if files.isEmpty && !diff.truncated {
@@ -459,7 +470,7 @@ struct GitLogList: View {
                     GitMessageView(icon: "clock", title: "No commits yet", detail: "This repository has no history.", identifier: "gitLogEmpty")
                 } else {
                     List {
-                        ForEach(model.commits) { commit in
+                        ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(commit.subject).font(.subheadline).lineLimit(2)
                                 HStack(spacing: 6) {
@@ -470,14 +481,16 @@ struct GitLogList: View {
                                 .font(.caption).foregroundStyle(ForkColor.textSecondary)
                             }
                             .accessibilityElement(children: .combine)
+                            .forkCardRow(ForkCardPosition(index: index, count: model.commits.count + (model.nextCursor != nil ? 1 : 0)))
                             .accessibilityIdentifier("gitCommit.\(commit.shortHash)")
                         }
                         if model.nextCursor != nil {
                             Button("Load more") { Task { await model.loadMoreLog() } }
+                                .forkCardRow(ForkCardPosition(index: model.commits.count, count: model.commits.count + 1))
                                 .accessibilityIdentifier("gitLogMore")
                         }
                     }
-                    .listStyle(.insetGrouped).forkPage()
+                    .forkCardList()
                 }
             }
         }

@@ -103,6 +103,16 @@ final class ProductivityCache {
         try save(content, serverId: serverId)
     }
 
+    /// Deletes a removed server's files. `SessionStorage.deleteServer` calls this.
+    static func forgetServer(_ id: UUID, directory: URL = defaultDirectory()) {
+        ProductivityCache(directory: directory).delete(serverId: id.uuidString)
+    }
+
+    /// The queue file of the server a screen was made for, or nil when the name is not usable.
+    static func defaultQueueURL(serverId: String) -> URL? {
+        try? ProductivityCache(directory: defaultDirectory()).queueURL(serverId: serverId)
+    }
+
     /// Removes the copy and the pending tasks of a server.
     func delete(serverId: String) {
         for url in [try? fileURL(serverId: serverId), try? queueURL(serverId: serverId)] {

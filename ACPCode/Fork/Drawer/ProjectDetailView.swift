@@ -50,7 +50,7 @@ struct ProjectDetailView: View {
 #endif
         .sheet(isPresented: $showingNewSession) {
             GatewayNewSessionSheet(
-                projects: home.projects,
+                projects: AreaRules.codeProjects(home.projects),
                 initialSelection: projectId,
                 mcpClient: mcpClient,
                 runners: runners,
@@ -98,6 +98,7 @@ struct ProjectDetailView: View {
                     )
                     .padding(.horizontal, -SidebarStyle.rowHorizontalPadding)
                 }
+                .forkCardRow(.first)
                 Button {
                     showingNewSession = true
                 } label: {
@@ -105,6 +106,7 @@ struct ProjectDetailView: View {
                         .font(.body.weight(.semibold))
                         .forkHitTarget()
                 }
+                .forkCardRow(.middle)
                 .disabled(!isConnected)
                 .accessibilityIdentifier("projectNewSessionButton")
                 Button {
@@ -114,6 +116,7 @@ struct ProjectDetailView: View {
                         .font(.body.weight(.semibold))
                         .forkHitTarget()
                 }
+                .forkCardRow(.last)
                 .disabled(!isConnected)
                 .accessibilityIdentifier("projectUploadButton")
             }
@@ -123,8 +126,9 @@ struct ProjectDetailView: View {
                     Text("No sessions yet")
                         .font(.subheadline)
                         .foregroundStyle(ForkColor.textSecondary)
+                        .forkCardRow()
                 }
-                ForEach(sessions) { session in
+                ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
                     Button {
                         onOpenSession(session.sessionId)
                     } label: {
@@ -137,7 +141,11 @@ struct ProjectDetailView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets())
+                    // The row brings its own padding; these insets (which win over the card's) line its
+                    // title up with the other rows and keep the running highlight inside the card.
+                    .listRowInsets(EdgeInsets(top: 2, leading: ForkSpacing.s16 * 2 - SidebarStyle.rowHorizontalPadding,
+                                              bottom: 2, trailing: ForkSpacing.s16 * 2 - SidebarStyle.rowHorizontalPadding))
+                    .forkCardRow(ForkCardPosition(index: index, count: sessions.count))
                     .accessibilityIdentifier("gatewaySession.\(session.sessionId)")
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if let onDeleteSession, !GatewayStopRules.canStopTurn(session.status) {
@@ -149,11 +157,12 @@ struct ProjectDetailView: View {
                     }
                 }
             } header: {
-                Text("Sessions")
+                ForkSectionHeader(title: "Sessions")
+                    .forkPageRow()
             }
         }
 #if os(iOS)
-        .listStyle(.insetGrouped).forkPage()
+        .forkCardList()
 #endif
         .refreshable { await home.refresh() }
     }

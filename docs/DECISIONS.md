@@ -1355,3 +1355,15 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Decision:** At regular width of 700 pt or more the drawer is a fixed 320 pt column in both areas, with no menu button. In the productivity area the main area starts on Approvals. Today adds a day timeline from 700 pt; Upcoming shows 3 to 7 day columns and Routines a week grid from 700 pt. Large text keeps the phone layouts. An approval on Today opens in place and offers Approve only when every argument fits (6 arguments, 400 characters, 10 lines); it reads the proposal again and sends the hash of what it shows.
 - **Differences from the designs:** the sidebar keeps Approvals, Routines, Tools and New session (no Today or Tasks rows without gateway data). "Worth planning now" has no "Plan it" or "Draft it" button, because `productivity/plan` does not exist. The run panel does not count mails or proposals, which the gateway does not report. The week grid has a switch column.
 - **Amends:** D-109 (iPad), D-153.
+
+## D-155 How Today, Upcoming and Tasks get their data
+- **Date:** 2026-12-24
+- **Status:** the owner asked for the data to be built; the choices below were made while building, say so to change one.
+- **Decision:**
+  1. The owner writes one mapping per server with `mcp-server mapping put`. The gateway calls only `read` tools whose rule is Runs, keeps the results in `gateway.db` (schema 15, `items`, `item_sources`), and refreshes every `refreshSeconds` and on demand. Removing a server removes its mapping and rows.
+  2. `productivity/act` allows `task_add` and `task_done` only. A tap is the owner's approval of that one call: a tool whose rule is Asks or Runs is called, Off is refused (D-140). An answer that is an error or cannot be read is not success.
+  3. `clientId` repeats are held in memory only, so a restart between a send and a resend could add a task twice.
+  4. Dates are shown in the gateway's time zone.
+- **Not built:** `productivity/source` and `plan`, messages, paging, `doneAt`, the changed notification.
+- **Not verified:** any real mail, calendar or task server (PLAN 10.8). The mappings are tested on made-up data.
+- **Amends:** D-145.

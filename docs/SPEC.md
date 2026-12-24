@@ -217,6 +217,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Key rules:
 | `_acpcode/skills/put` | `{ projectId, scope, name, content }`: name `^[a-z0-9]+(-[a-z0-9]+)*$`, content at most 64 KiB (D-087) | `{ skill: { name, bytes } }`; atomic write (D-085) |
 | `_acpcode/skills/read` | `{ projectId, scope, name }` | `{ name, content, bytes }` |
 | `_acpcode/skills/delete` | `{ projectId, scope, name }` | `{}`; removes that skill's folder only |
+| `_acpcode/productivity/today`, `_acpcode/productivity/tasks` | — | Today's events, tasks and flags, or the task sections, built from the cache of mapped `read`+`runs` tools, without a model (FR-63, D-145, D-155). Each source carries an error code when it could not be read. `configured: false` when no server has a mapping. Full scope only; method not found without the `productivity` block |
+| `_acpcode/productivity/upcoming` | `{ days? }` | the next days with their events, due tasks and routines |
+| `_acpcode/productivity/refresh` | — | reads the servers again; `-32001` `reason: "too_soon"` when asked again at once |
+| `_acpcode/productivity/act` | `{ action: "task_add", title, due?, clientId }` or `{ action: "task_done", serverId, itemId, clientId? }` | one upstream call per tap through the server's mapping. Refused `-32001` (`rule_off`, `no_mapping`, `server_offline`) or `-32602` (`unknown_item`); `-32603` (`no_reply`, `tool_error`, `bad_reply`) when the call was made and did not succeed. A `task_add` result may have an empty `id` until the next read |
 
 Shapes are a draft. Each phase confirms them in its plan notes and records changes in DECISIONS.md.
 
@@ -232,6 +236,7 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 - `acpcode-gateway --config <file> --dry-run`: validate config, print a summary, exit.
 - `acpcode-gateway new-token <id> <identity>`: print a new token once and its config entry.
 - `acpcode-gateway --config <file> mcp-server list|put|delete [id]`: the Mac admin's edit of the gateway's MCP server list (D-107). `put` reads one JSON entry on stdin; secrets go to `mcp-secrets.json`, never to stdout.
+- `acpcode-gateway --config <file> mcp-server mapping put <id>` / `mapping delete <id>`: which tool of a server gives events, tasks or messages, and how to add or finish a task (D-145, D-155). `put` reads JSON on stdin; the mapping is stored under `<stateDir>/productivity/mappings`.
 - The binary is built to `gateway/bin/acpcode-gateway` (D-021). The Node gateway was removed (D-022).
 
 ## 7. Test plan

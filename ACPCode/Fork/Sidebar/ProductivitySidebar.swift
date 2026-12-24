@@ -2,7 +2,6 @@ import SwiftUI
 import ACPClient
 
 /// The drawer's content for the productivity area: its screens, then the workspace's recent sessions.
-/// Today, Upcoming and Tasks have no gateway data yet, so they have no row.
 struct ProductivitySidebar: View {
     let selected: ProductivityPage?
     /// Held calls of workspace sessions plus stored proposals. Nil while not known.
@@ -14,6 +13,9 @@ struct ProductivitySidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            row(.today, "Today", "sun.max", "productivityToday") { EmptyView() }
+            row(.upcoming, "Upcoming", "calendar", "productivityUpcoming") { EmptyView() }
+            row(.tasks, "Tasks", "checklist", "productivityTasks") { EmptyView() }
             row(.approvals, "Approvals", "hand.raised", "productivityApprovals") {
                 if let waiting, waiting > 0 {
                     Text("\(waiting)")

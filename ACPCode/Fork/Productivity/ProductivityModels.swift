@@ -67,6 +67,10 @@ struct ProdTask: Identifiable, Equatable {
     var doneAt: Date?
     var section: Section = .today
     var flags: [ProdFlag] = []
+    /// False when the gateway's rules do not allow completing the task from the phone.
+    var canComplete = true
+    /// Done, but the gateway did not say when. `doneAt` then only marks it as done and is not shown.
+    var doneTimeUnknown = false
 }
 
 struct ProdDay: Identifiable, Equatable {
@@ -81,6 +85,8 @@ struct ProdDay: Identifiable, Equatable {
 struct ProdSourceError: Identifiable, Equatable {
     var source: String
     var message: String
+    /// The first read has not finished, which is not a failure.
+    var isPending = false
     var id: String { source }
 }
 
@@ -91,6 +97,10 @@ struct ProdToday: Equatable {
     var events: [ProdEvent]
     var tasks: [ProdTask]
     var errors: [ProdSourceError] = []
+    /// False when the gateway has no calendar or task server mapped yet (the screens say so).
+    var configured = true
+    /// False when the gateway's rules do not allow adding tasks from the phone.
+    var canAddTask = true
 }
 
 enum ProdRule: String, CaseIterable { case runs = "Runs", asks = "Asks", off = "Off" }

@@ -60,7 +60,8 @@ struct TodayView: View {
             ProductivityComposer(service: service,
                                  prompt: segment == .today ? "Ask or add a task" : "Ask about the next days",
                                  onStarted: onStartSession,
-                                 onTaskAdded: { Task { await model.load() } })
+                                 allowsTask: model.today?.canAddTask ?? true,
+                                 onTaskAdded: { Task { await model.refresh() } })
         }
         .background(ForkColor.page)
         .toolbar {
@@ -179,7 +180,9 @@ struct TodayView: View {
                 }
             } else {
                 approvalsSection
-                if isWide {
+                if !model.isConfigured {
+                    Section { AgendaSetupView() }
+                } else if isWide {
                     wideTasksSection
                 } else {
                     daySection
@@ -188,7 +191,7 @@ struct TodayView: View {
             }
         }
         .forkCardList()
-        .refreshable { await model.load() }
+        .refreshable { await model.refresh() }
     }
 
     private var placeholderRows: some View {
@@ -209,6 +212,7 @@ struct TodayView: View {
                 Text("Nothing needs you")
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkCardRow()
             } else {
                 ForEach(Array(model.visibleApprovals.enumerated()), id: \.element.id) { index, proposal in
                     let row = TodayApprovalRow(proposal)
@@ -368,6 +372,7 @@ struct TodayView: View {
                 }
                 // Borderless, so a tap on the row does not mark the task done.
                 .buttonStyle(.borderless)
+                .disabled(!task.canComplete)
                 .accessibilityLabel(TodayRows.taskDoneLabel(task))
                 VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                     Text(verbatim: task.title)
@@ -393,7 +398,7 @@ struct TodayView: View {
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.tone(.error))
                         .forkPageRow()
-                    Button("Try again") { Task { await model.load() } }
+                    Button("Try again") { Task { await model.refresh() } }
                         .forkHitTarget()
                         .forkPageRow()
                 }

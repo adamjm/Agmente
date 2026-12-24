@@ -65,6 +65,7 @@ func TestSchema8ProjectsGetNoRunnerUntilTheBackfill(t *testing.T) {
 	if _, err := s.db.Exec(`ALTER TABLE projects DROP COLUMN runner`); err != nil {
 		t.Fatal(err)
 	}
+	dropItems(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 8`); err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +76,8 @@ func TestSchema8ProjectsGetNoRunnerUntilTheBackfill(t *testing.T) {
 	}
 	defer s.Close()
 	var version int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 14 {
-		t.Fatalf("schema version = %d, %v; want 14", version, err)
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 15 {
+		t.Fatalf("schema version = %d, %v; want 15", version, err)
 	}
 	if n, err := s.AssignUnsetRunners(ctx, "bob"); err != nil || n != 1 {
 		t.Fatalf("backfill = %d, %v; want the one old project", n, err)

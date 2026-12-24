@@ -301,6 +301,13 @@ func (s *Store) ForgetServer(ctx context.Context, serverID string) error {
 		 WHERE server_id = ?`, serverID); err != nil {
 		return err
 	}
+	// The cached records of the server go with its catalogue (plan 13.2).
+	if _, err := tx.ExecContext(ctx, `DELETE FROM items WHERE server_id = ?`, serverID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM item_sources WHERE server_id = ?`, serverID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

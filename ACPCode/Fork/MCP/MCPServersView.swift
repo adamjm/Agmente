@@ -24,22 +24,31 @@ struct MCPServersView: View {
         List {
             if let problem = model.loadError {
                 Section {
-                    Text(problem).foregroundStyle(.red)
+                    Text(problem).foregroundStyle(ForkColor.tone(.error))
+                        .forkCardRow()
                 }
             }
             Section {
                 if model.servers.isEmpty {
                     Text("No servers on this phone.")
                         .foregroundStyle(ForkColor.textSecondary)
+                        .forkCardRow()
                 }
-                ForEach(model.servers) { entry in
+                ForEach(Array(model.servers.enumerated()), id: \.element.id) { index, entry in
                     row(for: entry)
+                        .forkCardRow(ForkCardPosition(index: index, count: model.servers.count))
                 }
                 .onDelete(perform: delete)
-            } footer: {
-                Text(MCPServersCopy.footer(isGateway: isGateway))
+            } header: {
+                ForkSectionHeader(title: "Servers")
+                    .forkPageRow()
             }
+            Text(MCPServersCopy.footer(isGateway: isGateway))
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+                .forkPageRow()
         }
+        .forkCardList()
         .navigationTitle("MCP servers")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -82,7 +91,7 @@ struct MCPServersView: View {
                     if entry.transport == .stdio {
                         Text(MCPServerWarning.stdio)
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ForkColor.tone(.approval))
                     }
                 }
             }
@@ -242,7 +251,7 @@ struct MCPServerEditor: View {
                 if draft.transport == .stdio {
                     Section {
                         Text(MCPServerWarning.stdio)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ForkColor.tone(.approval))
                         Toggle("I understand this command runs in the project container", isOn: $draft.acknowledged)
                             .tint(ForkColor.buttonPrimary)
                     }

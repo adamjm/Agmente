@@ -22,6 +22,7 @@ import (
 
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/config"
+	"acpcode/gateway/internal/mapping"
 	"acpcode/gateway/internal/mcpservers"
 	"acpcode/gateway/internal/store"
 	"acpcode/gateway/internal/upstream"
@@ -99,6 +100,11 @@ func mcpServerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			if !forgetRules(cfg, id, stderr) {
 				return 1
 			}
+		}
+		// The server's productivity mapping goes with it, even when the list no longer holds it (D-145).
+		if err := mapping.Delete(mapping.Dir(cfg.StateDir), id); err != nil {
+			fmt.Fprintln(stderr, "cannot delete the server's mapping")
+			return 1
 		}
 		found, err := lib.Delete(id)
 		if err != nil {

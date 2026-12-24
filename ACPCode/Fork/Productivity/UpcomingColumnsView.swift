@@ -45,7 +45,7 @@ struct UpcomingColumnsView: View {
 
     private func column(_ day: ProdDay) -> some View {
         VStack(alignment: .leading, spacing: ForkSpacing.s8) {
-            Text(verbatim: day.date.formatted(.dateTime.weekday(.abbreviated).day()))
+            Text(verbatim: ProdFormat.format(day.date, .dateTime.weekday(.abbreviated).day()))
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityLabel(ProdFormat.day(day.date))
@@ -63,7 +63,7 @@ struct UpcomingColumnsView: View {
                         card(top: "Due", title: task.title, tone: nil, dashed: false)
                     }
                     .buttonStyle(.plain)
-                    .disabled(model.completing.contains(task.id))
+                    .disabled(model.completing.contains(task.id) || !task.canComplete)
                     .accessibilityLabel("Due, \(task.title)")
                     .accessibilityHint("Marks it done")
                 case .routine(let name):

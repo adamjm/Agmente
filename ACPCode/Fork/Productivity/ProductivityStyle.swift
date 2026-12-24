@@ -93,11 +93,37 @@ extension View {
 }
 
 enum ProdFormat {
+    /// The gateway's zone (its `timezone`), so times and days read as the Mac's clock does. Set when a gateway
+    /// answer is mapped; the phone's own zone until then.
+    nonisolated(unsafe) private(set) static var timeZone: TimeZone = .current
+
+    /// Called by the gateway mapping with the zone the gateway reported.
+    static func adopt(_ zone: TimeZone) {
+        timeZone = zone
+    }
+
+    static var calendar: Calendar {
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
+        return calendar
+    }
+
     static func time(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.timeZone = timeZone
+        return date.formatted(style)
+    }
+
+    /// Any date style, shown in the gateway's zone.
+    static func format(_ date: Date, _ style: Date.FormatStyle) -> String {
+        var style = style
+        style.timeZone = timeZone
+        return date.formatted(style)
     }
 
     static func day(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        var style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
+        style.timeZone = timeZone
+        return date.formatted(style)
     }
 }

@@ -15,6 +15,8 @@ protocol ProductivityService: AnyObject {
     func edit(id: String, argsHash: String, arguments: [ProdProposal.Argument]) async throws -> ProdProposal
     func addTask(title: String, clientId: UUID) async throws -> ProdTask
     func completeTask(id: String) async throws
+    /// Asks the gateway to read the calendar and task servers now (pull to refresh, 6.1).
+    func refresh() async
     func servers() async throws -> [ProdServer]
     func saveRules(serverId: String, tools: [ProdTool]) async throws
     func startSession(serverIds: [String], shell: Bool) async throws -> String
@@ -54,6 +56,7 @@ struct ProdDraft: Equatable {
 /// Services that do not have the newer routine calls answer them as unavailable.
 extension ProductivityService {
     var draftScope: String { "" }
+    func refresh() async {}
     func draftRoutine(template id: String) async throws -> ProdRoutine { throw ProductivityError.unavailable }
     func runNow(routineId: String) async throws -> ProdRoutineRunOutcome { throw ProductivityError.unavailable }
     func draftStart(description: String, serverIds: [String]) async throws -> ProdDraft { throw ProductivityError.unavailable }
@@ -65,6 +68,8 @@ enum ProductivityError: Error, Equatable {
     case changed, expired, notFound, staleVersion, notRehearsed, offline, alreadyDecided
     /// The gateway has no such feature yet (routines, today, tasks) or no productivity workspace.
     case unavailable
+    /// The Mac answered but could not reach the service behind it. Nothing was sent, so it may be sent again.
+    case serverUnreachable
     /// The gateway refused the request for a reason it named. The text is plain words, never raw gateway output.
     case refused(String)
 
@@ -72,6 +77,7 @@ enum ProductivityError: Error, Equatable {
         switch self {
         case .unavailable: return "This is not available on your gateway yet."
         case .refused(let text): return text
+        case .serverUnreachable: return "Your Mac couldn't reach that service. Nothing was sent."
         case .changed: return "This changed. Read it again."
         case .alreadyDecided: return "This was already decided. Nothing ran again."
         case .expired: return "Expired. Nothing was sent."

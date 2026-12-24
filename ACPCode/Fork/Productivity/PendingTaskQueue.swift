@@ -90,6 +90,8 @@ final class PendingTaskQueue: ObservableObject {
                     outcome.offline = true
                     break
                 }
+                // No call was made: the item waits for the next pass.
+                if error as? ProductivityError == .serverUnreachable { continue }
                 let reason = (error as? ProductivityError)?.message ?? "Not sent."
                 if let index = items.firstIndex(where: { $0.id == id }) {
                     items[index].refusal = reason

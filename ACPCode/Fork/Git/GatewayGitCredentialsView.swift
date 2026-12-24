@@ -66,34 +66,41 @@ struct GatewayGitCredentialsView: View {
     private var list: some View {
         List {
             Section {
-                ForEach(model.credentials) { credential in
+                ForEach(Array(model.credentials.enumerated()), id: \.element.id) { index, credential in
                     row(credential)
+                        .forkCardRow(ForkCardPosition(index: index, count: model.credentials.count))
                 }
                 if let errorText {
                     Label(errorText, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ForkColor.tone(.approval))
                         .accessibilityIdentifier("gitCredentialsError")
+                        .forkPageRow()
                 }
                 if let loadMessage = model.loadMessage {
                     Label(loadMessage, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ForkColor.tone(.approval))
                         .accessibilityIdentifier("gitCredentialsLoadError")
+                        .forkPageRow()
                 }
             } header: {
-                Text("Saved on your Mac")
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("ACPCode sends each secret to your Mac once and cannot read it back, so a saved secret is never shown again.")
-                    if !model.canEnterSecrets {
-                        Text(GatewayGitSecretPolicy.insecureMessage)
-                            .foregroundStyle(.orange)
-                            .accessibilityIdentifier("gitCredentialsInsecure")
-                    }
+                ForkSectionHeader(title: "Saved on your Mac")
+                    .forkPageRow()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("ACPCode sends each secret to your Mac once and cannot read it back, so a saved secret is never shown again.")
+                if !model.canEnterSecrets {
+                    Text(GatewayGitSecretPolicy.insecureMessage)
+                        .foregroundStyle(ForkColor.tone(.approval))
+                        .accessibilityIdentifier("gitCredentialsInsecure")
                 }
             }
+            .font(ForkType.rowMeta)
+            .foregroundStyle(ForkColor.textSecondary)
+            .forkPageRow()
         }
+        .forkCardList()
         .overlay {
             if model.support == .supported, model.credentials.isEmpty, model.loadMessage == nil {
                 ContentUnavailableView("No Git credentials",
@@ -113,8 +120,8 @@ struct GatewayGitCredentialsView: View {
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(credential.name).font(.body.weight(.semibold))
-                Text(credential.host).font(.subheadline).foregroundStyle(.secondary)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(credential.host).font(.subheadline).foregroundStyle(ForkColor.textSecondary)
+                Text(subtitle).font(.caption).foregroundStyle(ForkColor.textSecondary)
             }
         }
         .accessibilityLabel("\(credential.name), \(credential.host), \(subtitle)")
@@ -191,7 +198,7 @@ struct GatewayGitCredentialForm: View {
                 if !model.canEnterSecrets {
                     Section {
                         Label(GatewayGitSecretPolicy.insecureMessage, systemImage: "lock.slash")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ForkColor.tone(.approval))
                             .accessibilityIdentifier("gitCredentialInsecure")
                     }
                 }
@@ -200,7 +207,7 @@ struct GatewayGitCredentialForm: View {
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("gitCredentialName")
                     if !name.isEmpty, let problem = nameProblem {
-                        Text(problem).font(.footnote).foregroundStyle(.red)
+                        Text(problem).font(.footnote).foregroundStyle(ForkColor.tone(.error))
                             .accessibilityIdentifier("gitCredentialNameProblem")
                     }
                 } header: {
@@ -216,7 +223,7 @@ struct GatewayGitCredentialForm: View {
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("gitCredentialHost")
                     if !isReplacing, !host.isEmpty, let problem = hostProblem {
-                        Text(problem).font(.footnote).foregroundStyle(.red)
+                        Text(problem).font(.footnote).foregroundStyle(ForkColor.tone(.error))
                             .accessibilityIdentifier("gitCredentialHostProblem")
                     }
                 } header: {
@@ -247,7 +254,7 @@ struct GatewayGitCredentialForm: View {
                     Section {
                         Label(errorText, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ForkColor.tone(.approval))
                             .accessibilityIdentifier("gitCredentialError")
                     }
                 }

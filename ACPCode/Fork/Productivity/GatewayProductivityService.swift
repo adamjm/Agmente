@@ -12,7 +12,7 @@ import ACPClient
 /// - A proposal whose whole action cannot be shown here carries a `blockReason`, and approval is off for it.
 ///
 /// Routines are in `GatewayProductivityService+Routines.swift`; their values are mapped by `GatewayRoutineMapping`.
-/// Today, upcoming and tasks are not on the gateway yet.
+/// Today, upcoming and tasks are in `GatewayAgendaMapping`.
 @MainActor
 final class GatewayProductivityService: ProductivityService {
     /// What a new session in the workspace needs. The caller builds the session; the MCP ids are the gateway's
@@ -217,13 +217,91 @@ final class GatewayProductivityService: ProductivityService {
         }
     }
 
-    // MARK: Not on the gateway yet
+    // MARK: Agenda (Today, Upcoming, Tasks)
 
-    func today() async throws -> ProdToday { throw ProductivityError.unavailable }
-    func upcoming() async throws -> [ProdDay] { throw ProductivityError.unavailable }
-    func tasks() async throws -> [ProdTask] { throw ProductivityError.unavailable }
-    func addTask(title: String, clientId: UUID) async throws -> ProdTask { throw ProductivityError.unavailable }
-    func completeTask(id: String) async throws { throw ProductivityError.unavailable }
+    func today() async throws -> ProdToday {
+        let answer = try await agendaRead { try await self.workspace.agendaToday() }
+        ProdFormat.adopt(GatewayAgendaMapping.zone(answer.timezone))
+        return GatewayAgendaMapping.today(answer, now: Date())
+    }
+
+    func upcoming() async throws -> [ProdDay] {
+        let answer = try await agendaRead { try await self.workspace.agendaUpcoming() }
+        ProdFormat.adopt(GatewayAgendaMapping.zone(answer.timezone))
+        return GatewayAgendaMapping.upcoming(answer, now: Date())
+    }
+
+    func tasks() async throws -> [ProdTask] {
+        let answer = try await agendaRead { try await self.workspace.agendaTasks() }
+        ProdFormat.adopt(GatewayAgendaMapping.zone(answer.timezone))
+        return GatewayAgendaMapping.tasks(answer, now: Date())
+    }
+
+    /// Asks the gateway to read the servers now. A refusal (`too_soon`) or a lost connection is left to the read
+    /// that follows, which shows what the gateway has.
+    func refresh() async {
+        _ = try? await workspace.agendaRefresh()
+    }
+
+    func addTask(title: String, clientId: UUID) async throws -> ProdTask {
+        // Nothing is sent, so a queued task waits instead of being marked as refused.
+        guard isCurrent() else { throw ProductivityError.offline }
+        let item = try await agendaWrite(verb: "Adding tasks") {
+            try await self.workspace.addTask(title: title, due: nil, clientId: clientId.uuidString)
+        }
+        var task = GatewayAgendaMapping.task(item, section: .today, zone: ProdFormat.timeZone, now: Date())
+        // The gateway does not know the new task's id yet (it sends ""), so it cannot be completed as a row.
+        if item.id.isEmpty { task.id = "" }
+        return task
+    }
+
+    func completeTask(id: String) async throws {
+        try requireCurrent()
+        // The id is "serverId/itemId"; a server id is 32 hex digits, so the first slash ends it.
+        guard let slash = id.firstIndex(of: "/") else {
+            throw ProductivityError.refused("This task can't be completed here.")
+        }
+        let serverId = String(id[..<slash])
+        let itemId = String(id[id.index(after: slash)...])
+        guard !serverId.isEmpty, !itemId.isEmpty else {
+            throw ProductivityError.refused("This task can't be completed here.")
+        }
+        _ = try await agendaWrite(verb: "Completing tasks") {
+            try await self.workspace.completeTask(serverId: serverId, itemId: itemId)
+        }
+    }
+
+    /// An agenda read. The gateway's own error text is never shown.
+    private func agendaRead<T>(_ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch GatewayProductivityError.rpc, GatewayProductivityError.invalidResponse {
+            throw ProductivityError.refused("Your Mac couldn't read this. Try again.")
+        } catch {
+            return try await gateway { () async throws -> T in throw error }
+        }
+    }
+
+    /// A task write. Each `data.reason` gets plain words; the gateway's and the tool's text are never shown.
+    private func agendaWrite<T>(verb: String, _ body: () async throws -> T) async throws -> T {
+        let unconfirmed = "Your Mac couldn't confirm this. Check your tasks before trying again."
+        do {
+            return try await body()
+        } catch GatewayProductivityError.rpc(_, _, let reason) {
+            switch reason {
+            case "rule_off": throw ProductivityError.refused("\(verb) is turned off on your Mac.")
+            case "no_mapping": throw ProductivityError.refused("Tasks are not set up on your Mac.")
+            case "server_offline": throw ProductivityError.serverUnreachable
+            case "unknown_item": throw ProductivityError.notFound
+            case "tool_error": throw ProductivityError.refused("The task service said it could not do this.")
+            default: throw ProductivityError.refused(unconfirmed)
+            }
+        } catch GatewayProductivityError.invalidResponse {
+            throw ProductivityError.refused(unconfirmed)
+        } catch {
+            return try await gateway { () async throws -> T in throw error }
+        }
+    }
 
     // MARK: Helpers
 

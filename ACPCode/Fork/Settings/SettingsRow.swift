@@ -10,8 +10,8 @@ struct SettingsSectionLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.footnote)
-            .foregroundStyle(ForkColor.textSecondary)
+            .font(ForkType.sectionHeader)
+            .foregroundStyle(ForkColor.textPrimary)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
@@ -30,7 +30,8 @@ struct SettingsCard<Content: View>: View {
         VStack(spacing: 0) {
             content
         }
-        .background(ForkColor.surfaceRow, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(ForkColor.card, in: RoundedRectangle(cornerRadius: ForkLayout.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: ForkLayout.cardRadius, style: .continuous).strokeBorder(ForkColor.border, lineWidth: 1))
     }
 }
 

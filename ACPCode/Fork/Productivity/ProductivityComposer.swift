@@ -90,14 +90,18 @@ struct ProductivityComposer: View {
     private let prompt: String
     private let onStarted: ((ProductivityComposerModel.StartedSession) -> Void)?
     private let onTaskAdded: () -> Void
+    /// False when the gateway does not allow adding tasks from the phone; the chip is then not shown.
+    private let allowsTask: Bool
 
     init(service: any ProductivityService,
          prompt: String = "Ask or add a task",
          onStarted: ((ProductivityComposerModel.StartedSession) -> Void)? = nil,
+         allowsTask: Bool = true,
          onTaskAdded: @escaping () -> Void = {}) {
         _model = StateObject(wrappedValue: ProductivityComposerModel(service: service))
         self.prompt = prompt
         self.onStarted = onStarted
+        self.allowsTask = allowsTask
         self.onTaskAdded = onTaskAdded
     }
 
@@ -108,7 +112,7 @@ struct ProductivityComposer: View {
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.tone(.error))
             }
-            if model.canAddTask {
+            if model.canAddTask && allowsTask {
                 Button {
                     Task { if await model.addTask() != nil { onTaskAdded() } }
                 } label: {
