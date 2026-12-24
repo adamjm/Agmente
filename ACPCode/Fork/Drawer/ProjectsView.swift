@@ -219,7 +219,8 @@ struct ProjectRowLabel: View {
 
 /// The main area for a server that is not a gateway, when no session is open (D-109). The button opens the drawer.
 struct NoSessionOpenView: View {
-    let onOpenDrawer: () -> Void
+    /// Nil when the list is already on screen.
+    let onOpenDrawer: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 14) {
@@ -231,10 +232,12 @@ struct NoSessionOpenView: View {
                 .accessibilityHidden(true)
             Text("No session open")
                 .font(.title3.weight(.semibold))
-            Button("Show sessions", action: onOpenDrawer)
-                .buttonStyle(.forkPrimary)
-                .forkHitTarget()
-                .accessibilityIdentifier("noSessionOpenDrawerButton")
+            if let onOpenDrawer {
+                Button("Show sessions", action: onOpenDrawer)
+                    .buttonStyle(.forkPrimary)
+                    .forkHitTarget()
+                    .accessibilityIdentifier("noSessionOpenDrawerButton")
+            }
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

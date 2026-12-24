@@ -6,8 +6,18 @@ struct RoutinesView: View {
     private let service: any ProductivityService
     private let gate: any ProductivityGate
     @State private var openedRoutine: String?
+    @State private var buildingRoutine = false
+    @State private var width: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Opens the session of a run. Without it the week view offers no link.
+    private let openSession: ((String) -> Void)?
 
-    init(service: any ProductivityService, gate: any ProductivityGate = BiometricProductivityGate()) {
+    /// The week grid needs room for seven days. Large text keeps the list.
+    private var isWide: Bool { width >= 700 && !typeSize.isAccessibilitySize }
+
+    init(service: any ProductivityService, gate: any ProductivityGate = BiometricProductivityGate(),
+         openSession: ((String) -> Void)? = nil) {
+        self.openSession = openSession
         self.service = service
         self.gate = gate
         _model = StateObject(wrappedValue: RoutinesModel(service: service, gate: gate))
@@ -15,29 +25,41 @@ struct RoutinesView: View {
 
     var body: some View {
         content
-            .navigationTitle("Routines")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .navigationTitle(isWide ? "" : "Routines")
+            .navigationBarTitleDisplayMode(isWide ? .inline : .automatic)
+            .navigationDestination(isPresented: $buildingRoutine) {
+                RoutineBuilderView(service: service, gate: gate)
+            }
             .navigationDestination(item: $openedRoutine) { id in
                 RoutineReviewView(service: service, routineId: id, gate: gate)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        RoutineBuilderView(service: service, gate: gate)
-                    } label: {
-                        Image(systemName: "plus")
-                            .forkHitTarget()
+                if !isWide {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            buildingRoutine = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .forkHitTarget()
+                        }
+                        .accessibilityLabel("New routine")
                     }
-                    .accessibilityLabel("New routine")
                 }
             }
-            .forkFooter {
-                NavigationLink {
-                    RoutineBuilderView(service: service, gate: gate)
-                } label: {
-                    Label("New routine", systemImage: "plus")
-                        .frame(maxWidth: .infinity)
+            .safeAreaInset(edge: .bottom) {
+                if !isWide {
+                    Button {
+                        buildingRoutine = true
+                    } label: {
+                        Label("New routine", systemImage: "plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .prodPrimaryButton()
+                    .padding(ForkSpacing.s16)
+                    .background(ForkColor.page)
                 }
-                .prodPrimaryButton()
             }
             .confirmationDialog(
                 "Delete routine?",
@@ -84,8 +106,21 @@ struct RoutinesView: View {
                 } header: {
                     ForkSectionHeader(title: "Routines")
                 }
+                // The wide layout has no plus or bottom button, and no week grid to carry one yet.
+                if isWide {
+                    Button {
+                        buildingRoutine = true
+                    } label: {
+                        Label("New routine", systemImage: "plus")
+                    }
+                    .prodPrimaryButton()
+                    .forkPageRow()
+                }
             }
             .forkCardList()
+        case .loaded where isWide:
+            RoutineWeekView(model: model, open: { openedRoutine = $0 }, newRoutine: { buildingRoutine = true },
+                            openSession: openSession) { banners }
         case .loaded:
             List {
                 banners

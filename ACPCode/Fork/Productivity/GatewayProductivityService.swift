@@ -413,7 +413,7 @@ final class GatewayProductivityService: ProductivityService {
     }
 
     /// RFC 3339 with or without fractional seconds. A value that does not parse is nil, and the caller fails closed.
-    static func date(_ text: String) -> Date? {
+    nonisolated static func date(_ text: String) -> Date? {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let parsed = fractional.date(from: text) { return parsed }

@@ -14,6 +14,14 @@ enum DrawerLayout {
     /// Predicted extra travel, in points, that counts as a flick.
     static let flickDistance: CGFloat = 120
 
+    /// At regular width of 700 pt or more the session list is a fixed column, not a drawer (plan 6.16).
+    static let pinnedMinWidth: CGFloat = 700
+    static let pinnedWidth: CGFloat = 320
+
+    static func isPinned(width: CGFloat, isRegularWidth: Bool) -> Bool {
+        isRegularWidth && width >= pinnedMinWidth
+    }
+
     /// `min(screenWidth * 0.86, 380)`, or zero for a screen that has no usable width.
     static func drawerWidth(screenWidth: CGFloat) -> CGFloat {
         guard screenWidth.isFinite, screenWidth > 0 else { return 0 }

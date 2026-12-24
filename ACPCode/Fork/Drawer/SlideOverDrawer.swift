@@ -6,10 +6,13 @@ import SwiftUI
 
 struct SlideOverDrawer<Main: View, Drawer: View>: View {
     @Binding var isOpen: Bool
+    /// Set true while the list is a fixed column beside the main area.
+    @Binding var isPinned: Bool
     @ViewBuilder let main: () -> Main
     @ViewBuilder let drawer: () -> Drawer
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// The finger's offset while a drag is in progress. Zero at rest.
     @State private var drag: CGFloat = 0
 
@@ -19,40 +22,49 @@ struct SlideOverDrawer<Main: View, Drawer: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let width = DrawerLayout.drawerWidth(screenWidth: proxy.size.width)
-            let x = reduceMotion ? 0 : DrawerLayout.offset(isOpen: isOpen, drag: drag, width: width)
-            let openness = reduceMotion
+            let pinned = DrawerLayout.isPinned(width: proxy.size.width, isRegularWidth: sizeClass == .regular)
+            let width = pinned ? DrawerLayout.pinnedWidth : DrawerLayout.drawerWidth(screenWidth: proxy.size.width)
+            let x = pinned || reduceMotion ? 0 : DrawerLayout.offset(isOpen: isOpen, drag: drag, width: width)
+            let openness = pinned ? CGFloat(0) : reduceMotion
                 ? (isOpen ? CGFloat(1) : CGFloat(0))
                 : DrawerLayout.openness(offset: x, width: width)
+            let shown = pinned || isOpen
 
             ZStack(alignment: .leading) {
                 main()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityHidden(isOpen)
+                    .padding(.leading, pinned ? width : 0)
+                    .accessibilityHidden(isOpen && !pinned)
 
                 Color.black
                     .opacity(0.35 * openness)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { setOpen(false) }
-                    .allowsHitTesting(isOpen)
+                    .allowsHitTesting(isOpen && !pinned)
                     .accessibilityHidden(true)
 
                 drawer()
                     .frame(width: width)
                     .frame(maxHeight: .infinity)
                     .background(ForkColor.page.ignoresSafeArea())
+                    .overlay(alignment: .trailing) {
+                        if pinned {
+                            Rectangle().fill(ForkColor.divider).frame(width: 1).ignoresSafeArea()
+                        }
+                    }
                     .shadow(color: .black.opacity(0.18 * openness), radius: 12, x: 4, y: 0)
                     .offset(x: x)
-                    .opacity(reduceMotion ? openness : 1)
-                    .allowsHitTesting(isOpen)
-                    .accessibilityHidden(!isOpen)
+                    .opacity(reduceMotion && !pinned ? openness : 1)
+                    .allowsHitTesting(shown)
+                    .accessibilityHidden(!shown)
                     .accessibilityAction(.escape) { setOpen(false) }
-                    .simultaneousGesture(closeDrag(width: width), including: isOpen && !reduceMotion ? .all : .subviews)
+                    .simultaneousGesture(closeDrag(width: width), including: isOpen && !pinned && !reduceMotion ? .all : .subviews)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .simultaneousGesture(openDrag(width: width), including: !isOpen && !reduceMotion ? .all : .subviews)
+            .simultaneousGesture(openDrag(width: width), including: !isOpen && !pinned && !reduceMotion ? .all : .subviews)
             .animation(animation, value: isOpen)
+            .onChange(of: pinned, initial: true) { _, value in isPinned = value }
         }
     }
 

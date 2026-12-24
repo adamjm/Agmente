@@ -1348,3 +1348,10 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Decision:** The code drawer lists the gateway's sessions newest first, each with its project name and a status pill. It no longer groups them under project headers. The header's unread count, agent state, auto-approve menu, branch and git chip are on the project's screen. "New session" is a row, not a floating button. The bottom holds the other area's waiting bar and "Settings and connections". The agent capability card shows in developer mode only.
 - **Not from the image:** "On this phone only" (D-106) and "Other connections" (D-113) stay. Today, Tasks and Spaces have no rows: the gateway has no data for them.
 - **Amends:** D-113 (grouping), D-109.
+
+## D-154 iPad: the session list is a column at regular width, and three screens have wide layouts
+- **Date:** 2026-12-24
+- **Status:** the owner asked for the iPad layouts (plan 6.16 to 6.18).
+- **Decision:** At regular width of 700 pt or more the drawer is a fixed 320 pt column in both areas, with no menu button. In the productivity area the main area starts on Approvals. Today adds a day timeline from 700 pt; Upcoming shows 3 to 7 day columns and Routines a week grid from 700 pt. Large text keeps the phone layouts. An approval on Today opens in place and offers Approve only when every argument fits (6 arguments, 400 characters, 10 lines); it reads the proposal again and sends the hash of what it shows.
+- **Differences from the designs:** the sidebar keeps Approvals, Routines, Tools and New session (no Today or Tasks rows without gateway data). "Worth planning now" has no "Plan it" or "Draft it" button, because `productivity/plan` does not exist. The run panel does not count mails or proposals, which the gateway does not report. The week grid has a switch column.
+- **Amends:** D-109 (iPad), D-153.

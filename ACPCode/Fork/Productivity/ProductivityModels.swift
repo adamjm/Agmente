@@ -147,6 +147,17 @@ struct ProdRoutine: Identifiable, Equatable {
     var modelText: String = "Qwen 35B on your Mac"
     /// Stricter tool rules saved on the routine, keyed "serverId/tool". The gateway sends and keeps them.
     var narrow: [String: ProdRule] = [:]
+    /// The same runs as `lastRuns` with their times, oldest first. The wide week grid needs them.
+    var runs: [ProdRun] = []
+}
+
+struct ProdRun: Identifiable, Equatable {
+    var id: String
+    var mark: ProdRunMark
+    var started: Date
+    var ended: Date?
+    var problem: String?
+    var sessionId: String?
 }
 
 /// The end of one run started now: the words the screen shows, and whether the run finished as done.

@@ -2333,3 +2333,29 @@ Command: `node drive2.mjs <code|productivity> <prompt>` in `~/acpt` (throwaway W
 - Simulator, test gateway: both drawers, Projects, a project screen; a long press on the project status line shows "Turn on auto-approve" (not pressed).
 - Differences that remain: the builder has a server picker (D-151) and no "A session you just finished" row; the review keeps "Run now" and edits limits in a sheet; rehearsal "Stopped" lines are plain text; the files button says "Edit", not "Edit in Code".
 - Not checked: dark mode and large text for these layouts; Increase Contrast; a device; iPad.
+
+## 2026-12-24: iPad layouts (D-154)
+
+- `xcodebuild ... -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test -only-testing:ACPCodeTests` → 1,363 passed, 1 skipped, 0 failed. New: day timeline hours and lanes, column count, week grid cells, what an approval card may show, and the drawer pinning at 1,024 pt and not at 390 pt.
+- iPad Air 13-inch simulator, portrait, sample data (`-productivityGallery`), screenshots by `simctl`: Today with the timeline, Upcoming columns, Routines week grid. The simulator panel then reported no access to this device, and no more was run on it.
+- Not checked: the sidebar column with the real app, the opened approval card, landscape, Split View widths, dark mode, large text, VoiceOver, a device. PLAN 15.1 to 15.4 are not ticked: their named tests differ and these checks are open.
+- Fixed: the "waiting in Code" bar was drawn twice in the productivity drawer when something waited (in 8dd7480).
+
+## 2026-12-24: iPad layouts, checked in the app
+
+iPad Air 13-inch (M3) simulator, portrait, against the local test gateway (`ws://127.0.0.1:8788`).
+
+Seen working: the pinned session column in Code and Productivity; Approvals as the productivity root; the Routines page; the approval card on Today opening, Review and back, and Send removing it (sample data).
+
+Found and fixed:
+- **A server saved with a blank working directory was never stored.** Core Data refused the save ("workingDirectory is a required value") and `saveServer` hid the error, so the connection was gone after a relaunch. The Add Server form allows the field to be blank. The code is not part of the iPad change. It now stores `""`. New test `ServerBlankWorkingDirectoryTests`: failed before the fix, passes after. On the simulator the server then survived a relaunch.
+- Review on the card was a navigation link and drew a stray chevron; now a button.
+- The server pill showed twice beside the pinned column.
+- A duplicate "waiting in Code" bar was in the productivity sidebar (also in 8dd7480). Removed; not seen on screen, nothing was waiting.
+- Empty Routines at wide width had no New routine button.
+
+Not checked: landscape (the simulator did not rotate), a device, VoiceOver and large text on the wide layouts.
+
+Open: `saveServer` still swallows every save error.
+
+`xcodebuild ... -only-testing:ACPCodeTests test` (iPhone 17 Pro): 1,364 passed, 1 skipped, 0 failed.

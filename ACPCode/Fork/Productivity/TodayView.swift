@@ -11,6 +11,12 @@ enum TodayUpcomingSegment: String, CaseIterable, Identifiable {
 struct TodayView: View {
     @StateObject private var model: TodayModel
     @State private var segment: TodayUpcomingSegment = .today
+    /// The approval card that is open on a wide screen.
+    @State private var expandedApproval: String?
+    /// The approval whose full review is open from a card.
+    @State private var reviewing: String?
+    @State private var detailEvent: ProdEvent?
+    @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let service: any ProductivityService
     private let onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)?
@@ -23,7 +29,25 @@ struct TodayView: View {
         _model = StateObject(wrappedValue: TodayModel(service: service))
     }
 
+    /// Room for the list and the day timeline side by side. Large text keeps one column.
+    private var isWide: Bool { width >= 700 && !dynamicTypeSize.isAccessibilitySize }
+
     var body: some View {
+        HStack(spacing: 0) {
+            column
+            if isWide && segment == .today {
+                Rectangle().fill(ForkColor.divider).frame(width: 1)
+                DayTimeline(events: model.events, service: service, onOpen: { detailEvent = $0 })
+                    .frame(width: min(360, width * 0.38))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .sheet(item: $detailEvent) { UpcomingEventDetail(event: $0) }
+        .navigationDestination(item: $reviewing) { ProposalReviewView(service: service, proposalId: $0) }
+    }
+
+    private var column: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             switch segment {
@@ -67,26 +91,44 @@ struct TodayView: View {
 
     // MARK: Header
 
+    @ViewBuilder
     private var header: some View {
-        VStack(alignment: .leading, spacing: ForkSpacing.s8) {
-            ForkScreenHeader(title: "Today")
-                .padding(.horizontal, ForkSpacing.s16)
-                .padding(.top, ForkSpacing.s8)
-
-            if let today = model.today {
-                checkedLine(today)
-                    .padding(.horizontal, ForkSpacing.s16)
+        if isWide {
+            HStack(alignment: .top, spacing: ForkSpacing.s16) {
+                titleBlock
+                Spacer(minLength: 0)
+                segmentPicker.frame(width: 220)
             }
-
-            Picker("Day view", selection: $segment) {
-                ForEach(TodayUpcomingSegment.allCases) { item in
-                    Text(item.rawValue).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
             .padding(.horizontal, ForkSpacing.s16)
-            .padding(.bottom, ForkSpacing.s8)
+            .padding(.vertical, ForkSpacing.s8)
+        } else {
+            VStack(alignment: .leading, spacing: ForkSpacing.s8) {
+                titleBlock
+                    .padding(.horizontal, ForkSpacing.s16)
+                    .padding(.top, ForkSpacing.s8)
+                segmentPicker
+                    .padding(.horizontal, ForkSpacing.s16)
+                    .padding(.bottom, ForkSpacing.s8)
+            }
         }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+            ForkScreenHeader(title: segment == .today || !isWide ? "Today" : "Upcoming")
+            if segment == .today || !isWide, let today = model.today {
+                checkedLine(today)
+            }
+        }
+    }
+
+    private var segmentPicker: some View {
+        Picker("Day view", selection: $segment) {
+            ForEach(TodayUpcomingSegment.allCases) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
     }
 
     @ViewBuilder
@@ -137,7 +179,11 @@ struct TodayView: View {
                 }
             } else {
                 approvalsSection
-                daySection
+                if isWide {
+                    wideTasksSection
+                } else {
+                    daySection
+                }
                 sourceErrorsSection
             }
         }
@@ -166,6 +212,14 @@ struct TodayView: View {
             } else {
                 ForEach(Array(model.visibleApprovals.enumerated()), id: \.element.id) { index, proposal in
                     let row = TodayApprovalRow(proposal)
+                    if isWide {
+                        TodayApprovalCard(service: service, proposal: proposal,
+                                     isExpanded: expandedApproval == proposal.id,
+                                     toggle: { expandedApproval = expandedApproval == proposal.id ? nil : proposal.id },
+                                     review: { reviewing = proposal.id },
+                                     onChanged: { Task { await model.load() } })
+                            .forkPageRow()
+                    } else {
                     NavigationLink {
                         ProposalReviewView(service: service, proposalId: proposal.id)
                     } label: {
@@ -187,6 +241,7 @@ struct TodayView: View {
                         .accessibilityLabel(row.accessibilityLabel)
                     }
                     .forkCardRow(ForkCardPosition(index: index, count: model.visibleApprovals.count))
+                    }
                 }
                 if model.hiddenApprovalCount > 0 {
                     Button("Show all (\(model.approvals.count))") { model.showAllApprovals() }
@@ -223,6 +278,34 @@ struct TodayView: View {
             ProdSectionHeader(
                 title: "Your day",
                 detail: TodayRows.daySummary(events: model.events.count, tasks: model.openTasks.count))
+        }
+    }
+
+    /// Beside the timeline, the list holds only what the timeline does not: all-day events and tasks.
+    private var wideTasksSection: some View {
+        Section {
+            let items = model.dayItems.filter { item in
+                if case .event(let event) = item { return event.isAllDay }
+                return true
+            }
+            if items.isEmpty {
+                Text("No tasks today")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
+            } else {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    Group {
+                        switch item {
+                        case .event(let event): eventItem(event)
+                        case .task(let task): taskRow(task)
+                        }
+                    }
+                    .forkCardRow(ForkCardPosition(index: index, count: items.count))
+                }
+            }
+        } header: {
+            ProdSectionHeader(title: "Tasks", detail: nil)
         }
     }
 

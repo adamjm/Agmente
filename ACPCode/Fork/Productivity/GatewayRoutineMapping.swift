@@ -26,8 +26,17 @@ enum GatewayRoutineMapping {
             runMinutes: routine.limits.runMinutes,
             maxActions: routine.limits.maxActions,
             modelText: "",
-            narrow: routine.narrow.mapValues(prodRule)
+            narrow: routine.narrow.mapValues(prodRule),
+            runs: routine.lastRuns.reversed().compactMap(prodRun)
         )
+    }
+
+    /// A run without a mark or a readable start time is left off the week grid.
+    static func prodRun(_ run: GatewayRoutineRun) -> ProdRun? {
+        guard let mark = runMark(run.state), let started = GatewayProductivityService.date(run.started) else { return nil }
+        return ProdRun(id: run.id, mark: mark, started: started,
+                       ended: run.ended.flatMap(GatewayProductivityService.date),
+                       problem: run.errorCode.map(runFailureText), sessionId: run.sessionId)
     }
 
     static func prodRule(_ narrow: GatewayRoutineNarrow) -> ProdRule {

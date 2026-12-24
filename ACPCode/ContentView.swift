@@ -14,6 +14,8 @@ struct ContentView: View {
     @State private var splitSelection: NavigationDestination?
     /// iOS only (D-109): the session drawer. It starts open, so the session list is the first thing shown.
     @State private var drawerOpen = true
+    /// iPad at regular width: the session list is a column, so there is no menu button.
+    @State private var sidebarPinned = false
     @State private var serverToDelete: ACPServerConfiguration?
     @State private var serverToEdit: ACPServerConfiguration?
     @State private var previousServerId: UUID?
@@ -71,8 +73,17 @@ struct ContentView: View {
         }
 #else
         // D-109: the session list is a drawer over the main area, which shows the open session or the Projects view.
-        SlideOverDrawer(isOpen: $drawerOpen) {
+        SlideOverDrawer(isOpen: $drawerOpen, isPinned: $sidebarPinned) {
             mainStack
+                .onChange(of: areaModel.area) { _, area in
+                    // Beside a fixed column, switching area also changes what the main area shows.
+                    guard sidebarPinned else { return }
+                    if area == .productivity {
+                        navigationPath = []
+                    } else if case .productivity = navigationPath.first {
+                        navigationPath = []
+                    }
+                }
         } drawer: {
             NavigationStack {
                 rootContent
@@ -242,7 +253,7 @@ private extension ContentView {
             SessionPlaceholderView(onAddServer: { addServerSheet = .acp })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding()
-                .background(Color(.systemGroupedBackground))
+                .background(ForkColor.page)
                 .ignoresSafeArea()
         } else {
             SessionListPage(
@@ -265,8 +276,11 @@ private extension ContentView {
         NavigationStack(path: $navigationPath) {
             mainRoot
                 .toolbar {
-                    DrawerMenuItem(openDrawer: { drawerOpen = true })
-                    toolbarContent
+                    DrawerMenuItem(isHidden: sidebarPinned, openDrawer: { drawerOpen = true })
+                    // Beside the column these would be a second copy of its server picker and menu.
+                    if !sidebarPinned {
+                        toolbarContent
+                    }
                 }
                 .navigationDestination(for: NavigationDestination.self, destination: destinationView)
         }
@@ -275,7 +289,10 @@ private extension ContentView {
     /// The root of the iOS main area: the Projects view for a gateway server, else a "No session open" view.
     @ViewBuilder
     var mainRoot: some View {
-        if model.selectedServerIsGatewayHome {
+        if sidebarPinned && showsProductivityRoot {
+            // The column is always there, so the productivity area needs a screen of its own at the root.
+            productivityView(.approvals)
+        } else if model.selectedServerIsGatewayHome {
             ProjectsView(
                 home: model.gatewayHome,
                 isConnected: model.connectionState == .connected,
@@ -286,7 +303,7 @@ private extension ContentView {
                 onOpenProject: { projectId in navigationPath.append(.projectDetail(projectId)) }
             )
         } else {
-            NoSessionOpenView(onOpenDrawer: { drawerOpen = true })
+            NoSessionOpenView(onOpenDrawer: sidebarPinned ? nil : { drawerOpen = true })
                 .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
         }
@@ -311,6 +328,10 @@ private extension ContentView {
         await model.startGatewaySession(in: project, mcpIDs: mcpIDs, choice: choice)
     }
 
+    private var showsProductivityRoot: Bool {
+        areaModel.area == .productivity && model.productivityService() != nil
+    }
+
     /// The productivity screen in the main area, so the drawer can mark its row.
     var selectedProductivityPage: ProductivityPage? {
 #if os(macOS)
@@ -319,6 +340,7 @@ private extension ContentView {
         let current = navigationPath.first
 #endif
         if case .productivity(let page) = current { return page }
+        if current == nil && sidebarPinned && showsProductivityRoot { return .approvals }
         return nil
     }
 
@@ -330,7 +352,7 @@ private extension ContentView {
                 ProposalInboxView(service: service, inbox: model.gatewayApprovals,
                                   projects: model.gatewayHome.projects, sessions: model.gatewayHome.sessions)
             case .routines:
-                RoutinesView(service: service)
+                RoutinesView(service: service, openSession: { openFromDrawer(.session($0)) })
             case .tools:
                 ToolsView(service: service, onStart: openStartedSession)
             case .newSession:
@@ -415,12 +437,14 @@ private extension ContentView {
             }
             .modifier(DrawerEntryModifier(
                 isOnlyEntry: navigationPath == [.session(sessionId)],
+                hidesMenu: sidebarPinned,
                 openDrawer: { drawerOpen = true }
             ))
         case .productivity(let page):
             productivityView(page)
                 .modifier(DrawerEntryModifier(
                     isOnlyEntry: navigationPath == [.productivity(page)],
+                    hidesMenu: sidebarPinned,
                     openDrawer: { drawerOpen = true }
                 ))
                 .onDisappear { Task { await areaModel.refresh(service: model.productivityService()) } }
@@ -771,7 +795,6 @@ private struct SessionListPage: View {
             open: { navigate(to: .productivity($0)) },
             openSession: { navigate(to: .session($0)) }
         )
-        OtherAreaBar(count: codeWaiting, area: .code) { areaModel.area = .code }
     }
 
     /// The row id of the session that is streaming on the selected connection, if any.
@@ -2113,15 +2136,18 @@ private enum NavigationDestination: Hashable {
 #if !os(macOS)
 /// The round menu button that opens the session drawer (D-109). Its label and identifier are what UI tests use.
 struct DrawerMenuItem: ToolbarContent {
+    var isHidden = false
     let openDrawer: () -> Void
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .navigationBarLeading) {
-            Button(action: openDrawer) {
-                Image(systemName: "line.3.horizontal")
+        if !isHidden {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button(action: openDrawer) {
+                    Image(systemName: "line.3.horizontal")
+                }
+                .accessibilityLabel("Sessions")
+                .accessibilityIdentifier("drawerMenuButton")
             }
-            .accessibilityLabel("Sessions")
-            .accessibilityIdentifier("drawerMenuButton")
         }
     }
 }
@@ -2131,6 +2157,7 @@ struct DrawerMenuItem: ToolbarContent {
 /// Deeper entries keep the system back button. macOS gets the view unchanged.
 private struct DrawerEntryModifier: ViewModifier {
     let isOnlyEntry: Bool
+    var hidesMenu = false
     let openDrawer: () -> Void
 
     func body(content: Content) -> some View {
@@ -2141,7 +2168,7 @@ private struct DrawerEntryModifier: ViewModifier {
             .navigationBarBackButtonHidden(isOnlyEntry)
             .toolbar {
                 if isOnlyEntry {
-                    DrawerMenuItem(openDrawer: openDrawer)
+                    DrawerMenuItem(isHidden: hidesMenu, openDrawer: openDrawer)
                 }
             }
 #endif

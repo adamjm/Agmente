@@ -163,7 +163,8 @@ final class SessionStorage {
             stored.localOnly = server.localOnly
             stored.spkiPins = server.spkiPins.isEmpty ? nil : server.spkiPins
             let sanitizedWorkingDirectory = Self.normalizedWorkingDirectory(server.workingDirectory)
-            stored.workingDirectory = sanitizedWorkingDirectory
+            // The model requires a value; a blank one is stored as "", or the whole save fails.
+            stored.workingDirectory = sanitizedWorkingDirectory ?? ""
 
             // Keep the working directory history in sync with the server's configured default.
             var usedDirectories = (stored.usedWorkingDirectories as? [String]) ?? []

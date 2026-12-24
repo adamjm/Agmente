@@ -5,6 +5,7 @@ import SwiftUI
 struct UpcomingView: View {
     let service: any ProductivityService
     @StateObject private var model: UpcomingModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(service: any ProductivityService) {
         self.service = service
@@ -35,6 +36,16 @@ struct UpcomingView: View {
     }
 
     private var loaded: some View {
+        GeometryReader { geometry in
+            if geometry.size.width >= 700 && !typeSize.isAccessibilitySize {
+                UpcomingColumnsView(model: model, service: service, width: geometry.size.width)
+            } else {
+                dayList
+            }
+        }
+    }
+
+    private var dayList: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: ForkSpacing.s12) {

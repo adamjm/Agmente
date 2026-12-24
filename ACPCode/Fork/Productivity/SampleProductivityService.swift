@@ -64,10 +64,15 @@ final class SampleProductivityService: ProductivityService {
         routineList = [
             ProdRoutine(id: "r1", name: "Morning review", scheduleText: "Weekdays at 07:00", days: [1, 2, 3, 4, 5], times: ["07:00"],
                         isEnabled: true, nextRun: at(1, 7), lastRuns: [.done, .done, .done, .missed, .done, .done, .needsApproval],
-                        serverIds: ["mail", "calendar", "tasks"], version: 3, rehearsedVersion: 3),
+                        serverIds: ["mail", "calendar", "tasks"], version: 3, rehearsedVersion: 3,
+                        runs: [ProdRun(id: "a1", mark: .done, started: at(-1, 7), ended: at(-1, 7, 2)),
+                               ProdRun(id: "a2", mark: .needsApproval, started: at(0, 7), ended: at(0, 7, 2))]),
             ProdRoutine(id: "r2", name: "Follow-up chaser", scheduleText: "Daily at 06:30 and 12:00", days: [1, 2, 3, 4, 5, 6, 7], times: ["06:30", "12:00"],
                         isEnabled: true, nextRun: at(0, 12), lastRuns: [.done, .done, .failed], problem: "Didn't run at 06:30. The mail sign-in expired.",
-                        signInHelp: "On your Mac, open Mail and sign in again.", serverIds: ["mail"], rehearsedVersion: 1),
+                        signInHelp: "On your Mac, open Mail and sign in again.", serverIds: ["mail"], rehearsedVersion: 1,
+                        runs: [ProdRun(id: "b1", mark: .done, started: at(-1, 6, 30), ended: at(-1, 6, 31)),
+                               ProdRun(id: "b2", mark: .failed, started: at(0, 6, 30), ended: at(0, 6, 30),
+                                       problem: "The mail sign-in expired.")]),
             ProdRoutine(id: "r3", name: "Week ahead", scheduleText: "Sundays at 18:00", days: [7], times: ["18:00"],
                         isEnabled: false, pausedReason: "Paused since 3 January", lastRuns: [.done, .done], serverIds: ["calendar"])
         ]

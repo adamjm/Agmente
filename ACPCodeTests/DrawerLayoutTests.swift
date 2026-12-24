@@ -80,4 +80,11 @@ struct DrawerLayoutTests {
         #expect(DrawerLayout.openness(offset: -167.5, width: 335) == 0.5)
         #expect(DrawerLayout.openness(offset: 0, width: 0) == 0)
     }
+
+    @Test func sidebarIsPinnedOnlyAtRegularWidthOfAtLeast700() {
+        #expect(DrawerLayout.isPinned(width: 700, isRegularWidth: true))
+        #expect(DrawerLayout.isPinned(width: 1366, isRegularWidth: true))
+        #expect(!DrawerLayout.isPinned(width: 699, isRegularWidth: true))
+        #expect(!DrawerLayout.isPinned(width: 932, isRegularWidth: false))
+    }
 }

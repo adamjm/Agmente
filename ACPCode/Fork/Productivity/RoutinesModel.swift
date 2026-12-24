@@ -99,6 +99,25 @@ final class RoutinesModel: ObservableObject {
         }
     }
 
+    /// A new run of the saved version, under the same rule as the review screen: only a rehearsed version.
+    func canRunNow(_ routine: ProdRoutine) -> Bool {
+        canToggle(routine) && routine.rehearsedVersion == routine.version
+    }
+
+    /// Nothing from an earlier run is replayed. A run approves nothing.
+    func runNow(id: String) async {
+        guard let current = routines.first(where: { $0.id == id }), canRunNow(current) else { return }
+        busyIds.insert(id)
+        defer { busyIds.remove(id) }
+        do {
+            let outcome = try await service.runNow(routineId: id)
+            await load()
+            if !outcome.succeeded { notice = outcome.message }
+        } catch {
+            fail(with: error, whileReading: false)
+        }
+    }
+
     /// Deleting changes the Mac, so it follows the same rule as the switch.
     func requestDelete(_ routine: ProdRoutine) {
         guard canToggle(routine) else { return }
