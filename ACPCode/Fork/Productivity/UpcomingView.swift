@@ -7,9 +7,9 @@ struct UpcomingView: View {
     @StateObject private var model: UpcomingModel
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(service: any ProductivityService) {
+    init(service: any ProductivityService, cache: ProductivityCache? = nil, serverId: String? = nil) {
         self.service = service
-        _model = StateObject(wrappedValue: UpcomingModel(service: service))
+        _model = StateObject(wrappedValue: UpcomingModel(service: service, cache: cache, serverId: serverId))
     }
 
     var body: some View {
@@ -24,6 +24,11 @@ struct UpcomingView: View {
             case .loaded:
                 if model.configured {
                     VStack(alignment: .leading, spacing: 0) {
+                        if model.isOffline {
+                            OfflineBanner(lastAnswered: model.lastAnswered, detail: "Nothing can be sent from here.",
+                                          retry: { Task { await model.load() } })
+                                .padding(.horizontal, ForkSpacing.rowHorizontal)
+                        }
                         ForEach(model.sourceErrors) { error in
                             Text(verbatim: TodayRows.sourceErrorLine(error, checkedAt: model.checkedAt ?? Date()))
                                 .font(ForkType.rowMeta)
@@ -40,9 +45,11 @@ struct UpcomingView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            ProductivityComposer(service: service, prompt: "Ask about the next days", allowsTask: model.canAddTask,
-                                 onTaskAdded: { Task { await model.refresh() } })
-                .background(ForkColor.page)
+            if !model.isOffline {
+                ProductivityComposer(service: service, prompt: "Ask about the next days", allowsTask: model.canAddTask,
+                                     onTaskAdded: { Task { await model.refresh() } })
+                    .background(ForkColor.page)
+            }
         }
         .task { await model.load() }
         .sheet(item: $model.detailEvent) { event in
@@ -52,7 +59,7 @@ struct UpcomingView: View {
 
     private var loaded: some View {
         GeometryReader { geometry in
-            if geometry.size.width >= 700 && !typeSize.isAccessibilitySize {
+            if geometry.size.width >= 700 && !typeSize.isAccessibilitySize && !model.isOffline {
                 UpcomingColumnsView(model: model, service: service, width: geometry.size.width)
             } else {
                 dayList
@@ -160,7 +167,7 @@ struct UpcomingView: View {
                 .buttonStyle(.plain)
             }
         case .due(let task):
-            UpcomingDueRow(task: task, isBusy: model.completing.contains(task.id)) {
+            UpcomingDueRow(task: task, isBusy: model.completing.contains(task.id) || model.isOffline) {
                 Task { await model.complete(task) }
             }
         case .routine(let name):
@@ -207,6 +214,7 @@ private struct UpcomingEventRow: View {
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
                 }
+                if let note = event.assistantNote { AssistantNoteLine(note: note) }
                 HStack(spacing: ForkSpacing.s4) {
                     if event.isTentative {
                         ProdPill(text: "Not set", glyph: "questionmark.circle", tone: .neutral)
@@ -239,6 +247,7 @@ private struct UpcomingEventRow: View {
     private var accessibilityText: String {
         var parts = [timeText, event.title]
         if !event.detail.isEmpty { parts.append(event.detail) }
+        if let note = event.assistantNote { parts.append(TodayRows.assistantNoteLabel(note)) }
         if event.isTentative { parts.append("Not set") }
         parts.append(contentsOf: event.flags.map(\.rawValue))
         return parts.joined(separator: ", ")
@@ -265,6 +274,7 @@ private struct UpcomingDueRow: View {
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
                 }
+                if let note = task.assistantNote { AssistantNoteLine(note: note) }
                 if !task.flags.isEmpty {
                     HStack(spacing: ForkSpacing.s4) {
                         ForEach(task.flags, id: \.self) { flag in
@@ -330,6 +340,9 @@ struct UpcomingEventDetail: View {
                     Section("Details") {
                         Text(verbatim: event.detail)
                     }
+                }
+                if let note = event.assistantNote {
+                    Section { AssistantNoteLine(note: note) }
                 }
                 if !event.people.isEmpty {
                     Section("People") {

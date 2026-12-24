@@ -123,6 +123,8 @@ test('a workspace session gets one gateway entry; the proxy lists and runs only 
     // The overlay names only the reviewed read tool, and only its owner can read it.
     const overlay = await readFile(join(gw.dirs.base, 'state', 'overlays', 'assistant', 'omp-overlay.yml'), 'utf8');
     assert.match(overlay, /mcp__gw_mail_read_mail: allow/);
+    // And the routine runs' own note tool, so omp never asks before a note.
+    assert.match(overlay, /mcp__gw_gateway_note: allow/);
     assert.doesNotMatch(overlay, /send_mail: allow/);
     assert.equal((await stat(join(gw.dirs.base, 'state', 'overlays', 'assistant', 'omp-overlay.yml'))).mode & 0o777, 0o600);
 

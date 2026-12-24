@@ -1,4 +1,5 @@
 import Foundation
+import ACPClient
 
 /// Copy, symbols and status words shared by the tool screens (plan 6.6 to 6.8).
 /// Status is always a word and a glyph, never colour alone (D-103).
@@ -69,6 +70,7 @@ final class ToolsModel: ObservableObject {
 
     init(service: any ProductivityService) {
         self.service = service
+        ProductivityChangeHub.shared.register(self)
     }
 
     func load() async {
@@ -165,5 +167,17 @@ final class ToolsModel: ObservableObject {
             seen.append(name)
         }
         return seen
+    }
+}
+
+
+// MARK: - Gateway change notices (`_acpcode/productivity/changed`)
+
+extension ToolsModel: ProductivityChangeListener {
+    var changeServerId: String? { nil }
+    var watchedChanges: Set<GatewayProductivityChange> { [.rules] }
+
+    func productivityChanged(_ changed: Set<GatewayProductivityChange>) async {
+        await load()
     }
 }

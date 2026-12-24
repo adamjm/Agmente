@@ -107,6 +107,12 @@ func (p *Proxy) callLocal(ctx context.Context, sess *session, params json.RawMes
 		p.audit("proxy_refused", "", "")
 		return toolError(msgCapReached), nil
 	}
+	return p.runLocal(ctx, sess, t, args)
+}
+
+// runLocal runs a gateway-owned tool's handler for a live session and returns its text to the agent.
+// The caller has checked the name and the cap.
+func (p *Proxy) runLocal(ctx context.Context, sess *session, t *localTool, args json.RawMessage) (any, *rpcError) {
 	if !p.live(sess) {
 		p.audit("proxy_refused", "", "")
 		return toolError(msgNotAllowed), nil

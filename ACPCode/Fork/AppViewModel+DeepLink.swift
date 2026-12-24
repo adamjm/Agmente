@@ -11,6 +11,22 @@ extension AppViewModel {
             
             if selectedServerId != serverId { selectServer(serverId) }
             return .open(sessionId: sessionId)
+        case .productivity(let page):
+            // Only the selected gateway's workspace has these pages; it is checked, never changed here.
+            switch selectedProductivityReadiness {
+            case .available: return .productivity(page)
+            case .unavailable: return .productivityUnavailable
+            case .unknown: return .productivityPending(page)
+            }
         }
+    }
+
+    /// `gatewayInfos` is published and is set in the same step as the server's "initialize applied" flag,
+    /// so a view that watches this value sees it change when the answer arrives.
+    var selectedProductivityReadiness: ProductivityReadiness {
+        if selectedGatewayHasProductivity { return .available }
+        // No server, or a Codex server: there is no workspace to wait for.
+        guard let server = selectedServerViewModel, !server.hasAppliedInitializeResult else { return .unavailable }
+        return .unknown
     }
 }

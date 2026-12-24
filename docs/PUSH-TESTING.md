@@ -93,6 +93,10 @@ An approval says what is being approved, and the iPhone alert is shown on a pair
 
 **What is not verified.** No test in this repository runs on a watch. The watch part is Apple's behaviour and needs a paired watch and an iPhone on the owner's account. The local notification path is covered by unit tests only (`ACPCodeTests/LocalApprovalNotifierTests.swift`, with a fake notification center); the content on a watch is not checked by code.
 
+### E.4 Productivity pushes (D-149)
+
+Two events carry no session id and no content. `actions_waiting` ("N actions need approval") opens Approvals. `run_failed` ("Routine didn't run") opens Routines. A tap only navigates. After a cold launch the app waits for the gateway to answer, up to 30 s. Not tested on a device.
+
 ## Part F. Things that fail quietly
 
 - Focus modes and Do Not Disturb hide the banner but the push still arrives.

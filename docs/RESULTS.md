@@ -2414,3 +2414,13 @@ Found, not fixed (app, from reading): the composer keeps the same `clientId` aft
 - `productivity/act` errors with no upstream call carry `data.reason` `not_sent` (or `in_progress`). The app keeps such adds queued, takes a new `clientId` after a final refusal, and marks an unreadable reply "couldn't confirm" instead of resending.
 - `scripts/check.sh`: All checks passed (454 of 454 wire tests). `ACPCodeTests`, iPhone 17: 1035 XCTest (1 skipped, 0 failures), 381 Swift Testing.
 - Not verified: whether `srt` passes the lock descriptor to the sandboxed agent. A resend more than 7 days after a lost reply could add a task twice.
+
+## 2026-12-24: wave 2 (C-1 to C-4, C-7, C-9)
+
+Built by haiku agents, reviewed by sonnet agents. The docs were written by the coordinating session after the builders' usage limit; no critic reviewed them.
+
+- `scripts/check.sh`: All checks passed, wire tests 458 of 458.
+- `ACPCodeTests`, iPhone 17, parallel testing off: 1084 XCTest (1 skipped, 0 failures), 381 Swift Testing.
+- Built: `gateway_note` and its notes in the app; the changed notification and screen reload; server health; Later paging (the app does not page); offline cache and queue on Today, Upcoming and Tasks; productivity push taps.
+- Not built: `productivity/source` and `plan`, `doneAt`, messages, notes on proposals, a `today` push.
+- Not verified: any screen by eye, a device, a real MCP server or real omp run with `gateway_note`. A cold launch with the gateway unreachable shows no productivity area.

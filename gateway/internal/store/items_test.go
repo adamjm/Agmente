@@ -9,7 +9,7 @@ import (
 // dropItems takes the schema 15 and 16 tables off, for a test that rebuilds an older shape.
 func dropItems(t *testing.T, db *sql.DB) {
 	t.Helper()
-	for _, q := range []string{`DROP TABLE IF EXISTS act_claims`, `DROP TABLE IF EXISTS item_sources`, `DROP TABLE IF EXISTS items`} {
+	for _, q := range []string{`DROP TABLE IF EXISTS run_notes`, `DROP TABLE IF EXISTS act_claims`, `DROP TABLE IF EXISTS item_sources`, `DROP TABLE IF EXISTS items`} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -77,6 +77,9 @@ func TestReplaceItemsAndSources(t *testing.T) {
 func TestMigrateV15(t *testing.T) {
 	s, path := open(t)
 	ctx := context.Background()
+	if _, err := s.db.Exec(`DROP TABLE IF EXISTS run_notes`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec(`DROP TABLE act_claims`); err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +100,8 @@ func TestMigrateV15(t *testing.T) {
 	}
 	defer again.Close()
 	var version, n int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 16 {
-		t.Fatalf("schema version = %d, %v; want 16", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
+		t.Fatalf("schema version = %d, %v; want 17", version, err)
 	}
 	for _, name := range []string{"items", "item_sources"} {
 		if err := again.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil || n != 1 {

@@ -399,6 +399,9 @@ final class FlakyProductivityService: ProductivityService {
     var offline = false
     var failAddAsOffline = false
     var refuseAdd = false
+    /// Thrown by `today()` and `tasks()` when set, after the connection check.
+    var todayError: Error?
+    var tasksError: Error?
     /// Suspends the call, so two callers can overlap.
     var slowAdd = false
     var slowComplete = false
@@ -418,9 +421,17 @@ final class FlakyProductivityService: ProductivityService {
         if offline { throw ProductivityError.offline }
     }
 
-    func today() async throws -> ProdToday { try check(); return try await base.today() }
+    func today() async throws -> ProdToday {
+        try check()
+        if let todayError { throw todayError }
+        return try await base.today()
+    }
     func upcoming() async throws -> [ProdDay] { try check(); return try await base.upcoming() }
-    func tasks() async throws -> [ProdTask] { try check(); return try await base.tasks() + extraTasks }
+    func tasks() async throws -> [ProdTask] {
+        try check()
+        if let tasksError { throw tasksError }
+        return try await base.tasks() + extraTasks
+    }
     func pendingProposals() async throws -> [ProdProposal] { try check(); return try await base.pendingProposals() }
     func proposal(id: String) async throws -> ProdProposal { try check(); return try await base.proposal(id: id) }
     func approve(id: String, argsHash: String) async throws -> ProdProposal.State {

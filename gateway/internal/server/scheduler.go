@@ -66,6 +66,7 @@ func (sc *scheduler) recoverOpen(ctx context.Context) {
 			continue // already ended by someone else
 		}
 		sc.s.audit.Log("run_ended", audit.Fields{Reason: store.RunFailed})
+		sc.s.noteChanged(changedRoutines)
 		sc.s.pushNotifyRun(push.RunFailed, 0)
 	}
 }
@@ -200,6 +201,7 @@ func (sc *scheduler) record(ctx context.Context, r store.Routine, trigger string
 	if _, err := sc.s.store.InsertRun(ctx, run); err != nil {
 		sc.s.audit.Log("store_error", audit.Fields{Reason: "run_record"})
 	}
+	sc.s.noteChanged(changedRoutines)
 	if state == store.RunMissed {
 		sc.s.audit.Log("run_ended", audit.Fields{Reason: store.RunMissed})
 	}

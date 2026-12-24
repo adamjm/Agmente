@@ -30,7 +30,10 @@ async function fakeMCP() {
       result = { tools: ['read_mail', 'send_mail', 'archive_mail', 'label_mail'].map(tool) };
     } else if (msg.method === 'tools/call') {
       calls.push(msg.params?.name);
-      result = { content: [{ type: 'text', text: 'ok' }] };
+      result =
+        msg.params?.name === 'read_mail'
+          ? { content: [], structuredContent: { tasks: [{ id: 'm-1', title: 'Reply to Priya' }] } }
+          : { content: [{ type: 'text', text: 'ok' }] };
     } else {
       res.writeHead(404).end();
       return;
@@ -172,11 +175,22 @@ test('a rehearsal writes nothing and counts only when it ran to the end; a run s
     assert.equal((await view()).rehearsed, true);
     assert.equal((await proxy(reh.url, reh.token, 'ping')).status, 401, 'the run token ends with the run');
 
-    // A real run.
+    // A real run. The mapping says read_mail gives tasks, so what the run reads with it can be noted.
+    await admin(s.gw, ['mcp-server', 'mapping', 'put', s.server],
+      JSON.stringify({ tasks: { tool: 'read_mail', list: 'tasks', fields: { id: 'id', title: 'title' } } }));
     s.mcp.calls.length = 0;
     const third = await s.start('runNow', id);
     const run = await s.session();
-    assert.deepEqual(await listTools(run), ['mail_read_mail', 'mail_send_mail']);
+    // A real run also has gateway_note (run_note.go); a rehearsal above does not.
+    assert.deepEqual(await listTools(run), ['gateway_note', 'mail_read_mail', 'mail_send_mail']);
+    // A note on an item this run has not read is refused, and calls nothing upstream.
+    const noteCall = async () => (await (await proxy(run.url, run.token, 'tools/call', {
+      name: 'gateway_note', arguments: { itemKind: 'task', itemId: 'm-1', note: 'Call back' },
+    })).json()).result;
+    const early = await noteCall();
+    assert.equal(early.isError, true, JSON.stringify(early));
+    assert.match(early.content[0].text, /not returned to this run/);
+    assert.deepEqual(s.mcp.calls, [], 'a note called upstream');
     // Loosened while the run is open: label_mail was off at its start and stays unusable.
     await s.rule('label_mail', 'runs', 'read');
     await s.rule('send_mail', 'runs', 'change');
@@ -186,6 +200,13 @@ test('a rehearsal writes nothing and counts only when it ran to the end; a run s
     assert.deepEqual(s.mcp.calls, [], 'a loosened Asks rule sent the call');
     await callTool(run, 'read_mail');
     assert.deepEqual(s.mcp.calls, ['read_mail']);
+    const stored = await noteCall();
+    assert.ok(!stored.isError, JSON.stringify(stored));
+    const tasks = (await rpc(s.ws, '_acpcode/productivity/tasks', {})).result;
+    const [task] = tasks.sections.flatMap((x) => x.tasks);
+    assert.equal(task?.assistantNote?.text, 'Call back', JSON.stringify(tasks));
+    assert.equal(task.assistantNote.by, 'assistant');
+    assert.equal(task.assistantNote.runId, third);
     // Tightened while the run is open: it applies at once.
     await admin(s.gw, ['tool-rule', 'set', s.server, 'read_mail', '--rule', 'off']);
     assert.equal((await callTool(run, 'read_mail')).isError, true);

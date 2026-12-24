@@ -209,8 +209,12 @@ func (sl *upstreamSlot) Call(ctx context.Context, name string, args json.RawMess
 }
 
 // upstreamOptions are the sandbox settings for a stdio server (the same as the MCP admin command).
-func (w *workspaceMCP) upstreamOptions() upstream.Options {
-	cfg := w.s.cfg
+func (w *workspaceMCP) upstreamOptions() upstream.Options { return w.s.upstreamOptions() }
+
+// upstreamOptions is the same sandbox for any stdio server of the gateway's list (the workspace proxy
+// and the health checks).
+func (s *Server) upstreamOptions() upstream.Options {
+	cfg := s.cfg
 	deny := append([]string{}, cfg.Roots...)
 	if cfg.Productivity != nil {
 		deny = append(deny, cfg.Productivity.Workspace)
@@ -462,6 +466,8 @@ func (s *Server) workspaceAgentFiles(p store.Project) ([]string, []string, error
 	if err != nil {
 		return nil, nil, errors.New("the tool rules cannot be read")
 	}
+	// A routine run's note tool, for both runners: without it omp would ask before every note.
+	names = noteOverlayNames(names)
 	if !shell {
 		names = draftOverlayNames(names) // the routine draft's tool, for the runner without shell (routine_draft.go)
 	}

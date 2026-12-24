@@ -67,6 +67,7 @@ enum TodayRows {
         if !event.detail.isEmpty { parts.append(event.detail) }
         if event.isTentative { parts.append("not set") }
         parts.append(contentsOf: event.flags.map(flagWord))
+        if let note = event.assistantNote { parts.append(assistantNoteLabel(note)) }
         return parts.joined(separator: ", ")
     }
 
@@ -77,7 +78,16 @@ enum TodayRows {
         var parts = ["Task", task.title]
         if let due = task.due, task.note.isEmpty { parts.append("due \(ProdFormat.time(due))") }
         if !task.note.isEmpty { parts.append(task.note) }
+        if let note = task.assistantNote { parts.append(assistantNoteLabel(note)) }
         return parts.joined(separator: ", ")
+    }
+
+    /// The heading every assistant note carries, on screen and for VoiceOver.
+    static let assistantNoteHeading = "Assistant's note"
+
+    /// "Assistant's note, Bring the signed form". The text is the note as shown (hidden characters already marked).
+    static func assistantNoteLabel(_ note: ProdAssistantNote) -> String {
+        "\(assistantNoteHeading), \(note.text)"
     }
 
     static func taskDoneLabel(_ task: ProdTask) -> String {

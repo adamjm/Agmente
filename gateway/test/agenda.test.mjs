@@ -14,7 +14,7 @@ const TOOLS = ['list_events', 'list_tasks', 'create_task', 'complete_task'];
 const TODAY = new Date().toISOString().slice(0, 10);
 
 // A fake MCP server. Its calls log is served on GET /calls.
-async function fakeMCP() {
+async function fakeMCP({ manyTasks = 0 } = {}) {
   const calls = [];
   const srv = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/calls') {
@@ -35,7 +35,7 @@ async function fakeMCP() {
       result = { tools: TOOLS.map((name) => ({ name, description: `${name} does a thing`, inputSchema: { type: 'object', properties: {} } })) };
     } else if (msg.method === 'tools/call') {
       calls.push(msg.params.name);
-      result = answer(msg.params.name);
+      result = answer(msg.params.name, manyTasks);
     } else {
       res.writeHead(404).end();
       return;
@@ -51,7 +51,7 @@ async function fakeMCP() {
 }
 
 // The answers of the fake tools, with dates relative to today so the day views have something to show.
-function answer(name) {
+function answer(name, manyTasks = 0) {
   switch (name) {
     case 'list_events':
       return { structuredContent: { events: [
@@ -59,6 +59,10 @@ function answer(name) {
         { id: 'e2', summary: 'Standup', start: `${TODAY}T10:30:00Z`, end: `${TODAY}T10:45:00Z` },
       ] } };
     case 'list_tasks':
+      if (manyTasks > 0) {
+        // Tasks with no due date fall in the Later section, one page of 20 at a time.
+        return { structuredContent: { tasks: Array.from({ length: manyTasks }, (_, i) => ({ id: `t${String(i).padStart(3, '0')}`, title: `Task ${i}`, due: null, done: false })) } };
+      }
       return { structuredContent: { tasks: [{ id: 't1', title: 'Renew passport', due: TODAY, done: false }, { id: 't2', title: 'File taxes', due: null, done: false }] } };
     default:
       return { content: [{ type: 'text', text: 'done' }] };
@@ -252,3 +256,42 @@ test('refresh is refused a second time within 30 s', withGateway(async ({ gw, mc
   assert.equal(second.error.data.reason, 'too_soon');
   ws.close();
 }));
+
+test('the Later section pages by cursor, and a bad cursor is refused with -32602', async () => {
+  const mcp = await fakeMCP({ manyTasks: 45 });
+  const gw = await startGateway({}, { configFn: productivityConfig });
+  try {
+    const id = await register(gw, mcp, 'calendar', {
+      list_events: ['runs', 'read'], list_tasks: ['runs', 'read'], create_task: ['asks', 'change'], complete_task: ['asks', 'change'],
+    });
+    await admin(gw, ['mcp-server', 'mapping', 'put', id], JSON.stringify(MAPPING));
+    const { ws } = await connect(gw.url, auth());
+
+    const later = (res) => res.sections.find((s) => s.id === 'later');
+    const whole = await rpc(ws, '_acpcode/productivity/tasks', {});
+    assert.equal(whole.error, undefined, JSON.stringify(whole));
+    assert.equal(later(whole.result).tasks.length, 45, 'a client that does not page gets every task');
+    assert.equal(whole.result.nextCursor, undefined);
+
+    const pages = [];
+    for (let cursor = ''; cursor !== undefined && pages.length < 5; cursor = pages.at(-1).nextCursor) {
+      const page = await rpc(ws, '_acpcode/productivity/tasks', { cursor });
+      assert.equal(page.error, undefined, JSON.stringify(page));
+      assert.equal(later(page.result).total, 45, 'the total is not paged');
+      pages.push(page.result);
+    }
+    assert.deepEqual(pages.map((p) => later(p).tasks.length), [20, 20, 5]);
+
+    // The three pages hold every task once, in the order of the whole list.
+    assert.deepEqual(pages.flatMap((p) => later(p).tasks.map((t) => t.id)), later(whole.result).tasks.map((t) => t.id));
+
+    for (const cursor of ['-1', 'abc', '20', 20]) {
+      const bad = await rpc(ws, '_acpcode/productivity/tasks', { cursor });
+      assert.equal(bad.error?.code, -32602, `cursor ${JSON.stringify(cursor)}: ${JSON.stringify(bad)}`);
+    }
+    ws.close();
+  } finally {
+    await gw.stop();
+    await mcp.close();
+  }
+});

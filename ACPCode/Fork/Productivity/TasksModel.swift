@@ -1,4 +1,5 @@
 import Combine
+import ACPClient
 import Foundation
 
 /// Logic for the Tasks screen (docs/design/productivity-area-plan.md 6.5). `TasksView` only renders it.
@@ -48,7 +49,7 @@ final class TasksModel: ObservableObject {
     init(service: any ProductivityService, queue: PendingTaskQueue? = nil, cache: ProductivityCache? = nil,
          serverId: String? = nil, queueURL: URL? = nil, now: @escaping () -> Date = { Date() }, calendar: Calendar? = nil) {
         self.service = service
-        self.queue = queue ?? PendingTaskQueue(fileURL: queueURL)
+        self.queue = queue ?? PendingTaskQueues.shared(for: queueURL, now: now)
         self.cache = cache
         self.serverId = serverId
         self.now = now
@@ -57,6 +58,7 @@ final class TasksModel: ObservableObject {
         queueChanges = self.queue.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        ProductivityChangeHub.shared.register(self)
     }
 
     // MARK: - Derived values
@@ -126,14 +128,15 @@ final class TasksModel: ObservableObject {
 
     /// Reads tasks and pending proposals. Queued tasks are sent first, and the list is read again if any were sent.
     /// With no connection, the cached copy is shown and the screen is offline.
-    func load() async {
+    /// `flushQueue: false` reads without sending queued tasks: a change notice must never write.
+    func load(flushQueue: Bool = true) async {
         loadGeneration += 1
         let generation = loadGeneration
         do {
             var fetched = try await service.tasks()
             var fetchedProposals = try await service.pendingProposals()
             var stillOffline = false
-            if !queue.items.isEmpty {
+            if flushQueue, !queue.items.isEmpty {
                 let outcome = await queue.flush(service)
                 stillOffline = outcome.offline
                 if outcome.sent > 0 && !outcome.offline {
@@ -156,7 +159,7 @@ final class TasksModel: ObservableObject {
             proposals = fetchedProposals
             isOffline = stillOffline
             lastAnswered = now()
-            actionMessage = nil
+            if flushQueue { actionMessage = nil } // a change notice keeps what the last action said
             state = .loaded
             saveCache()
         } catch {
@@ -252,7 +255,8 @@ final class TasksModel: ObservableObject {
         if let serverId, let cached = cache?.load(serverId: serverId) {
             tasks = cached.tasks
             proposals = cached.proposals
-            lastAnswered = cached.lastAnswered
+            // Nil means this phone holds no task copy, even when another screen saved something.
+            lastAnswered = cached.tasksAt
         }
         state = .loaded
     }
@@ -265,11 +269,24 @@ final class TasksModel: ObservableObject {
         try? cache.update(serverId: serverId) { content in
             content.tasks = tasks
             content.proposals = proposals
+            content.tasksAt = lastAnswered ?? stamp
             content.lastAnswered = stamp
         }
     }
 
     private func message(for error: Error) -> String {
         (error as? ProductivityError)?.message ?? "Something went wrong. Try again."
+    }
+}
+
+
+// MARK: - Gateway change notices (`_acpcode/productivity/changed`)
+
+extension TasksModel: ProductivityChangeListener {
+    var changeServerId: String? { serverId }
+    var watchedChanges: Set<GatewayProductivityChange> { [.items, .proposals] }
+
+    func productivityChanged(_ changed: Set<GatewayProductivityChange>) async {
+        await load(flushQueue: false)
     }
 }

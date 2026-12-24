@@ -1,4 +1,5 @@
 import Combine
+import ACPClient
 import Foundation
 
 /// Logic for the Today screen (docs/design/productivity-area-plan.md, 6.1). The view only renders this.
@@ -24,50 +25,112 @@ final class TodayModel: ObservableObject {
     @Published private(set) var showsAllApprovals = false
     /// Set when an approval that was on screen expired before it was answered.
     @Published private(set) var expiredNotice: String?
+    /// The last time the gateway answered, as this phone saw it. Shown with the cached copy when offline.
+    @Published private(set) var lastAnswered: Date?
 
+    /// Tasks added while the Mac cannot be reached. Shared with Tasks for the same server (`PendingTaskQueues`).
+    let queue: PendingTaskQueue
     private let service: any ProductivityService
     private let clock: () -> Date
     private let refreshSeconds: Int
+    private let cache: ProductivityCache?
+    private let serverId: String?
+    private var queueChanges: AnyCancellable?
     /// Approvals on screen after the last load, with their expiry.
     private var shownApprovals: [String: Date] = [:]
     /// Only the newest load may set the screen; an older answer that arrives late is dropped.
     private var loadGeneration = 0
     private var completingTasks: Set<String> = []
 
-    init(service: any ProductivityService, now: @escaping () -> Date = Date.init, refreshSeconds: Int = 900) {
+    /// `cache` and `serverId` keep the last answer on the phone; without them nothing is saved.
+    init(service: any ProductivityService, now: @escaping () -> Date = Date.init, refreshSeconds: Int = 900,
+         cache: ProductivityCache? = nil, serverId: String? = nil, queue: PendingTaskQueue? = nil) {
         self.service = service
         self.clock = now
         self.refreshSeconds = refreshSeconds
+        self.cache = cache
+        self.serverId = serverId
+        self.queue = queue ?? PendingTaskQueue(now: now)
+        // The queue is shown on this screen, so its changes redraw it.
+        queueChanges = self.queue.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        ProductivityChangeHub.shared.register(self)
     }
 
     var now: Date { clock() }
 
     // MARK: Loading
 
-    /// Reads `today`. A failure keeps the cached copy and sets `errorMessage`.
-    func load() async {
+    /// Reads `today`, then sends the queued tasks. A live answer is saved on the phone. When the Mac cannot be reached,
+    /// the saved copy is shown with its age and nothing can be approved (6.4). Any other failure sets `errorMessage`.
+    func load(flushQueue: Bool = true) async {
         loadGeneration += 1
         let generation = loadGeneration
         if today == nil { loadState = .loading }
         do {
-            let fresh = try await service.today()
+            var fresh = try await service.today()
+            // A newer load may have started (a change notice, which never sends): the queue is still sent here.
+            if flushQueue, !queue.items.isEmpty {
+                let outcome = await queue.flush(service)
+                if outcome.sent > 0 && !outcome.offline {
+                    // The gateway's copy does not hold a new task until it reads the server again.
+                    await service.refresh()
+                }
+                guard generation == loadGeneration else { return }
+                if outcome.offline {
+                    show(ProductivityError.offline)
+                    useCopy()
+                    return
+                }
+                if outcome.sent > 0 {
+                    fresh = try await service.today()
+                }
+            }
             guard generation == loadGeneration else { return }
             let expired = await aShownApprovalExpired(in: fresh)
             guard generation == loadGeneration else { return }
             if expired { expiredNotice = "Expired. Nothing was sent." }
             today = fresh
+            lastAnswered = now
             shownApprovals = Dictionary(approvals.map { ($0.id, $0.expires) }, uniquingKeysWith: { first, _ in first })
             errorMessage = nil
             isOffline = false
             loadState = .loaded
+            saveCache(fresh)
         } catch is CancellationError {
             if generation == loadGeneration, today == nil { loadState = .idle }
         } catch {
             guard generation == loadGeneration else { return }
             show(error)
-            loadState = today == nil ? .idle : .loaded
+            if isOffline {
+                useCopy()
+            } else {
+                loadState = today == nil ? .idle : .loaded
+            }
         }
     }
+
+    /// Offline: fills an empty screen from the saved copy. A copy already on screen is kept.
+    private func useCopy() {
+        if let serverId, let cached = cache?.load(serverId: serverId) {
+            if today == nil { today = cached.today }
+            if lastAnswered == nil { lastAnswered = cached.lastAnswered }
+        }
+        loadState = today == nil ? .idle : .loaded
+    }
+
+    private func saveCache(_ fresh: ProdToday) {
+        guard let cache, let serverId else { return }
+        let stamp = now
+        try? cache.update(serverId: serverId) { content in
+            content.today = fresh
+            content.lastAnswered = stamp
+        }
+    }
+
+    /// Approvals cannot be answered from the phone while the Mac cannot be reached (6.4, D-009).
+    var canApprove: Bool { !isOffline }
 
     /// Pull to refresh: the gateway reads its servers, then the screen is read.
     func refresh() async {
@@ -91,6 +154,11 @@ final class TodayModel: ObservableObject {
 
     /// Called on a timer while the screen is shown, so expiry and staleness follow the clock.
     func tick() async {
+        // Offline, each tick tries the Mac again: a queued task is sent as soon as it answers.
+        if isOffline {
+            await load()
+            return
+        }
         let current = now
         if shownApprovals.values.contains(where: { $0 <= current }) {
             await load()
@@ -99,9 +167,10 @@ final class TodayModel: ObservableObject {
         }
     }
 
+    /// Only a connection failure is "offline". A refusal, or a service the Mac could not reach, is shown as its own text.
     private func show(_ error: any Error) {
-        errorMessage = (error as? ProductivityError)?.message ?? "Something went wrong. Try again."
-        isOffline = (error as? ProductivityError) == .offline
+        isOffline = productivityIsConnectionError(error)
+        errorMessage = isOffline ? nil : (error as? ProductivityError)?.message ?? "Something went wrong. Try again."
     }
 
     func showAllApprovals() {
@@ -205,5 +274,17 @@ enum TodayDayItem: Equatable, Identifiable {
         case .event(let e): return e.start
         case .task(let t): return t.due ?? .distantFuture
         }
+    }
+}
+
+
+// MARK: - Gateway change notices (`_acpcode/productivity/changed`)
+
+extension TodayModel: ProductivityChangeListener {
+    var changeServerId: String? { serverId }
+    var watchedChanges: Set<GatewayProductivityChange> { [.items, .proposals] }
+
+    func productivityChanged(_ changed: Set<GatewayProductivityChange>) async {
+        await load(flushQueue: false)
     }
 }

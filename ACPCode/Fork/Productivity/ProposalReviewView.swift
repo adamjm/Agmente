@@ -17,6 +17,7 @@ struct ProposalReviewView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ForkColor.page)
             .navigationBarTitleDisplayMode(.inline)
+            .holdsProductivityReloads()
             .task { await model.load() }
             .task(id: model.proposal?.argsHash) {
                 settling = true

@@ -143,8 +143,14 @@ func (s *Server) runSessionMCP(a *projectAgent, l *runLaunch, params *jsonv.Valu
 		mode = toolrules.ModeRehearsal
 	}
 	s.launches.setKey(l, key)
+	if !l.rehearsal {
+		l.run.Reads = &runReads{}
+	}
 	s.runs.set(key, l.run)
-	token := s.wsMCP.mintRun(a, key, l.serverIDs, mode, l.run.Narrow, l.run.MaxActions)
+	token := s.wsMCP.mintRun(a, key, l.serverIDs, mode, l.run.Narrow, l.run.MaxActions, l.run.Reads)
+	if !l.rehearsal {
+		s.attachNoteTool(key, l.run) // a rehearsal keeps no notes (run_note.go)
+	}
 	a.wsKey = key
 	params.Set("mcpServers", gatewayEntry(s.wsMCP.url, token))
 	return nil, false
@@ -160,8 +166,11 @@ func (w *workspaceMCP) mintMode(a *projectAgent, key string, ids []string, mode 
 }
 
 // mintRun is mint for a routine run or rehearsal (proxy.MintRun).
-func (w *workspaceMCP) mintRun(a *projectAgent, key string, ids []string, mode toolrules.Mode, narrow map[string]string, maxWrites int) string {
+func (w *workspaceMCP) mintRun(a *projectAgent, key string, ids []string, mode toolrules.Mode, narrow map[string]string, maxWrites int, reads *runReads) string {
 	servers, _ := w.servers(ids)
+	if reads != nil {
+		w.s.recordReads(servers, reads)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.owners[key] = a
@@ -273,6 +282,7 @@ func (s *Server) startRunSlot(ctx context.Context, routineID, trigger, slot stri
 	if !inserted {
 		return "", runRefused("this slot already has a run", "slot_taken")
 	}
+	s.noteChanged(changedRoutines)
 	s.audit.Log("run_started", audit.Fields{Reason: trigger})
 	plan := runPlan{
 		runID: runID, routineID: routineID, version: routine.CurrentVersion, rehearsal: rehearsal,
@@ -469,6 +479,7 @@ func (s *Server) finishRun(ctx context.Context, p runPlan, state, code string) {
 		return
 	}
 	s.audit.Log("run_ended", audit.Fields{Reason: state})
+	s.noteChanged(changedRoutines)
 	if p.rehearsal {
 		if state == store.RunDone {
 			if err := s.store.MarkRehearsed(ctx, p.routineID, p.version, now); err != nil {

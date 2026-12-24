@@ -137,7 +137,7 @@ func sortEvents(ev []Event) {
 }
 
 func sortTasks(tk []Task) {
-	sort.SliceStable(tk, func(i, j int) bool { return lessTask(tk[i].Task, tk[j].Task) })
+	sort.SliceStable(tk, func(i, j int) bool { return before(tk[i], tk[j]) })
 }
 
 // Today returns the date (YYYY-MM-DD in cfg.Location), the events that overlap today, and the open

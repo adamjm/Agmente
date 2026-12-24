@@ -231,6 +231,13 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         return home
     }()
     private var gatewayHomeChanges: AnyCancellable?
+    /// Refreshes the approvals inbox when the gateway says proposals changed. Held here, because the hub keeps
+    /// listeners only weakly.
+    lazy var productivityApprovalsListener: ProductivityApprovalsListener = {
+        let listener = ProductivityApprovalsListener(app: self)
+        ProductivityChangeHub.shared.register(listener)
+        return listener
+    }()
     /// The gateway session actions: stop, the stalled notice, recovery of a session the gateway does not know,
     /// and the phone-only check (D-106). Their changes are forwarded so the root view shows their prompts.
     lazy var gatewaySessionActions: GatewaySessionActions = {
@@ -2572,6 +2579,10 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             }
             if notification.method == GatewayGitChanged.method {
                 gitStore.handleChanged(notification.params)
+                return
+            }
+            if notification.method == GatewayProductivityChange.method {
+                handleGatewayProductivityChanged(notification.params) // the screens read again; never logged
                 return
             }
             if notification.method == GatewayProjectState.method {

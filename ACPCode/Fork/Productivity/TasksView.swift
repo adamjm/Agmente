@@ -101,12 +101,18 @@ struct TasksView: View {
         if !model.pendingTaskProposals.isEmpty {
             Section {
                 ForEach(Array(model.pendingTaskProposals.enumerated()), id: \.element.id) { index, proposal in
-                    NavigationLink {
-                        ProposalReviewView(service: service, proposalId: proposal.id)
-                    } label: {
+                    if model.isOffline {
+                        // Read only while the Mac cannot be reached: nothing can be approved from here (6.4).
                         proposalRow(proposal)
+                            .forkCardRow(ForkCardPosition(index: index, count: model.pendingTaskProposals.count))
+                    } else {
+                        NavigationLink {
+                            ProposalReviewView(service: service, proposalId: proposal.id)
+                        } label: {
+                            proposalRow(proposal)
+                        }
+                        .forkCardRow(ForkCardPosition(index: index, count: model.pendingTaskProposals.count))
                     }
-                    .forkCardRow(ForkCardPosition(index: index, count: model.pendingTaskProposals.count))
                 }
             } header: {
                 ProdSectionHeader(title: "Needs approval")
@@ -198,6 +204,7 @@ struct TasksView: View {
                 Text(verbatim: model.detail(for: task))
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                if let note = task.assistantNote { AssistantNoteLine(note: note) }
             }
         }
     }

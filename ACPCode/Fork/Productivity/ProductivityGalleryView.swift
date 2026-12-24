@@ -40,7 +40,7 @@ struct ProductivityGalleryView: View {
         case .tasks: TasksView(service: service)
         case .asleep:
             AsleepTodayView(lastAnswered: Date().addingTimeInterval(-32_400), cached: nil,
-                            queue: PendingTaskQueue(), retry: {})
+                            queue: PendingTaskQueue(), retry: {}).navigationTitle("Today")
         case .tools: ToolsView(service: service, gate: gate)
         case .rules: ToolRulesView(service: service, serverId: "mail", gate: gate)
         case .session: NewAssistantSessionView(service: service, onStart: { _ in })

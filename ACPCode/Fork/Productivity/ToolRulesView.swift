@@ -68,6 +68,7 @@ struct ToolRulesView: View {
             .forkCardList()
         )
         .navigationTitle(model.serverName)
+        .holdsProductivityReloads()
         .navigationBarBackButtonHidden(model.hasUnsavedChanges)
         .toolbar {
             if model.hasUnsavedChanges {

@@ -194,7 +194,7 @@ func TestActAddPicksAServerThatMayAdd(t *testing.T) {
 func TestViewsHideRecordsOfAMappingThatIsGone(t *testing.T) {
 	f := newAgendaFixture(t)
 	f.seedCache(t)
-	res, rerr := f.s.agendaTasks(context.Background())
+	res, rerr := f.s.agendaTasks(context.Background(), nil)
 	raw, _ := json.Marshal(res)
 	if rerr != nil || strings.Contains(string(raw), "Renew passport") {
 		t.Fatalf("tasks = %s, %+v; a server with no mapping has no records", raw, rerr)

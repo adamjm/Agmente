@@ -1,4 +1,5 @@
 import Foundation
+import ACPClient
 
 /// Logic for the Routines screen (plan 6.13). The view only renders this.
 @MainActor
@@ -31,6 +32,7 @@ final class RoutinesModel: ObservableObject {
     init(service: any ProductivityService, gate: any ProductivityGate = BiometricProductivityGate()) {
         self.service = service
         self.gate = gate
+        ProductivityChangeHub.shared.register(self)
     }
 
     /// Switches are usable only with a connection and while that routine has no change in flight.
@@ -67,7 +69,8 @@ final class RoutinesModel: ObservableObject {
         }
     }
 
-    func load() async {
+    /// `keepingNotice` leaves the text of the last failed action on screen: a change notice is not a new action.
+    func load(keepingNotice: Bool = false) async {
         generation += 1
         let mine = generation
         do {
@@ -75,7 +78,7 @@ final class RoutinesModel: ObservableObject {
             guard mine == generation else { return }
             routines = list
             isOffline = false
-            notice = nil
+            if !keepingNotice { notice = nil }
             state = list.isEmpty ? .empty : .loaded
         } catch {
             guard mine == generation, !(error is CancellationError) else { return }
@@ -170,5 +173,17 @@ final class RoutinesModel: ObservableObject {
             return
         }
         notice = text
+    }
+}
+
+
+// MARK: - Gateway change notices (`_acpcode/productivity/changed`)
+
+extension RoutinesModel: ProductivityChangeListener {
+    var changeServerId: String? { nil }
+    var watchedChanges: Set<GatewayProductivityChange> { [.routines] }
+
+    func productivityChanged(_ changed: Set<GatewayProductivityChange>) async {
+        await load(keepingNotice: true)
     }
 }

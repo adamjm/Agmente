@@ -111,7 +111,18 @@ func (s *Server) serveRoutines(ctx context.Context, who audit.Who, method string
 	if rerr != nil {
 		return nil, rerr, true
 	}
+	if routineWriteMethods[method] {
+		s.noteChanged(changedRoutines) // saved, enabled, deleted or started: the app reads again
+	}
 	return result, nil, true
+}
+
+// routineWriteMethods are the routine methods that change what the app shows (the changed notice). A
+// read must never be listed: the app reads again on a notice, so it would repeat without end.
+// (_acpcode/routines/run reads one run; a model draft is announced when it is saved, draftCall.)
+var routineWriteMethods = map[string]bool{
+	"_acpcode/routines/save": true, "_acpcode/routines/setEnabled": true, "_acpcode/routines/delete": true,
+	"_acpcode/routines/rehearse": true, "_acpcode/routines/runNow": true, "_acpcode/routines/draft": true,
 }
 
 // routineView is one routine as the app shows it. Files are not here; get returns them.

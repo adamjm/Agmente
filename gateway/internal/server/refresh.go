@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -61,6 +62,7 @@ type refresher struct {
 	resolve  func(ctx context.Context, serverID string) (proposalUpstream, bool)
 	mappings func(ctx context.Context) (map[string]mapping.Mapping, error)
 	name     func(serverID string) string
+	changed  func() // the cached items or a source's state changed; nil in tests
 
 	ctx context.Context // ends at shutdown; nil in tests
 	wg  sync.WaitGroup  // reads and acts in progress
@@ -269,8 +271,12 @@ func (r *refresher) refreshServer(ctx context.Context, id string, m mapping.Mapp
 		if ctx.Err() != nil {
 			return // shutdown, not the server's failure
 		}
+		prev, perr := r.st.ItemSourceOf(ctx, id, k.kind)
 		if err := r.st.MarkItemSourceFailed(ctx, id, k.kind, checked, code); err != nil {
 			r.audit.Log("store_error", audit.Fields{Reason: "items_source"})
+		} else if perr == nil && (prev == nil || prev.OK || prev.ErrorCode != code) {
+			// Only a new failure is news: the app reads again on it, and a repeat would loop.
+			r.noteChanged()
 		}
 		r.audit.Log("productivity_refresh", audit.Fields{Reason: id + " " + k.source + " " + code})
 	}
@@ -330,12 +336,52 @@ func (r *refresher) refreshServer(ctx context.Context, id string, m mapping.Mapp
 			continue
 		}
 		src := store.ItemSource{ServerID: id, Kind: k.kind, FetchedAt: checked, Checked: checked, Truncated: truncated}
+		same := r.sameAsCached(ctx, src, items)
 		if err := r.st.ReplaceItems(ctx, src, items); err != nil {
 			fail(k, srcStore)
 			continue
 		}
+		if !same {
+			r.noteChanged()
+		}
 		r.audit.Log("productivity_refresh", audit.Fields{Reason: fmt.Sprintf("%s %s ok %d", id, k.source, len(items))})
 	}
+}
+
+func (r *refresher) noteChanged() {
+	if r.changed != nil {
+		r.changed()
+	}
+}
+
+// sameAsCached reports whether a read brought nothing new: the source was fine before, with the same
+// truncation, and the records are the ones cached. The read's time alone is not a change. When the
+// cache cannot be read it answers true, so a broken store does not make the app read without end.
+func (r *refresher) sameAsCached(ctx context.Context, src store.ItemSource, items []store.Item) bool {
+	prev, err := r.st.ItemSourceOf(ctx, src.ServerID, src.Kind)
+	if err != nil {
+		return true
+	}
+	if prev == nil || !prev.OK || prev.Truncated != src.Truncated {
+		return false
+	}
+	rows, err := r.st.ListItems(ctx, src.Kind)
+	if err != nil {
+		return true
+	}
+	cached := map[string]string{}
+	for _, row := range rows {
+		if row.ServerID == src.ServerID {
+			cached[row.ItemID] = row.Data
+		}
+	}
+	fresh := map[string]string{}
+	for _, it := range items {
+		if _, seen := fresh[it.ItemID]; !seen { // the store keeps the first of a repeated id
+			fresh[it.ItemID] = it.Data
+		}
+	}
+	return maps.Equal(cached, fresh)
 }
 
 // readErrorWord turns a mapping error into the fixed word the source records.

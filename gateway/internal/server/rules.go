@@ -197,6 +197,7 @@ type routineRef struct {
 
 // rulesList answers _acpcode/mcp/rules/list: every server of the list, with its rule counts.
 func (s *Server) rulesList(ctx context.Context) (any, *rpcError) {
+	s.wakeHealth() // a server added since the last check is checked now (source_health.go)
 	entries, err := s.library().Entries()
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the MCP server list"}
@@ -370,6 +371,7 @@ func (s *Server) rulesSet(ctx context.Context, who audit.Who, method string, par
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot save the tool rules"}
 	}
 	s.audit.Log("rules_changed", with(who, audit.Fields{Method: method, Reason: fmt.Sprintf("tools=%d", len(changes))}))
+	s.noteChanged(changedRules)
 	return map[string]any{"revision": next}, nil
 }
 

@@ -96,6 +96,7 @@ func (s *Store) DeleteRoutine(ctx context.Context, id string) error {
 		return fmt.Errorf("delete routine: %w", err)
 	}
 	for _, q := range []string{
+		`DELETE FROM run_notes WHERE routine_id = ?`,
 		`DELETE FROM routine_runs WHERE routine_id = ?`,
 		`DELETE FROM routine_versions WHERE routine_id = ?`,
 		`DELETE FROM routines WHERE id = ?`,

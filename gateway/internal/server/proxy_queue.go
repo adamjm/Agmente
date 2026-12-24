@@ -90,6 +90,7 @@ func (s *Server) queueRunCall(ctx context.Context, c proxy.Call, rehearsal bool)
 	if err := s.store.InsertProposal(ctx, store.StoredProposal{Proposal: p}); err != nil {
 		return "", err
 	}
+	s.noteChanged(changedProposals)
 
 	event, msg := "proposal_stored", msgProposalStored
 	if rehearsal {

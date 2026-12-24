@@ -53,6 +53,14 @@ type proposalExecutor struct {
 	timeout time.Duration
 	wait    time.Duration // how long approve waits before it answers; 0 waits for every item
 	resolve func(ctx context.Context, serverID string) (proposalUpstream, bool)
+	changed func(what string) // tells the app's sockets a kind changed; nil in tests and the sweep's no-op
+}
+
+// note tells the sockets that read the proposals that they changed.
+func (e *proposalExecutor) note() {
+	if e.changed != nil {
+		e.changed(changedProposals)
+	}
 }
 
 // itemResult is one entry of an approve or discard answer. Reason is set when nothing ran.
@@ -66,7 +74,7 @@ type itemResult struct {
 func (s *Server) proposalExecutor(who audit.Who) *proposalExecutor {
 	return &proposalExecutor{
 		st: s.store, audit: s.audit, who: who, by: decider(who), now: time.Now, timeout: proposalCallTimeout,
-		wait: proposalApproveWait, resolve: s.resolveProposalUpstream,
+		wait: proposalApproveWait, resolve: s.resolveProposalUpstream, changed: s.noteChanged,
 	}
 }
 
@@ -223,6 +231,9 @@ func (e *proposalExecutor) approveOne(ctx context.Context, it approveItem) itemR
 	if err != nil {
 		return itemResult{ID: p.ID, State: string(p.State), Reason: "store_error"}
 	}
+	if claimed {
+		e.note()
+	}
 	if !claimed {
 		// Another decision or a change came first. Say which, from the row as it is now.
 		cur, err := e.st.GetProposal(ctx, p.ID)
@@ -251,6 +262,7 @@ func (e *proposalExecutor) approveOne(ctx context.Context, it approveItem) itemR
 		return itemResult{ID: p.ID, State: string(proposals.Executing), Reason: "store_error"}
 	}
 	e.logProposal("proposal_"+string(to), *p, code)
+	e.note()
 	return itemResult{ID: p.ID, State: string(to)}
 }
 
@@ -329,6 +341,7 @@ func (e *proposalExecutor) discard(ctx context.Context, ids []string) []itemResu
 		switch {
 		case err == nil:
 			e.audit.Log("proposal_discarded", with(e.who, audit.Fields{Reason: id}))
+			e.note()
 			out = append(out, itemResult{ID: id, State: string(proposals.Discarded)})
 		case errors.Is(err, proposals.ErrIllegalTransition):
 			cur, rerr := e.st.GetProposal(ctx, id)
@@ -380,6 +393,7 @@ func (e *proposalExecutor) edit(ctx context.Context, id, hash string, args json.
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot save the proposal"}
 	}
 	e.audit.Log("proposal_edited", with(e.who, audit.Fields{Reason: id + " revision " + strconv.Itoa(next.Revision)}))
+	e.note()
 	return &next, nil
 }
 
@@ -414,6 +428,7 @@ func (e *proposalExecutor) expireProposals(ctx context.Context) error {
 	}
 	if n > 0 {
 		e.audit.Log("proposals_expired", audit.Fields{Reason: strconv.Itoa(n)})
+		e.note()
 	}
 	return nil
 }
@@ -435,7 +450,7 @@ func (e *proposalExecutor) sweep(ctx context.Context, retention time.Duration) {
 // then runs every minute until shutdown. Without a productivity block no row exists, so this does
 // nothing in practice; a store error is audited and the gateway goes on.
 func (s *Server) startProposalSweep() {
-	e := &proposalExecutor{st: s.store, audit: s.audit, by: "sweep", now: time.Now, timeout: proposalCallTimeout}
+	e := &proposalExecutor{st: s.store, audit: s.audit, by: "sweep", now: time.Now, timeout: proposalCallTimeout, changed: s.noteChanged}
 	var retention time.Duration
 	if pc := s.cfg.Productivity; pc != nil {
 		retention = time.Duration(pc.ProposalRetentionDays) * 24 * time.Hour

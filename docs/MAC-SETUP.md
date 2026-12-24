@@ -596,6 +596,10 @@ This section adds Claude Code as a second runner, next to Bob, under the `srt` r
 
 **Two runners in one project.** The same project can have a Bob session and a Claude Code session running at once, each with its own agent. They then share one project folder, and two agents may edit the same file. When you start the second session, tick **Separate worktree**. The gateway makes a sibling folder on its own branch (`acpcode/<runner>/<8 hex>`) and the session works there. Worktrees are available under the `srt` runner only. The gateway never merges the branch: merge it yourself, for example with `git merge` in the original project folder, when you are content with the work.
 
+## Productivity: state shown for a server
+
+The gateway checks each server at start and every 5 minutes with `initialize` and `tools/list`. It calls no tool. A server marked `sandbox: "none"` is not checked and reads `unknown`. A server that allows only one instance may read `offline` while a session uses it (verify).
+
 ## 16. Read-only documentation servers (outstanding task S-6)
 
 Some public MCP servers only search or read documentation. This section shows how to add one, give one tool a Runs rule, and what leaves the Mac when it is used. The list of servers and what their `tools/list` showed is in `docs/design/outstanding-tasks.md` section 1.

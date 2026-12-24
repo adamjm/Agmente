@@ -37,6 +37,14 @@ struct ProdProposal: Identifiable, Equatable {
     var blockReason: String? = nil
 }
 
+/// A note the assistant wrote about an event or task. Plain text only: it is model output that mail can influence,
+/// so its hidden characters are already marked when it reaches the screen (`GatewayAgendaMapping`).
+struct ProdAssistantNote: Equatable {
+    var text: String
+    /// When the run wrote it. Nil when the gateway did not send a valid time.
+    var created: Date?
+}
+
 struct ProdEvent: Identifiable, Equatable {
     var id: String
     var title: String
@@ -48,6 +56,7 @@ struct ProdEvent: Identifiable, Equatable {
     var flags: [ProdFlag] = []
     var isTentative = false
     var proposalId: String?
+    var assistantNote: ProdAssistantNote? = nil
 }
 
 enum ProdFlag: String, Equatable {
@@ -71,6 +80,7 @@ struct ProdTask: Identifiable, Equatable {
     var canComplete = true
     /// Done, but the gateway did not say when. `doneAt` then only marks it as done and is not shown.
     var doneTimeUnknown = false
+    var assistantNote: ProdAssistantNote? = nil
 }
 
 struct ProdDay: Identifiable, Equatable {

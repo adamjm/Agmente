@@ -1,4 +1,5 @@
 import Foundation
+import ACPClient
 
 // Upcoming screen logic (docs/design/productivity-area-plan.md, section 6.2).
 // Text from mail, calendar or the model is shown as plain text by the view (Text(verbatim:)).
@@ -136,7 +137,14 @@ final class UpcomingModel: ObservableObject {
     /// The timed event whose detail sheet is open.
     @Published var detailEvent: ProdEvent?
 
+    /// True when the last read could not reach the Mac: the days are a copy and nothing can be done from here (6.4).
+    @Published private(set) var isOffline = false
+    /// When the days on screen were read.
+    @Published private(set) var lastAnswered: Date?
+
     private let service: any ProductivityService
+    private let cache: ProductivityCache?
+    private let serverId: String?
     private let fixedCalendar: Calendar?
     /// Read each time: the gateway's zone is only known after the first answer.
     private var calendar: Calendar { fixedCalendar ?? ProdFormat.calendar }
@@ -145,11 +153,15 @@ final class UpcomingModel: ObservableObject {
     private var generation = 0
 
     init(service: any ProductivityService, calendar: Calendar? = nil,
-         now: @escaping () -> Date = Date.init, refreshSeconds: Int = 900) {
+         now: @escaping () -> Date = Date.init, refreshSeconds: Int = 900,
+         cache: ProductivityCache? = nil, serverId: String? = nil) {
         self.service = service
+        self.cache = cache
+        self.serverId = serverId
         self.fixedCalendar = calendar
         self.clock = now
         self.refreshSeconds = refreshSeconds
+        ProductivityChangeHub.shared.register(self)
     }
 
     /// Older than 2 x the refresh interval (plan, common rules).
@@ -191,13 +203,18 @@ final class UpcomingModel: ObservableObject {
             days = fresh
             phase = .loaded
             reloadError = nil
+            isOffline = false
+            lastAnswered = clock()
+            saveCache(fresh)
             if let selectedDay, !fresh.contains(where: { $0.date == selectedDay }) {
                 self.selectedDay = nil
             }
         } catch is CancellationError {
             return
         } catch {
-            guard current == generation else { return }
+            guard current == generation, !Task.isCancelled else { return }
+            isOffline = productivityIsConnectionError(error)
+            if isOffline, useCopy() { return }
             if phase == .loaded {
                 reloadError = UpcomingLogic.message(for: error)
             } else {
@@ -211,6 +228,29 @@ final class UpcomingModel: ObservableObject {
         configured = status.configured
         sourceErrors = status.errors
         canAddTask = status.canAddTask
+    }
+
+    /// Offline with nothing read yet: shows the saved days that are still ahead. False when there is no copy.
+    private func useCopy() -> Bool {
+        guard lastAnswered == nil, let serverId, let copy = cache?.load(serverId: serverId), let at = copy.upcomingAt
+        else { return false }
+        let today = calendar.startOfDay(for: clock())
+        days = copy.upcoming.filter { calendar.startOfDay(for: $0.date) > today }
+        lastAnswered = at
+        checkedAt = nil
+        reloadError = nil
+        phase = .loaded
+        return true
+    }
+
+    private func saveCache(_ fresh: [ProdDay]) {
+        guard let cache, let serverId else { return }
+        let stamp = clock()
+        try? cache.update(serverId: serverId) { content in
+            content.upcoming = fresh
+            content.upcomingAt = stamp
+            content.lastAnswered = stamp
+        }
     }
 
     /// Pull to refresh: the gateway reads its servers, then the days are read.
@@ -243,12 +283,12 @@ final class UpcomingModel: ObservableObject {
 
     /// A tentative event opens its proposal. Any other event has no link.
     func proposalId(for event: ProdEvent) -> String? {
-        event.isTentative ? event.proposalId : nil
+        event.isTentative && !isOffline ? event.proposalId : nil
     }
 
     /// Marks a due task done, then reads the days again so it drops out of its day.
     func complete(_ task: ProdTask) async {
-        guard task.canComplete, !completing.contains(task.id) else { return }
+        guard !isOffline, task.canComplete, !completing.contains(task.id) else { return }
         completing.insert(task.id)
         defer { completing.remove(task.id) }
         actionError = nil
@@ -258,5 +298,17 @@ final class UpcomingModel: ObservableObject {
         } catch {
             actionError = UpcomingLogic.message(for: error)
         }
+    }
+}
+
+
+// MARK: - Gateway change notices (`_acpcode/productivity/changed`)
+
+extension UpcomingModel: ProductivityChangeListener {
+    var changeServerId: String? { serverId }
+    var watchedChanges: Set<GatewayProductivityChange> { [.items] }
+
+    func productivityChanged(_ changed: Set<GatewayProductivityChange>) async {
+        await load()
     }
 }

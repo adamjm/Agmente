@@ -56,8 +56,24 @@ enum GatewayAgendaMapping {
             detail: value.location ?? "",
             people: value.people,
             isAllDay: value.allDay,
-            flags: value.flags.compactMap(flag)
+            flags: value.flags.compactMap(flag),
+            assistantNote: note(value.assistantNote)
         )
+    }
+
+    /// The longest note shown. The gateway keeps 200 characters; markers for hidden characters can lengthen it.
+    static let noteLimit = 400
+
+    /// The assistant's note as the screen shows it: one paragraph (so it cannot fake further lines of the screen),
+    /// hidden characters marked the way the proposal review marks them, cut at `noteLimit`, and the time written.
+    static func note(_ value: GatewayAssistantNote?) -> ProdAssistantNote? {
+        guard let value else { return nil }
+        let line = value.text.split { $0 == " " || $0 == "\n" || $0 == "\r" || $0 == "\t" || $0 == "\r\n" }
+            .joined(separator: " ")
+        var text = ProposalReviewModel.visible(line)
+        guard !text.isEmpty else { return nil }
+        if text.count > noteLimit { text = String(text.prefix(noteLimit)) + "…" }
+        return ProdAssistantNote(text: text, created: value.created.flatMap { GatewayProductivityService.date($0) })
     }
 
     static func task(_ value: GatewayAgendaTask, section: ProdTask.Section, zone: TimeZone, now: Date) -> ProdTask {
@@ -75,7 +91,8 @@ enum GatewayAgendaMapping {
             section: section,
             flags: value.flags.compactMap(flag),
             canComplete: value.canComplete,
-            doneTimeUnknown: value.done && sent == nil
+            doneTimeUnknown: value.done && sent == nil,
+            assistantNote: note(value.assistantNote)
         )
     }
 

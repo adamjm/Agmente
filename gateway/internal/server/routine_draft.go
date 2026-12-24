@@ -560,6 +560,7 @@ func (s *Server) draftCall(d *draftState, args json.RawMessage) (string, error) 
 		return "", errors.New(rerr.Message)
 	}
 	d.state, d.routineID = draftDone, view.ID
+	s.noteChanged(changedRoutines) // takes only the notifier's lock
 	if d.key != "" && s.wsMCP != nil {
 		s.wsMCP.revokeKey(d.key) // a saved draft takes no more calls: its token ends now, not when the turn does
 	}

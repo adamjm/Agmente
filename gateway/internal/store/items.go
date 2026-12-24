@@ -67,6 +67,13 @@ func (s *Store) ReplaceItems(ctx context.Context, src ItemSource, items []Item) 
 			return err
 		}
 	}
+	// A note whose item this read no longer returns goes with the item (run_notes.go).
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM run_notes WHERE server_id = ? AND item_kind = ? AND item_id NOT IN
+		   (SELECT item_id FROM items WHERE server_id = ? AND kind = ?)`,
+		src.ServerID, src.Kind, src.ServerID, src.Kind); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO item_sources (server_id, kind, fetched_at, checked, ok, error_code, truncated) VALUES (?, ?, ?, ?, 1, '', ?)
 		 ON CONFLICT (server_id, kind) DO UPDATE SET fetched_at = excluded.fetched_at, checked = excluded.checked,

@@ -174,6 +174,18 @@ Each runner entry may carry `secretsFile`, `allowedDomains` and `allowRead` (D-1
 - **Claude Code runner.** `claude-agent-acp` runs the `claude` CLI. Its file holds `ANTHROPIC_AUTH_TOKEN` (the secret), and the non-secret `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` and `CLAUDE_CODE_EXECUTABLE`. Under srt it may reach only `model-gateway.example.com`.
 - **Bob next to it.** Bob's key and hosts stay in Bob's entry. A runner does not see another runner's secrets file or hosts.
 
+### 2.11 Productivity area (phases 10 to 15, in part)
+
+- **Workspace and proxy.** A workspace session runs `omp` under `srt` and gets one MCP server, the gateway proxy, with a per-session token on loopback. The proxy applies each tool's rule. Upstream URLs and secrets stay in the gateway (D-139, D-140).
+- **Proposals.** An `asks` call is held in a live session, or stored in a run and executed at most once after approval of its hash (D-141).
+- **Routines.** The gateway schedules runs and keeps versioned definitions in the state folder (D-143, D-144). A run can attach short notes, with the gateway tool `gateway_note`, to events and tasks it read itself.
+- **Agenda.** Mapped `read` tools that are `runs` fill a cache in `gateway.db`. `today`, `upcoming` and `tasks` are built from it without a model (D-145, D-155).
+- **Change notice and health.** Sockets that read a productivity method get `_acpcode/productivity/changed {what}`, with no content. Server health is checked with `initialize` and `tools/list` only. `sandbox: "none"` servers are not checked.
+- **Retention.** A sweep removes old run sessions and the items of unmapped servers (D-157).
+- **App.** When the gateway cannot be reached, the app shows its protected copy with its age and offers no approval. New tasks wait in a queue. After a cold launch with no connection the area is not shown (open).
+
+Trust: results from upstream tools and notes written by a model are untrusted text. The app shows a note as plain text, marked as the assistant's.
+
 ## 3. Trust boundaries
 
 1. Internet to Caddy: only clients with a certificate from your client CA pass.

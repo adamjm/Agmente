@@ -53,6 +53,51 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(DeepLink.parse(url), .session(serverId: server, sessionId: "abc"), "extra parts are ignored, never acted on")
     }
 
+    func testProductivityLinksParseOnlyTheTwoPages() {
+        XCTAssertEqual(DeepLink.parse(URL(string: "acpcode://productivity/approvals")!), .productivity(.approvals))
+        XCTAssertEqual(DeepLink.parse(URL(string: "acpcode://productivity/routines")!), .productivity(.routines))
+        for page in DeepLink.ProductivityLink.allCases {
+            let link = DeepLink.productivity(page)
+            XCTAssertEqual(DeepLink.parse(link.url), link)
+        }
+    }
+
+    func testProductivityLinksAreRefusedUnlessTheyNameAKnownPage() {
+        let refused = [
+            "acpcode://productivity",                   // no page
+            "acpcode://productivity/",                  // empty page
+            "acpcode://productivity/Approvals",         // case-sensitive page name
+            "acpcode://productivity/today",             // not a link target
+            "acpcode://productivity/send",              // no action is ever named
+            "acpcode://productivity/approvals/extra",   // extra part
+            "acpcode://user@productivity/approvals",    // userinfo
+            "acpcode://productivity:8080/approvals",    // a port
+            "acpcode://session/approvals",              // wrong host for a page
+        ]
+        for text in refused {
+            guard let url = URL(string: text) else { continue }
+            XCTAssertNil(DeepLink.parse(url), text)
+        }
+    }
+
+    func testARunPushOpensItsPageAndNamesNoSession() {
+        // The gateway's own payloads (push.BuildRun): aps and event, no sessionId.
+        let waiting: [AnyHashable: Any] = ["aps": ["alert": ["title": "Assistant", "body": "2 actions need approval"]], "event": "actions_waiting"]
+        let failed: [AnyHashable: Any] = ["aps": ["alert": ["title": "Assistant", "body": "Routine didn't run"]], "event": "run_failed"]
+        XCTAssertEqual(DeepLink.fromProductivityPush(userInfo: waiting), .productivity(.approvals))
+        XCTAssertEqual(DeepLink.fromProductivityPush(userInfo: failed), .productivity(.routines))
+        XCTAssertNil(DeepLink.fromPush(userInfo: waiting, serverId: server), "a run push has no session to open")
+    }
+
+    func testOtherPushesAreNotProductivityPushes() {
+        XCTAssertNil(DeepLink.fromProductivityPush(userInfo: ["event": "turn_ended", "sessionId": "s1"]))
+        XCTAssertNil(DeepLink.fromProductivityPush(userInfo: ["event": "approval_needed", "sessionId": "s1"]))
+        XCTAssertNil(DeepLink.fromProductivityPush(userInfo: ["event": "today"]), "there is no today push")
+        XCTAssertNil(DeepLink.fromProductivityPush(userInfo: ["event": "Actions_Waiting"]), "the event is matched exactly")
+        XCTAssertNil(DeepLink.fromProductivityPush(userInfo: ["event": 1]))
+        XCTAssertNil(DeepLink.fromProductivityPush(userInfo: [:]))
+    }
+
     func testAPushPayloadGivesTheSessionOnTheCallersServer() {
         let payload: [AnyHashable: Any] = ["aps": ["alert": ["title": "Site", "body": "Turn finished"]], "sessionId": "sess-9", "event": "turn_ended"]
         XCTAssertEqual(DeepLink.fromPush(userInfo: payload, serverId: server), .session(serverId: server, sessionId: "sess-9"))
@@ -97,11 +142,55 @@ final class DeepLinkRoutingTests: XCTestCase {
         XCTAssertEqual(model.selectedServerId, before)
     }
 
+    func testAProductivityLinkWaitsWhileTheServerHasNotAnsweredInitialize() throws {
+        // A cold launch from a push: nothing is known yet, so the link is neither opened nor refused.
+        let before = model.selectedServerId
+        XCTAssertEqual(model.selectedProductivityReadiness, .unknown)
+        XCTAssertEqual(model.resolveDeepLink(DeepLink.productivity(.approvals).url), .productivityPending(.approvals))
+        XCTAssertEqual(model.selectedServerId, before)
+    }
+
+    func testAProductivityLinkIsRefusedOnAServerWithoutTheWorkspace() throws {
+        let server = try XCTUnwrap(model.selectedServerViewModel)
+        server.updateGatewayInfo(nil) // initialize answered, and it is not a gateway
+        XCTAssertEqual(model.selectedProductivityReadiness, .unavailable)
+        let before = model.selectedServerId
+        XCTAssertEqual(model.resolveDeepLink(DeepLink.productivity(.routines).url), .productivityUnavailable)
+        XCTAssertEqual(model.selectedServerId, before)
+    }
+
     func testAnInvalidLinkChangesNothing() throws {
         let before = model.selectedServerId
         XCTAssertEqual(model.resolveDeepLink(URL(string: "acpcode://session/nope")!), .invalid)
         XCTAssertEqual(model.resolveDeepLink(URL(string: "https://example.com")!), .invalid)
         XCTAssertEqual(model.selectedServerId, before)
+    }
+}
+
+@MainActor
+final class NotificationTapTests: XCTestCase {
+    func testAPushNamesAPageOrASessionAndNothingElse() {
+        XCTAssertEqual(NotificationTap.from(userInfo: ["event": "actions_waiting"]),
+                       .link(DeepLink.productivity(.approvals).url))
+        XCTAssertEqual(NotificationTap.from(userInfo: ["event": "run_failed"]),
+                       .link(DeepLink.productivity(.routines).url))
+        XCTAssertEqual(NotificationTap.from(userInfo: ["event": "turn_ended", "sessionId": "s1"]), .session("s1"))
+        XCTAssertNil(NotificationTap.from(userInfo: ["event": "turn_ended"]))
+        XCTAssertNil(NotificationTap.from(userInfo: ["sessionId": "a/b"]))
+    }
+
+    func testATapDeliveredBeforeAnyoneListensIsKeptAndTakenOnce() {
+        let inbox = NotificationTapInbox(center: NotificationCenter())
+        inbox.deliver(.session("s1"))
+        XCTAssertEqual(inbox.take(), .session("s1"))
+        XCTAssertNil(inbox.take())
+    }
+
+    func testAnAreaSwitchKeepsAPageALinkOpened() {
+        XCTAssertFalse(AreaRules.clearsMainArea(switchingTo: .productivity, showing: .approvals))
+        XCTAssertTrue(AreaRules.clearsMainArea(switchingTo: .productivity, showing: nil))
+        XCTAssertTrue(AreaRules.clearsMainArea(switchingTo: .code, showing: .routines))
+        XCTAssertFalse(AreaRules.clearsMainArea(switchingTo: .code, showing: nil))
     }
 }
 

@@ -60,11 +60,12 @@ struct UpcomingColumnsView: View {
                     Button {
                         Task { await model.complete(task) }
                     } label: {
-                        card(top: "Due", title: task.title, tone: nil, dashed: false)
+                        card(top: "Due", title: task.title, note: task.assistantNote, tone: nil, dashed: false)
                     }
                     .buttonStyle(.plain)
                     .disabled(model.completing.contains(task.id) || !task.canComplete)
-                    .accessibilityLabel("Due, \(task.title)")
+                    .accessibilityLabel((["Due, \(task.title)"] + [task.assistantNote.map(TodayRows.assistantNoteLabel)]
+                        .compactMap { $0 }).joined(separator: ", "))
                     .accessibilityHint("Marks it done")
                 case .routine(let name):
                     Text(verbatim: name)
@@ -82,6 +83,7 @@ struct UpcomingColumnsView: View {
     private func eventCard(_ event: ProdEvent) -> some View {
         let label = card(top: event.isAllDay ? "All day" : ProdFormat.time(event.start),
                          title: event.isTentative ? "\(event.title), not set" : event.title,
+                         note: event.assistantNote,
                          tone: event.isTentative ? .accent : (event.flags.isEmpty ? nil : .approval),
                          dashed: event.isTentative)
         if let proposalId = model.proposalId(for: event) {
@@ -97,11 +99,12 @@ struct UpcomingColumnsView: View {
         }
     }
 
-    private func card(top: String, title: String, tone: ForkTone?, dashed: Bool) -> some View {
+    private func card(top: String, title: String, note: ProdAssistantNote?, tone: ForkTone?, dashed: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: top).font(.footnote.weight(.semibold))
             Text(verbatim: title).font(.subheadline)
+            if let note { AssistantNoteLine(note: note).lineLimit(3) }
         }
         .foregroundStyle(tone.map { ForkColor.tone($0) } ?? ForkColor.textPrimary)
         .padding(ForkSpacing.s8)

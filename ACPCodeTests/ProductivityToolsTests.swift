@@ -12,6 +12,9 @@ final class ToolsTestService: ProductivityService {
     var forceRunsOnNotes = false
     private(set) var savedCalls: [(serverId: String, tools: [ProdTool])] = []
     private(set) var startCalls: [(serverIds: [String], shell: Bool)] = []
+    /// Runs while `servers()` is on its way, as a person's tap would.
+    var beforeServersReturn: (() -> Void)?
+    var routineSwitchError: ProductivityError?
 
     init(now: Date = Date()) {
         base = SampleProductivityService(now: now)
@@ -32,6 +35,7 @@ final class ToolsTestService: ProductivityService {
 
     func servers() async throws -> [ProdServer] {
         if offline { throw ProductivityError.offline }
+        beforeServersReturn?()
         var list = try await base.servers()
         if forceRunsOnNotes {
             list = list.map { server in
@@ -63,7 +67,8 @@ final class ToolsTestService: ProductivityService {
     func routine(id: String) async throws -> ProdRoutine { try await base.routine(id: id) }
     func saveRoutine(_ routine: ProdRoutine) async throws -> ProdRoutine { try await base.saveRoutine(routine) }
     func setRoutineEnabled(id: String, enabled: Bool) async throws -> ProdRoutine {
-        try await base.setRoutineEnabled(id: id, enabled: enabled)
+        if let routineSwitchError { throw routineSwitchError }
+        return try await base.setRoutineEnabled(id: id, enabled: enabled)
     }
     func deleteRoutine(id: String) async throws { try await base.deleteRoutine(id: id) }
     func templates() async throws -> [ProdTemplate] { try await base.templates() }

@@ -40,6 +40,31 @@ public struct GatewayAgendaSource: Equatable, Sendable {
     }
 }
 
+/// A note the assistant wrote about one event or task during a routine run (`assistantNote` on the gateway's
+/// agenda rows). The text is model output that mail can influence, so it is only ever shown as plain text, marked
+/// as the assistant's.
+public struct GatewayAssistantNote: Equatable, Sendable {
+    public let text: String
+    public let runId: String?
+    /// RFC 3339, as the gateway sent it.
+    public let created: String?
+
+    public init(text: String, runId: String?, created: String?) {
+        self.text = text
+        self.runId = runId
+        self.created = created
+    }
+
+    /// Reads the note. Nil unless the value is an object marked `by: "assistant"` with non-empty text: a note of any
+    /// other origin is dropped, and the row it belongs to is still shown.
+    init?(gatewayValue value: ACP.Value?) {
+        guard let object = value?.objectValue,
+              object["by"]?.stringValue == "assistant",
+              let text = object["text"]?.stringValue, !text.isEmpty else { return nil }
+        self.init(text: text, runId: object["runId"]?.stringValue, created: object["created"]?.stringValue)
+    }
+}
+
 /// One calendar event from a mapped read.
 public struct GatewayAgendaEvent: Equatable, Sendable {
     public let serverId: String
@@ -53,6 +78,8 @@ public struct GatewayAgendaEvent: Equatable, Sendable {
     public let video: String?
     /// Flags the gateway computed, such as `clash`, `early` or `no_time`.
     public let flags: [String]
+    /// The assistant's note on this event, when a routine run wrote one.
+    public let assistantNote: GatewayAssistantNote?
 
     public init(
         serverId: String,
@@ -64,8 +91,10 @@ public struct GatewayAgendaEvent: Equatable, Sendable {
         location: String?,
         people: [String],
         video: String?,
-        flags: [String]
+        flags: [String],
+        assistantNote: GatewayAssistantNote? = nil
     ) {
+        self.assistantNote = assistantNote
         self.serverId = serverId
         self.id = id
         self.title = title
@@ -93,6 +122,8 @@ public struct GatewayAgendaTask: Equatable, Sendable {
     /// False when the server's rules do not allow completing the task from the phone.
     public let canComplete: Bool
     public let flags: [String]
+    /// The assistant's note on this task, when a routine run wrote one.
+    public let assistantNote: GatewayAssistantNote?
 
     public init(
         serverId: String,
@@ -105,8 +136,10 @@ public struct GatewayAgendaTask: Equatable, Sendable {
         done: Bool,
         doneAt: String?,
         canComplete: Bool,
-        flags: [String]
+        flags: [String],
+        assistantNote: GatewayAssistantNote? = nil
     ) {
+        self.assistantNote = assistantNote
         self.serverId = serverId
         self.id = id
         self.title = title
@@ -301,7 +334,8 @@ extension GatewayAgendaEvent {
             location: value["location"]?.stringValue,
             people: (value["people"]?.arrayValue ?? []).compactMap(\.stringValue),
             video: value["video"]?.stringValue,
-            flags: (value["flags"]?.arrayValue ?? []).compactMap(\.stringValue)
+            flags: (value["flags"]?.arrayValue ?? []).compactMap(\.stringValue),
+            assistantNote: GatewayAssistantNote(gatewayValue: value["assistantNote"])
         )
     }
 }
@@ -319,7 +353,8 @@ extension GatewayAgendaTask {
             done: value["done"]?.boolValue ?? false,
             doneAt: value["doneAt"]?.stringValue,
             canComplete: value["canComplete"]?.boolValue ?? false,
-            flags: (value["flags"]?.arrayValue ?? []).compactMap(\.stringValue)
+            flags: (value["flags"]?.arrayValue ?? []).compactMap(\.stringValue),
+            assistantNote: GatewayAssistantNote(gatewayValue: value["assistantNote"])
         )
     }
 }

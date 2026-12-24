@@ -150,5 +150,9 @@ func (s *Store) DeleteServerItems(ctx context.Context, serverID string) (int64, 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM item_sources WHERE server_id = ?`, serverID); err != nil {
 		return 0, err
 	}
+	// The notes of the server's items go with them (gateway_note, run_notes.go).
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_notes WHERE server_id = ?`, serverID); err != nil {
+		return 0, err
+	}
 	return n, tx.Commit()
 }

@@ -88,8 +88,12 @@ type Server struct {
 	pushCtx    context.Context
 	pushCancel context.CancelFunc
 
-	agenda     *refresher // the productivity cache and act records (agenda_api.go)
-	agendaOnce sync.Once
+	agenda      *refresher // the productivity cache and act records (agenda_api.go)
+	agendaOnce  sync.Once
+	health      *healthChecker // the MCP server health checks (source_health.go)
+	healthOnce  sync.Once
+	chg         *changeNotifier // the productivity changed notice (productivity_changed.go)
+	changesOnce sync.Once
 
 	snaps   turnSnapshots // turn snapshots in progress (snapshot.go)
 	gits    gitStates     // the last git/status of each project: the diff allow-list (git.go)
@@ -168,15 +172,18 @@ func (s *Server) Listen() (net.Listener, error) {
 		return nil, err
 	}
 	s.startAgenda()        // the productivity cache refresh timer (agenda_api.go)
+	s.startHealth()        // the MCP server health checks (source_health.go)
 	s.startProposalSweep() // stored proposals: recovery at start, then expiry (proposals.go, executor.go)
 	s.startRetention()     // run sessions and cached items of removed servers (retention.go)
 	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.ListenHost, strconv.Itoa(s.cfg.ListenPort)))
 	if err != nil {
+		s.stopHealth()
 		s.closeWorkspaceMCP()
 		return nil, err
 	}
 	if err := s.connector.Listen(); err != nil { // the connector listener, when enabled (D-095)
 		_ = ln.Close()
+		s.stopHealth()
 		s.closeWorkspaceMCP()
 		return nil, err
 	}
@@ -194,6 +201,7 @@ func (s *Server) Serve(ln net.Listener) error {
 func (s *Server) Shutdown() {
 	s.pushCancel()
 	s.connector.Close()
+	s.stopHealth()
 	s.stopAgenda() // before the upstream clients close
 	s.closeWorkspaceMCP()
 	_ = s.http.Close()

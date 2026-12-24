@@ -28,6 +28,12 @@ enum AreaRules {
         Set(projects.filter(\.isProductivityWorkspace).map(\.id))
     }
 
+    /// Beside the iPad column, switching area also changes the main area: a productivity page belongs to the
+    /// productivity area only. A page already showing (one a link or a push just opened) stays.
+    static func clearsMainArea(switchingTo area: AppArea, showing page: ProductivityPage?) -> Bool {
+        area == .productivity ? page == nil : page != nil
+    }
+
     static func codeProjects(_ projects: [GatewayProject]) -> [GatewayProject] {
         projects.filter { !$0.isProductivityWorkspace }
     }

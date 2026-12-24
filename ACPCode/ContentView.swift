@@ -20,6 +20,8 @@ struct ContentView: View {
     @State private var serverToEdit: ACPServerConfiguration?
     @State private var previousServerId: UUID?
     @State private var deepLinkNotice: String?
+    /// A productivity link that waits for the server's `initialize` answer (a cold launch from a push).
+    @State private var pendingProductivityLink: DeepLink.ProductivityLink?
     /// Which half of the app the drawer shows, and the productivity counts (D-152).
     @StateObject private var areaModel = ProductivityAreaModel()
     @Environment(\.scenePhase) private var scenePhase
@@ -31,14 +33,59 @@ struct ContentView: View {
     /// Opens the session a link or a tapped notification names. A link only navigates (D-041): it never
     /// sends a prompt, answers an approval or changes a setting.
     private func handleDeepLink(_ url: URL) {
+        pendingProductivityLink = nil // the newest link wins
         switch model.resolveDeepLink(url) {
         case .open(let sessionId):
             openLinkedSession(sessionId)
+        case .productivity(let link):
+            openLinkedProductivityPage(link.page)
+        case .productivityPending(let link):
+            pendingProductivityLink = link
+        case .productivityUnavailable:
+            deepLinkNotice = Self.productivityUnavailableNotice
         case .unknownServer:
             deepLinkNotice = "That link is for a server this device does not have."
         case .invalid:
             deepLinkNotice = "That link could not be read."
         }
+    }
+
+    private static let productivityUnavailableNotice = "That page is not set up on the selected server."
+
+    /// The server has now said whether it has the workspace: opens or refuses the waiting link.
+    private func finishPendingProductivityLink(_ readiness: ProductivityReadiness) {
+        guard let link = pendingProductivityLink, readiness != .unknown else { return }
+        pendingProductivityLink = nil
+        if readiness == .available {
+            openLinkedProductivityPage(link.page)
+        } else {
+            deepLinkNotice = Self.productivityUnavailableNotice
+        }
+    }
+
+#if os(iOS)
+    private func openTappedNotification() {
+        switch NotificationTapInbox.shared.take() {
+        case .session(let sessionId):
+            pendingProductivityLink = nil
+            openLinkedSession(sessionId)
+        case .link(let url):
+            handleDeepLink(url)
+        case nil:
+            break
+        }
+    }
+#endif
+
+    /// Shows a productivity page (Approvals or Routines) in the productivity area. Navigation only (D-041).
+    private func openLinkedProductivityPage(_ page: ProductivityPage) {
+        areaModel.area = .productivity
+#if os(macOS)
+        splitSelection = .productivity(page)
+#else
+        navigationPath = [.productivity(page)]
+        drawerOpen = false
+#endif
     }
 
     private func openLinkedSession(_ sessionId: String) {
@@ -78,11 +125,9 @@ struct ContentView: View {
                 .onChange(of: areaModel.area) { _, area in
                     // Beside a fixed column, switching area also changes what the main area shows.
                     guard sidebarPinned else { return }
-                    if area == .productivity {
-                        navigationPath = []
-                    } else if case .productivity = navigationPath.first {
-                        navigationPath = []
-                    }
+                    var page: ProductivityPage?
+                    if case .productivity(let shown) = navigationPath.first { page = shown }
+                    if AreaRules.clearsMainArea(switchingTo: area, showing: page) { navigationPath = [] }
                 }
         } drawer: {
             NavigationStack {
@@ -125,6 +170,7 @@ struct ContentView: View {
             // navigating to a pre-existing session on the new server.
             if oldServerId != newServerId {
                 previousServerId = oldServerId
+                pendingProductivityLink = nil // it was about the other server
             }
         }
         .onChange(of: model.serverSessionId) { oldValue, newValue in
@@ -197,12 +243,25 @@ struct ContentView: View {
                 navigationPath = preserved + [.session(sessionId)]
                 drawerOpen = false
             }
+            // After the restore above, so a tap that launched the app is not overwritten by it.
+            openTappedNotification()
 #endif
+        }
+        .onChange(of: model.selectedProductivityReadiness) { _, readiness in
+            finishPendingProductivityLink(readiness)
+        }
+        // A server that never answers must not move the person much later.
+        .task(id: pendingProductivityLink) {
+            guard pendingProductivityLink != nil else { return }
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            pendingProductivityLink = nil
+            deepLinkNotice = "The server did not answer, so the page was not opened."
         }
         .onOpenURL { handleDeepLink($0) }
 #if os(iOS)
-        .onReceive(NotificationCenter.default.publisher(for: .acpcodeOpenDeepLink)) { note in
-            if let sessionId = note.userInfo?["sessionId"] as? String { openLinkedSession(sessionId) }
+        .onReceive(NotificationCenter.default.publisher(for: .acpcodeOpenDeepLink)) { _ in
+            openTappedNotification()
         }
 #endif
         .alert("Link not opened", isPresented: .init(
@@ -313,12 +372,14 @@ private extension ContentView {
 
     /// A row or button in the drawer shows its destination in the main area and closes the drawer (D-109).
     func openFromDrawer(_ destination: NavigationDestination) {
+        pendingProductivityLink = nil
         navigationPath = [destination]
         drawerOpen = false
     }
 
     /// The drawer's Projects row (D-109): the Projects view is the root of the main area.
     func openProjectsFromDrawer() {
+        pendingProductivityLink = nil
         navigationPath = []
         drawerOpen = false
     }
@@ -346,15 +407,12 @@ private extension ContentView {
 
     @ViewBuilder
     func productivityView(_ page: ProductivityPage) -> some View {
-        if let service = model.productivityService() {
+        if [.today, .upcoming, .tasks].contains(page), let agenda = model.agendaScreens() {
+            agendaView(page, service: agenda.service).id(agenda.key)
+        } else if let service = model.productivityService() {
             switch page {
-            case .today:
-                TodayView(service: service)
-            case .upcoming:
-                UpcomingView(service: service).navigationTitle("Upcoming")
-            case .tasks:
-                TasksView(service: service,
-                          queueURL: ProductivityCache.defaultQueueURL(serverId: service.draftScope))
+            case .today, .upcoming, .tasks:
+                agendaView(page, service: service)
             case .approvals:
                 ProposalInboxView(service: service, inbox: model.gatewayApprovals,
                                   projects: model.gatewayHome.projects, sessions: model.gatewayHome.sessions)
@@ -371,6 +429,21 @@ private extension ContentView {
                 .foregroundStyle(ForkColor.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(ForkColor.page)
+        }
+    }
+
+    /// Today, Upcoming and Tasks keep a copy on the phone and show it while the Mac cannot be reached (6.4).
+    @ViewBuilder
+    private func agendaView(_ page: ProductivityPage, service: any ProductivityService) -> some View {
+        let cache = ProductivityCache(directory: ProductivityCache.defaultDirectory())
+        let queue = ProductivityCache.defaultQueueURL(serverId: service.draftScope)
+        switch page {
+        case .today:
+            TodayView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue)
+        case .upcoming:
+            UpcomingView(service: service, cache: cache, serverId: service.draftScope).navigationTitle("Upcoming")
+        default:
+            TasksView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue)
         }
     }
 

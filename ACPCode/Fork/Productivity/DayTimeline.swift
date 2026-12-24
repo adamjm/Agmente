@@ -67,9 +67,18 @@ struct DayTimeline: View {
     private func card(_ event: ProdEvent) -> some View {
         let tone: ForkTone? = event.isTentative ? .accent : (event.flags.isEmpty ? nil : .approval)
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return Text(verbatim: event.isTentative ? "\(event.title), proposed" : event.title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(tone.map { ForkColor.tone($0) } ?? ForkColor.textPrimary)
+        // A short block shows what fits; the event's detail and VoiceOver have the whole note.
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: event.isTentative ? "\(event.title), proposed" : event.title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(tone.map { ForkColor.tone($0) } ?? ForkColor.textPrimary)
+            if let note = event.assistantNote {
+                Text(verbatim: TodayRows.assistantNoteLabel(note))
+                    .font(.caption)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .lineLimit(2)
+            }
+        }
             .padding(.horizontal, ForkSpacing.s8)
             .padding(.vertical, ForkSpacing.s4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -87,6 +96,7 @@ struct DayTimeline: View {
         var parts = ["\(ProdFormat.time(event.start)) to \(ProdFormat.time(event.end))", event.title]
         if event.isTentative { parts.append("proposed") }
         parts.append(contentsOf: event.flags.map(\.rawValue))
+        if let note = event.assistantNote { parts.append(TodayRows.assistantNoteLabel(note)) }
         return parts.joined(separator: ", ")
     }
 }

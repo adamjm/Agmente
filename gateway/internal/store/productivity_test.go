@@ -15,7 +15,7 @@ import (
 func dropV13(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for _, q := range []string{
-		`DROP TABLE IF EXISTS act_claims`,
+		`DROP TABLE IF EXISTS run_notes`, `DROP TABLE IF EXISTS act_claims`,
 		`DROP INDEX projects_one_workspace`,
 		`ALTER TABLE projects DROP COLUMN kind`,
 		`DROP TABLE routine_runs`,
@@ -55,8 +55,8 @@ func TestMigrateV13(t *testing.T) {
 	}
 	defer again.Close()
 	var version int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 16 {
-		t.Fatalf("schema version = %d, %v; want 16", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
+		t.Fatalf("schema version = %d, %v; want 17", version, err)
 	}
 	p, err := again.ProjectByID(ctx, "aaaaaaaaaaaa")
 	if err != nil || p == nil || p.Kind != "" || p.Runner != "bob" {

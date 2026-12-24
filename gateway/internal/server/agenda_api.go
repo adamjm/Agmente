@@ -79,7 +79,7 @@ func (s *Server) serveAgenda(ctx context.Context, who audit.Who, method string, 
 		res, rerr := s.agendaUpcoming(ctx, params)
 		return res, rerr, true
 	case "_acpcode/productivity/tasks":
-		res, rerr := s.agendaTasks(ctx)
+		res, rerr := s.agendaTasks(ctx, params)
 		return res, rerr, true
 	case "_acpcode/productivity/refresh":
 		res, rerr := s.agendaRefreshNow(ctx)
@@ -115,6 +115,7 @@ func (s *Server) newRefresher() *refresher {
 		mappings: s.agendaMappings,
 		name:     s.agendaServerName,
 		ctx:      s.pushCtx,
+		changed:  func() { s.noteChanged(changedItems) },
 	}
 }
 
@@ -229,6 +230,8 @@ type wireEvent struct {
 	People   []string `json:"people"`
 	Video    string   `json:"video,omitempty"`
 	Flags    []string `json:"flags"`
+	// AssistantNote is a routine run's note on this event, shown as the assistant's (run_note.go).
+	AssistantNote *wireNote `json:"assistantNote,omitempty"`
 }
 
 type wireTask struct {
@@ -242,9 +245,11 @@ type wireTask struct {
 	Done        bool     `json:"done"`
 	CanComplete bool     `json:"canComplete"`
 	Flags       []string `json:"flags"`
+	// AssistantNote is a routine run's note on this task, shown as the assistant's (run_note.go).
+	AssistantNote *wireNote `json:"assistantNote,omitempty"`
 }
 
-func wireEvents(list []agenda.Event) []wireEvent {
+func wireEvents(list []agenda.Event, notes map[string]wireNote) []wireEvent {
 	out := make([]wireEvent, 0, len(list))
 	for _, e := range list {
 		people := e.People
@@ -255,17 +260,25 @@ func wireEvents(list []agenda.Event) []wireEvent {
 		if flags == nil {
 			flags = []string{}
 		}
-		out = append(out, wireEvent{ServerID: e.ServerID, ID: e.ID, Title: e.Title, Start: e.Start.Format(time.RFC3339),
-			End: e.End.Format(time.RFC3339), AllDay: e.AllDay, Location: e.Location, People: people, Video: e.Video, Flags: flags})
+		w := wireEvent{ServerID: e.ServerID, ID: e.ID, Title: e.Title, Start: e.Start.Format(time.RFC3339),
+			End: e.End.Format(time.RFC3339), AllDay: e.AllDay, Location: e.Location, People: people, Video: e.Video, Flags: flags}
+		if n, ok := notes[noteKey(e.ServerID, "event", e.ID)]; ok {
+			w.AssistantNote = &n
+		}
+		out = append(out, w)
 	}
 	return out
 }
 
 // wireTasks converts tasks; canComplete says, per server, whether its task_done tool may be called.
-func wireTasks(list []agenda.Task, canComplete map[string]bool) []wireTask {
+func wireTasks(list []agenda.Task, canComplete map[string]bool, notes map[string]wireNote) []wireTask {
 	out := make([]wireTask, 0, len(list))
 	for _, t := range list {
-		out = append(out, wireTaskOf(t, canComplete[t.ServerID]))
+		w := wireTaskOf(t, canComplete[t.ServerID])
+		if n, ok := notes[noteKey(t.ServerID, "task", t.ID)]; ok {
+			w.AssistantNote = &n
+		}
+		out = append(out, w)
 	}
 	return out
 }
@@ -392,10 +405,14 @@ func (s *Server) agendaToday(ctx context.Context) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read proposals"}
 	}
+	notes, err := s.assistantNotes(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the notes"}
+	}
 	out := map[string]any{
 		"date": date, "timezone": s.cfg.Productivity.Timezone, "configured": len(maps) > 0,
 		"canAddTask": anyTrue(addable), "sources": sources, "proposals": props,
-		"events": wireEvents(ev), "tasks": wireTasks(due, completable), "notes": []any{},
+		"events": wireEvents(ev, notes), "tasks": wireTasks(due, completable, notes), "notes": []any{},
 	}
 	if checked != "" {
 		out["checkedAt"] = checked
@@ -439,6 +456,10 @@ func (s *Server) agendaUpcoming(ctx context.Context, params *jsonv.Value) (any, 
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the sources"}
 	}
+	notes, err := s.assistantNotes(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the notes"}
+	}
 	type wireDay struct {
 		Date     string      `json:"date"`
 		Events   []wireEvent `json:"events"`
@@ -453,7 +474,7 @@ func (s *Server) agendaUpcoming(ctx context.Context, params *jsonv.Value) (any, 
 		if routineNames == nil {
 			routineNames = []string{}
 		}
-		wd = append(wd, wireDay{Date: d.Date, Events: wireEvents(d.Events), Due: wireTasks(d.Due, completable),
+		wd = append(wd, wireDay{Date: d.Date, Events: wireEvents(d.Events, notes), Due: wireTasks(d.Due, completable, notes),
 			Routines: routineNames, Proposed: []any{}, Flags: []string{}})
 	}
 	out := map[string]any{
@@ -471,7 +492,21 @@ func (s *Server) agendaUpcoming(ctx context.Context, params *jsonv.Value) (any, 
 }
 
 // agendaTasks answers _acpcode/productivity/tasks: the open count and the sections by due date.
-func (s *Server) agendaTasks(ctx context.Context) (any, *rpcError) {
+func (s *Server) agendaTasks(ctx context.Context, params *jsonv.Value) (any, *rpcError) {
+	// Paging is asked for: with no cursor member the Later section is whole, so a client that does
+	// not page never loses tasks. "" asks for the first page.
+	cursor, paged := "", false
+	if v := params.Get("cursor"); !v.IsNull() {
+		raw, ok := v.StringValue()
+		if ok {
+			_, _, err := agenda.PageTasks(nil, raw)
+			ok = err == nil
+		}
+		if !ok {
+			return nil, invalidParams("cursor is not one of the cursors this method returns")
+		}
+		cursor, paged = raw, true
+	}
 	r := s.refresher()
 	maps, err := r.mappings(ctx)
 	if err != nil {
@@ -498,18 +533,36 @@ func (s *Server) agendaTasks(ctx context.Context) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the sources"}
 	}
+	notes, err := s.assistantNotes(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the notes"}
+	}
 	type wireSection struct {
 		ID    string     `json:"id"`
 		Total int        `json:"total"`
 		Tasks []wireTask `json:"tasks"`
 	}
+	// Only the Later section pages (design 6.5), agenda.LaterPageSize at a time. Today and This week
+	// are always whole.
 	secs := make([]wireSection, 0, len(sections))
+	var nextCursor string
 	for _, sec := range sections {
-		secs = append(secs, wireSection{ID: sec.ID, Total: sec.Total, Tasks: wireTasks(sec.Tasks, completable)})
+		list := sec.Tasks
+		if sec.ID == "later" && paged {
+			page, next, err := agenda.PageTasks(sec.Tasks, cursor)
+			if err != nil {
+				return nil, &rpcError{Code: rpcInternal, Message: "cannot page the tasks"}
+			}
+			list, nextCursor = page, next
+		}
+		secs = append(secs, wireSection{ID: sec.ID, Total: sec.Total, Tasks: wireTasks(list, completable, notes)})
 	}
 	out := map[string]any{
 		"openCount": open, "timezone": s.cfg.Productivity.Timezone, "configured": len(maps) > 0,
 		"canAddTask": anyTrue(addable), "sources": sources, "sections": secs, "proposals": []any{},
+	}
+	if nextCursor != "" {
+		out["nextCursor"] = nextCursor
 	}
 	if checked != "" {
 		out["checkedAt"] = checked
@@ -931,6 +984,8 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 		data, _ := json.Marshal(done.Task)
 		if err := s.store.SetItemData(ctx, serverID, "task", req.itemID, string(data)); err != nil {
 			s.audit.Log("store_error", audit.Fields{Reason: "items_done"})
+		} else {
+			s.noteChanged(changedItems) // the other devices see it done
 		}
 		item = wireTaskOf(done, true)
 	}

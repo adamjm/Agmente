@@ -166,6 +166,9 @@ type session struct {
 	writes int
 	// local is set for a local session (MintLocal): its one gateway tool, and no servers.
 	local *localTool
+	// extra is one gateway-owned tool a run session also has (AttachTool, gateway_note). Nil for
+	// every other session. It is set once, before the token is handed out.
+	extra *localTool
 }
 
 // runLimits is what a run is held to for its whole life (FR-60, NFR-19).
@@ -281,6 +284,34 @@ func (p *Proxy) MintRun(sessionKey string, servers []Server, mode toolrules.Mode
 		}
 	}
 	return p.mint(sessionKey, servers, mode, run, nil)
+}
+
+// AttachTool gives the live session of sessionKey one gateway-owned tool beside its upstream tools.
+// Its calls run the handler in the gateway and nothing upstream; they count with the session's calls
+// and end with the session. It is for a session just minted, before its token is given to the agent,
+// and it fails for a session that is not live or already has a gateway tool. A name equal to an
+// upstream tool's listed name makes tools/list refuse.
+func (p *Proxy) AttachTool(sessionKey string, tool LocalTool, handler LocalHandler) error {
+	if err := checkLocalTool(tool); err != nil {
+		return err
+	}
+	if handler == nil {
+		return errors.New("the tool needs a handler")
+	}
+	if len(tool.InputSchema) == 0 {
+		tool.InputSchema = json.RawMessage(`{"type":"object","properties":{}}`)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	sess := p.sessions[sessionKey]
+	if sess == nil || sess.ctx.Err() != nil {
+		return errors.New("no live session for this key")
+	}
+	if sess.local != nil || sess.extra != nil {
+		return errors.New("the session already has a gateway tool")
+	}
+	sess.extra = &localTool{tool: tool, handler: handler}
+	return nil
 }
 
 func (p *Proxy) mint(sessionKey string, servers []Server, mode toolrules.Mode, run *runLimits, local *localTool) string {
@@ -703,8 +734,11 @@ func (p *Proxy) list(ctx context.Context, sess *session) (any, *rpcError) {
 	if dup {
 		return nil, &rpcError{Code: -32000, Message: "two tools share one name; none are listed"}
 	}
-	tools := make([]map[string]any, 0, len(entries))
+	tools := make([]map[string]any, 0, len(entries)+1)
 	for _, e := range entries {
+		if sess.extra != nil && e.listed == sess.extra.tool.Name {
+			return nil, &rpcError{Code: -32000, Message: "two tools share one name; none are listed"}
+		}
 		schema := e.tool.InputSchema
 		if len(schema) == 0 {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -713,6 +747,13 @@ func (p *Proxy) list(ctx context.Context, sess *session) (any, *rpcError) {
 			"name":        e.listed,
 			"description": e.tool.Description,
 			"inputSchema": schema,
+		})
+	}
+	if x := sess.extra; x != nil {
+		tools = append(tools, map[string]any{
+			"name":        x.tool.Name,
+			"description": x.tool.Description,
+			"inputSchema": x.tool.InputSchema,
 		})
 	}
 	return map[string]any{"tools": tools}, nil
@@ -744,6 +785,9 @@ func (p *Proxy) call(ctx context.Context, sess *session, id string, params json.
 	if count > p.callCap {
 		p.audit("proxy_refused", "", "")
 		return toolError(msgCapReached), nil
+	}
+	if x := sess.extra; x != nil && name == x.tool.Name {
+		return p.runLocal(ctx, sess, x, args)
 	}
 	// Arguments that another parser could read differently (a lone surrogate, say) would be shown
 	// to the owner as something else than what is sent.

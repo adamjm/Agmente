@@ -41,6 +41,12 @@ struct OfflineBanner: View {
     /// "Your Mac last answered at 22:14", or a line for a Mac that has never answered on this phone.
     static func headline(lastAnswered: Date?) -> String {
         guard let lastAnswered else { return "Your Mac hasn't answered on this phone yet" }
-        return "Your Mac last answered at \(ProdFormat.time(lastAnswered))"
+        return "Your Mac last answered at \(moment(lastAnswered))"
+    }
+
+    /// The time, with the day when it was not today: a copy can be up to seven days old.
+    static func moment(_ date: Date, now: Date = Date()) -> String {
+        let time = ProdFormat.time(date)
+        return ProdFormat.calendar.isDate(date, inSameDayAs: now) ? time : "\(time) on \(ProdFormat.day(date))"
     }
 }

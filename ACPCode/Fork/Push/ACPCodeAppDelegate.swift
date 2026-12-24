@@ -2,11 +2,6 @@
 import UIKit
 import UserNotifications
 
-extension Notification.Name {
-    /// Posted with `userInfo["url"]` (a deep link) when the person taps a notification.
-    static let acpcodeOpenDeepLink = Notification.Name("ACPCodeOpenDeepLink")
-}
-
 /// Forwards Apple's registration callbacks to `PushRegistration`, and turns a tap on a notification
 /// into a deep link for the session it names.
 final class ACPCodeAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -31,11 +26,8 @@ final class ACPCodeAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let userInfo = response.notification.request.content.userInfo
-        // The payload carries the session id only (D-038). The view picks the server: the selected one.
-        guard let sessionId = userInfo["sessionId"] as? String, DeepLink.isValidSessionId(sessionId) else { return }
-        await MainActor.run {
-            NotificationCenter.default.post(name: .acpcodeOpenDeepLink, object: nil, userInfo: ["sessionId": sessionId])
-        }
+        guard let tap = NotificationTap.from(userInfo: userInfo) else { return }
+        await NotificationTapInbox.shared.deliver(tap)
     }
 }
 #endif

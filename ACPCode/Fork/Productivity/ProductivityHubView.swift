@@ -32,15 +32,20 @@ struct ProposalInboxView: View {
     let sessions: [GatewaySession]
 
     /// The held approvals that belong to the workspace; a code project's stay on the gateway home.
-    static func workspaceApprovals(_ approvals: [GatewayApproval], projects: [GatewayProject]) -> [GatewayApproval] {
+    /// None while the Mac cannot be reached: nothing can be answered then (6.4).
+    static func workspaceApprovals(_ approvals: [GatewayApproval], projects: [GatewayProject],
+                                   offline: Bool = false) -> [GatewayApproval] {
+        guard !offline else { return [] }
         let workspace = Set(projects.filter(\.isProductivityWorkspace).map(\.id))
         return approvals.filter { workspace.contains($0.projectId) }
     }
 
-    private var held: [GatewayApproval] { Self.workspaceApprovals(inbox.approvals, projects: projects) }
+    private var held: [GatewayApproval] { Self.workspaceApprovals(inbox.approvals, projects: projects, offline: isOffline) }
 
     @State private var proposals: [ProdProposal] = []
     @State private var phase: Phase = .loading
+    @State private var isOffline = false
+    @StateObject private var changes = ProposalInboxChanges()
 
     private enum Phase: Equatable {
         case loading
@@ -113,7 +118,7 @@ struct ProposalInboxView: View {
         }
         .forkCardList()
         .navigationTitle("Approvals")
-        .task { await refresh() }
+        .task(id: changes.count) { await refresh() }
         .refreshable { await refresh() }
     }
 
@@ -129,8 +134,27 @@ struct ProposalInboxView: View {
             proposals = try await service.pendingProposals()
                 .filter { $0.blockReason != GatewayProductivityService.rehearsalText }
             phase = .loaded
+            isOffline = false
         } catch {
+            isOffline = productivityIsConnectionError(error)
             phase = .failed(ProdToolCopy.message(for: error))
         }
+    }
+}
+
+/// Counts `proposals` change notices, so the inbox reads its stored proposals again.
+@MainActor
+final class ProposalInboxChanges: ObservableObject, ProductivityChangeListener {
+    @Published private(set) var count = 0
+
+    init() {
+        ProductivityChangeHub.shared.register(self)
+    }
+
+    var changeServerId: String? { nil }
+    var watchedChanges: Set<GatewayProductivityChange> { [.proposals] }
+
+    func productivityChanged(_ changed: Set<GatewayProductivityChange>) async {
+        count += 1
     }
 }

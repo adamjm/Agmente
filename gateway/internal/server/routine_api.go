@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"acpcode/gateway/internal/audit"
+	"acpcode/gateway/internal/config"
 	"acpcode/gateway/internal/jsonv"
 )
 
@@ -21,6 +22,7 @@ type runContext struct {
 	Narrow      map[string]string // "<serverId>/<tool>" to asks or off
 	ExpiryHours int               // how long a stored action waits for the owner
 	MaxActions  int               // most stored actions in one run
+	Reads       *runReads         // what the run has read, so a note can name it; nil in a rehearsal
 }
 
 // runRegistry maps a proxy session key to its run. A key with no entry is a live session.
@@ -56,11 +58,23 @@ const (
 	changedProposals = "proposals"
 	changedRoutines  = "routines"
 	changedRules     = "rules"
+	changedItems     = "items"
 )
+
+// productivityReadMethods are the methods whose caller is told of changes (the changed notice).
+var productivityReadMethods = map[string]bool{
+	"_acpcode/productivity/info": true, "_acpcode/productivity/today": true, "_acpcode/productivity/upcoming": true,
+	"_acpcode/productivity/tasks": true, "_acpcode/mcp/rules/list": true, "_acpcode/mcp/rules/get": true,
+	"_acpcode/proposals/list": true, "_acpcode/proposals/get": true, "_acpcode/routines/list": true,
+	"_acpcode/routines/get": true, "_acpcode/routines/run": true,
+}
 
 // serveProductivity answers the productivity, rules, proposals and routines methods. handled is
 // false for any other method. Each serve function is in its own file.
 func (s *Server) serveProductivity(ctx context.Context, who audit.Who, method string, params *jsonv.Value) (any, *rpcError, bool) {
+	if who.Scope == config.ScopeFull && productivityReadMethods[method] && s.cfg.Productivity != nil {
+		s.watchChanges(who.Conn) // this socket reads the productivity state, so it is told when it changes
+	}
 	if result, rerr, handled := s.serveRules(ctx, who, method, params); handled {
 		return result, rerr, true
 	}

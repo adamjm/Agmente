@@ -1376,3 +1376,15 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   2. A `clientId` reused for a different request (identity, action, title, due, server or item) is refused with `client_id_reused`. The device is not part of the request (FR-25).
   3. A routine run's session is removed 30 days after its last record, load or event, not 30 days after the run ended. A session in use or with a pending proposal is kept. The run record stays, without the session id.
 - **Amends:** D-155 item 3, D-148.
+
+## D-158 Choices made in the second wave of outstanding tasks
+- **Date:** 2026-12-24
+- **Status:** chosen while building; say so to change one.
+- **Decision:**
+  1. `gateway_note` takes only ids the run's own mapped reads returned, 20 notes per run, 200 characters each. Rehearsals have no note tool. Notes on proposals and the "missing preparation" kind are not built.
+  2. Health checks skip `sandbox: "none"` servers, so starting one never launches a Mac app on a timer. Their state is `unknown`.
+  3. Paging of Later tasks is opt-in, so an app that sends no cursor still gets every task.
+  4. An unreadable reply to a queued task is marked "couldn't confirm" and not resent.
+  5. A project lock that looks held is retried for up to 500 ms. It is not explicitly unlocked, because a surviving child must keep it.
+  6. Productivity pushes open Approvals (`actions_waiting`) or Routines (`run_failed`). There is no `today` push.
+- **Amends:** D-145, D-149.

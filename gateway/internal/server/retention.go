@@ -57,6 +57,12 @@ func (s *Server) retentionSweep(ctx context.Context, now time.Time) error {
 		deleted++
 	}
 
+	// The notes of runs that ended before the cutoff go with them (run_notes.go, D-148).
+	if _, err := s.store.DeleteRunNotesOfRunsEndedBefore(ctx, cutoff); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "retention_notes"})
+		return err
+	}
+
 	servers, err := s.store.ItemServerIDs(ctx)
 	if err != nil {
 		s.audit.Log("store_error", audit.Fields{Reason: "retention_items"})

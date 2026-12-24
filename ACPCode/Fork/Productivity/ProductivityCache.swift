@@ -13,6 +13,9 @@ struct ProductivityCacheContent: Equatable {
     var upcoming: [ProdDay]
     var tasks: [ProdTask]
     var proposals: [ProdProposal]
+    /// When each part was read. A save by another screen restamps the file, so each part is aged by its own time.
+    var upcomingAt: Date? = nil
+    var tasksAt: Date? = nil
 
     init(savedAt: Date, lastAnswered: Date, today: ProdToday? = nil, upcoming: [ProdDay] = [],
          tasks: [ProdTask] = [], proposals: [ProdProposal] = []) {
@@ -27,6 +30,7 @@ struct ProductivityCacheContent: Equatable {
 
 enum ProductivityCacheError: Error, Equatable {
     case invalidServerId
+    case serverRemoved
 }
 
 /// Reads and writes the cache file of each server. Not main-actor bound: it does file I/O only.
@@ -91,7 +95,17 @@ final class ProductivityCache {
         }
         if let today = content.today, now().timeIntervalSince(today.checkedAt) > Self.maxAge {
             content.today = nil
+            // A copy without its own time is as old as the Today part it was saved with.
+            if content.upcomingAt == nil { content.upcoming = [] }
+        }
+        if let at = content.upcomingAt, now().timeIntervalSince(at) > Self.maxAge {
             content.upcoming = []
+            content.upcomingAt = nil
+        }
+        if let at = content.tasksAt, now().timeIntervalSince(at) > Self.maxAge {
+            content.tasks = []
+            content.proposals = []
+            content.tasksAt = nil
         }
         return content
     }
@@ -116,14 +130,29 @@ final class ProductivityCache {
     /// Removes the copy and the pending tasks of a server.
     func delete(serverId: String) {
         for url in [try? fileURL(serverId: serverId), try? queueURL(serverId: serverId)] {
-            if let url { try? fileManager.removeItem(at: url) }
+            guard let url else { continue }
+            // First, so a load or a queue pass that is still running cannot write the file back.
+            ProductivityFileStore.forbid(url)
+            try? fileManager.removeItem(at: url)
+            Task { @MainActor in PendingTaskQueues.forget(fileURL: url) }
         }
     }
 }
 
 /// Writes one productivity file with complete protection, and keeps it out of backup.
 enum ProductivityFileStore {
+    /// Files of removed servers. Server ids are never reused.
+    nonisolated(unsafe) private static var removed: Set<String> = []
+    private static let lock = NSLock()
+
+    static func forbid(_ url: URL) {
+        lock.withLock { _ = removed.insert(url.standardizedFileURL.path) }
+    }
+
     static func write(_ data: Data, to url: URL, fileManager: FileManager = .default) throws {
+        guard !lock.withLock({ removed.contains(url.standardizedFileURL.path) }) else {
+            throw ProductivityCacheError.serverRemoved
+        }
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                         attributes: [.protectionKey: FileProtectionType.complete])
         try data.write(to: url, options: [.atomic, .completeFileProtection])
@@ -143,6 +172,8 @@ private struct Snapshot: Codable {
     var upcoming: [DayRecord]
     var tasks: [TaskRecord]
     var proposals: [ProposalRecord]
+    var upcomingAt: Date?
+    var tasksAt: Date?
 
     init(_ content: ProductivityCacheContent) {
         savedAt = content.savedAt
@@ -151,12 +182,17 @@ private struct Snapshot: Codable {
         upcoming = content.upcoming.map(DayRecord.init)
         tasks = content.tasks.map(TaskRecord.init)
         proposals = content.proposals.map(ProposalRecord.init)
+        upcomingAt = content.upcomingAt
+        tasksAt = content.tasksAt
     }
 
     var content: ProductivityCacheContent {
-        ProductivityCacheContent(savedAt: savedAt, lastAnswered: lastAnswered, today: today?.model,
+        var content = ProductivityCacheContent(savedAt: savedAt, lastAnswered: lastAnswered, today: today?.model,
                                  upcoming: upcoming.map(\.model), tasks: tasks.map(\.model),
                                  proposals: proposals.map(\.model))
+        content.upcomingAt = upcomingAt
+        content.tasksAt = tasksAt
+        return content
     }
 }
 
@@ -169,8 +205,10 @@ private struct TaskRecord: Codable {
     var doneAt: Date?
     var section: String
     var flags: [String]
+    var assistantNote: NoteRecord?
 
     init(_ task: ProdTask) {
+        assistantNote = task.assistantNote.map(NoteRecord.init)
         id = task.id
         title = task.title
         note = task.note
@@ -184,8 +222,21 @@ private struct TaskRecord: Codable {
     var model: ProdTask {
         ProdTask(id: id, title: title, note: note, due: due, origin: origin, doneAt: doneAt,
                  section: ProdTask.Section(rawValue: section) ?? .later,
-                 flags: flags.compactMap(ProdFlag.init(rawValue:)))
+                 flags: flags.compactMap(ProdFlag.init(rawValue:)), assistantNote: assistantNote?.model)
     }
+}
+
+/// The assistant's note in the offline copy. Optional, so a copy written before notes existed still loads.
+private struct NoteRecord: Codable {
+    var text: String
+    var created: Date?
+
+    init(_ note: ProdAssistantNote) {
+        text = note.text
+        created = note.created
+    }
+
+    var model: ProdAssistantNote { ProdAssistantNote(text: text, created: created) }
 }
 
 private struct EventRecord: Codable {
@@ -199,8 +250,10 @@ private struct EventRecord: Codable {
     var flags: [String]
     var isTentative: Bool
     var proposalId: String?
+    var assistantNote: NoteRecord?
 
     init(_ event: ProdEvent) {
+        assistantNote = event.assistantNote.map(NoteRecord.init)
         id = event.id
         title = event.title
         start = event.start
@@ -216,7 +269,7 @@ private struct EventRecord: Codable {
     var model: ProdEvent {
         ProdEvent(id: id, title: title, start: start, end: end, detail: detail, people: people,
                   isAllDay: isAllDay, flags: flags.compactMap(ProdFlag.init(rawValue:)),
-                  isTentative: isTentative, proposalId: proposalId)
+                  isTentative: isTentative, proposalId: proposalId, assistantNote: assistantNote?.model)
     }
 }
 

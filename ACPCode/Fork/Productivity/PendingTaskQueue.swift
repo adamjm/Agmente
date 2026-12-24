@@ -142,3 +142,24 @@ final class PendingTaskQueue: ObservableObject {
         return (try? JSONDecoder().decode([PendingTask].self, from: data)) ?? []
     }
 }
+
+/// One queue per server file, shared by every screen of that server. Two instances on one file would each write
+/// their own items and overwrite the other's.
+@MainActor
+enum PendingTaskQueues {
+    private static var queues: [URL: PendingTaskQueue] = [:]
+
+    /// The queue of a file, made on first use. Nil makes a queue that is kept in memory only.
+    static func shared(for fileURL: URL?, now: @escaping () -> Date = { Date() }) -> PendingTaskQueue {
+        guard let fileURL else { return PendingTaskQueue(now: now) }
+        if let existing = queues[fileURL] { return existing }
+        let queue = PendingTaskQueue(fileURL: fileURL, now: now)
+        queues[fileURL] = queue
+        return queue
+    }
+
+    /// Drops the queue of a removed server, so a later write cannot bring its file back.
+    static func forget(fileURL: URL) {
+        queues[fileURL] = nil
+    }
+}

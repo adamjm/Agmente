@@ -1,4 +1,5 @@
 import Foundation
+import ACPClient
 
 /// Logic for the Tool rules screen (plan 6.7). Nothing is saved until `save()` gets a `true` from the gate.
 /// The gate is an app control; the gateway cannot see Face ID.
@@ -45,6 +46,7 @@ final class ToolRulesModel: ObservableObject {
         self.service = service
         self.serverId = serverId
         self.gate = gate
+        ProductivityChangeHub.shared.register(self)
     }
 
     var hasUnsavedChanges: Bool {
@@ -61,7 +63,8 @@ final class ToolRulesModel: ObservableObject {
         tools.count > ToolRulesModel.searchThreshold
     }
 
-    func load() async {
+    /// `keepingEdits` drops the answer when an edit or a save started while it was on its way.
+    func load(keepingEdits: Bool = false) async {
         loadCount += 1
         let current = loadCount
         isLoading = true
@@ -69,6 +72,7 @@ final class ToolRulesModel: ObservableObject {
         do {
             let servers = try await service.servers()
             guard current == loadCount else { return }
+            if keepingEdits, hasUnsavedChanges || isSaving { return }
             guard let server = servers.first(where: { $0.id == serverId }) else {
                 serverFound = false
                 errorMessage = ProdToolCopy.message(for: ProductivityError.notFound)
@@ -206,5 +210,20 @@ final class ToolRulesModel: ObservableObject {
         errorMessage = nil
         await load()
         return true
+    }
+}
+
+
+// MARK: - Gateway change notices (`_acpcode/productivity/changed`)
+
+extension ToolRulesModel: ProductivityChangeListener {
+    // `serverId` here is the MCP server's id, not the app's saved server, so this listener is not bound to one.
+    var changeServerId: String? { nil }
+    var reloadsWhileHeld: Bool { true } // the rules screen is the one that holds
+    var watchedChanges: Set<GatewayProductivityChange> { [.rules] }
+
+    func productivityChanged(_ changed: Set<GatewayProductivityChange>) async {
+        guard !hasUnsavedChanges, !isSaving else { return } // never discard an edit
+        await load(keepingEdits: true)
     }
 }

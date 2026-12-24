@@ -19,14 +19,21 @@ struct TodayView: View {
     @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let service: any ProductivityService
+    private let cache: ProductivityCache?
+    private let serverId: String?
     private let onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)?
 
     /// `onStartSession` opens the session and sends it the composer's text. Without it, Return keeps the draft.
+    /// `cache`, `serverId` and `queueURL` keep the last answer and the queued tasks on the phone for this server.
     init(service: any ProductivityService,
-         onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)? = nil) {
+         onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)? = nil,
+         cache: ProductivityCache? = nil, serverId: String? = nil, queueURL: URL? = nil) {
         self.service = service
+        self.cache = cache
+        self.serverId = serverId
         self.onStartSession = onStartSession
-        _model = StateObject(wrappedValue: TodayModel(service: service))
+        _model = StateObject(wrappedValue: TodayModel(service: service, cache: cache, serverId: serverId,
+                                                      queue: PendingTaskQueues.shared(for: queueURL)))
     }
 
     /// Room for the list and the day timeline side by side. Large text keeps one column.
@@ -35,7 +42,8 @@ struct TodayView: View {
     var body: some View {
         HStack(spacing: 0) {
             column
-            if isWide && segment == .today {
+            // Offline the timeline goes too: its tentative items open a review.
+            if isWide && segment == .today && !model.isOffline {
                 Rectangle().fill(ForkColor.divider).frame(width: 1)
                 DayTimeline(events: model.events, service: service, onOpen: { detailEvent = $0 })
                     .frame(width: min(360, width * 0.38))
@@ -52,16 +60,24 @@ struct TodayView: View {
             header
             switch segment {
             case .today:
-                todayList
+                if model.isOffline {
+                    // The Mac cannot be reached: the saved copy, the queue, and no approval (6.4).
+                    AsleepTodayView(lastAnswered: model.lastAnswered, cached: model.today, queue: model.queue,
+                                    retry: { Task { await model.load() } })
+                } else {
+                    todayList
+                }
             case .upcoming:
-                UpcomingView(service: service)
+                UpcomingView(service: service, cache: cache, serverId: serverId)
             }
-            // Outside the switch, so the draft survives a change of segment.
-            ProductivityComposer(service: service,
-                                 prompt: segment == .today ? "Ask or add a task" : "Ask about the next days",
-                                 onStarted: onStartSession,
-                                 allowsTask: model.today?.canAddTask ?? true,
-                                 onTaskAdded: { Task { await model.refresh() } })
+            // Outside the switch, so the draft survives a change of segment. Offline, nothing can be sent from here.
+            if !model.isOffline {
+                ProductivityComposer(service: service,
+                                     prompt: segment == .today ? "Ask or add a task" : "Ask about the next days",
+                                     onStarted: onStartSession,
+                                     allowsTask: model.today?.canAddTask ?? true,
+                                     onTaskAdded: { Task { await model.refresh() } })
+            }
         }
         .background(ForkColor.page)
         .toolbar {
@@ -342,6 +358,7 @@ struct TodayView: View {
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
                 }
+                if let note = event.assistantNote { AssistantNoteLine(note: note) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if event.isTentative {
@@ -382,6 +399,7 @@ struct TodayView: View {
                             .font(ForkType.rowMeta)
                             .foregroundStyle(ForkColor.textSecondary)
                     }
+                    if let note = task.assistantNote { AssistantNoteLine(note: note) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)

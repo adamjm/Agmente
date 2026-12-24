@@ -3,7 +3,8 @@ import SwiftUI
 /// Today when the Mac cannot be reached (docs/design/productivity-area-plan.md 6.4). It shows the phone's copy with its
 /// age, and nothing can be approved or changed from here. Tasks added here wait in `queue`.
 struct AsleepTodayView: View {
-    let lastAnswered: Date
+    /// Nil when this phone has never had an answer from the Mac.
+    let lastAnswered: Date?
     let cached: ProdToday?
     @ObservedObject var queue: PendingTaskQueue
     let retry: () -> Void
@@ -29,7 +30,6 @@ struct AsleepTodayView: View {
             queueSection
         }
         .forkCardList()
-        .navigationTitle("Today")
         .safeAreaInset(edge: .bottom) { composer }
     }
 
@@ -81,7 +81,7 @@ struct AsleepTodayView: View {
                         .forkCardRow(ForkCardPosition(index: proposals.count + events.count + index, count: total))
                 }
             } header: {
-                ProdSectionHeader(title: "Last night's copy", detail: "From \(ProdFormat.time(cached.checkedAt))")
+                ProdSectionHeader(title: "Last night's copy", detail: "From \(OfflineBanner.moment(cached.checkedAt))")
             }
         } else {
             Section {
@@ -137,13 +137,13 @@ struct AsleepTodayView: View {
         let expired = proposal.expires <= Date()
         return VStack(alignment: .leading, spacing: ForkSpacing.s4) {
             HStack(alignment: .top) {
-                Text(verbatim: proposal.title)
+                Text(verbatim: ProposalReviewModel.visible(proposal.title))
                     .font(ForkType.rowTitle)
                 Spacer(minLength: ForkSpacing.s8)
                 ProdPill(text: expired ? "Expired" : "Paused",
                          glyph: expired ? "clock.badge.xmark" : "pause.circle", tone: .neutral)
             }
-            Text(verbatim: proposal.summary)
+            Text(verbatim: ProposalReviewModel.visible(proposal.summary))
                 .font(ForkType.rowMeta)
                 .foregroundStyle(ForkColor.textSecondary)
             Text(expired ? "It has expired. It can't be approved from here."
@@ -153,10 +153,10 @@ struct AsleepTodayView: View {
             DisclosureGroup("Read it") {
                 ForEach(proposal.arguments) { argument in
                     VStack(alignment: .leading, spacing: ForkSpacing.s4) {
-                        Text(verbatim: argument.key)
+                        Text(verbatim: ProposalReviewModel.visible(argument.key))
                             .font(ForkType.rowMeta)
                             .foregroundStyle(ForkColor.textSecondary)
-                        Text(verbatim: argument.value)
+                        Text(verbatim: ProposalReviewModel.visible(argument.value))
                             .textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
