@@ -30,7 +30,7 @@ struct MCPServersView: View {
             Section {
                 if model.servers.isEmpty {
                     Text("No servers on this phone.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 ForEach(model.servers) { entry in
                     row(for: entry)
@@ -77,7 +77,7 @@ struct MCPServersView: View {
                     Text(entry.name).font(.body)
                     Text(subtitle(for: entry))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .lineLimit(2)
                     if entry.transport == .stdio {
                         Text(MCPServerWarning.stdio)
@@ -93,6 +93,7 @@ struct MCPServersView: View {
                     do { try model.setEnabled(id: entry.id, newValue) } catch { errorText = error.localizedDescription }
                 }
             ))
+                .tint(ForkColor.buttonPrimary)
             .labelsHidden()
         }
     }
@@ -208,6 +209,7 @@ struct MCPServerEditor: View {
                     }
                     .pickerStyle(.segmented)
                     Toggle("Enabled", isOn: $draft.isEnabled)
+                        .tint(ForkColor.buttonPrimary)
                 }
 
                 if draft.transport == .http {
@@ -242,6 +244,7 @@ struct MCPServerEditor: View {
                         Text(MCPServerWarning.stdio)
                             .foregroundStyle(.orange)
                         Toggle("I understand this command runs in the project container", isOn: $draft.acknowledged)
+                            .tint(ForkColor.buttonPrimary)
                     }
                     Section("Command") {
                         TextField("Command", text: $draft.command)
@@ -277,6 +280,7 @@ struct MCPServerEditor: View {
                     Text(MCPServerWarning.alwaysAllow)
                 }
             }
+            .forkPage()
             .navigationTitle(isNew ? "Add MCP server" : "Edit MCP server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

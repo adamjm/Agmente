@@ -24,22 +24,26 @@ struct ToolsView: View {
                 Text(ToolsModel.intro)
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             }
             if model.isOffline {
                 Section {
                     Label(model.servers.isEmpty ? "Your Mac can't be reached." : "Your Mac can't be reached. Showing the last list.", systemImage: "wifi.slash")
                         .font(ForkType.rowMeta)
+                        .forkPageRow()
                 }
             }
             if let message = model.errorMessage, !model.isOffline {
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(ForkColor.tone(.error))
+                        .forkPageRow()
                 }
             }
             if !model.hasLoaded && model.isLoading {
                 Section {
                     ProgressView("Loading tools")
+                        .forkPageRow()
                 }
             }
             if model.hasLoaded, model.servers.isEmpty, model.errorMessage == nil {
@@ -47,24 +51,17 @@ struct ToolsView: View {
                     Text(ToolsModel.emptyText)
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
+                        .forkPageRow()
                 }
             }
             if !model.ready.isEmpty {
-                Section("Set up") {
-                    ForEach(model.ready, id: \.id) { server in
-                        serverRow(server)
-                    }
-                }
+                serverSection("Set up", model.ready)
             }
             if !model.needsAttention.isEmpty {
-                Section("Needs attention") {
-                    ForEach(model.needsAttention, id: \.id) { server in
-                        serverRow(server)
-                    }
-                }
+                serverSection("Needs attention", model.needsAttention)
             }
             if let title = model.routineTitle {
-                Section("Used by") {
+                Section {
                     NavigationLink {
                         RoutinesView(service: service, gate: gate)
                     } label: {
@@ -85,18 +82,23 @@ struct ToolsView: View {
                         .accessibilityElement(children: .combine)
                     }
                     .disabled(model.isOffline)
+                    .forkCardRow(.only)
+                } header: {
+                    ForkSectionHeader(title: "Used by")
                 }
             }
             Section {
                 Text(ToolsModel.footer)
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             }
         }
+        .forkCardList()
         .navigationTitle("Tools")
         .task { await model.load() }
         .refreshable { await model.load() }
-        .safeAreaInset(edge: .bottom) {
+        .forkFooter {
             NavigationLink {
                 NewAssistantSessionView(service: service, onStart: onStart)
             } label: {
@@ -105,8 +107,18 @@ struct ToolsView: View {
             }
             .prodPrimaryButton()
             .disabled(model.isOffline)
-            .padding(ForkSpacing.s16)
-            .background(.bar)
+        }
+    }
+
+    @ViewBuilder
+    private func serverSection(_ title: String, _ servers: [ProdServer]) -> some View {
+        Section {
+            ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
+                serverRow(server)
+                    .forkCardRow(ForkCardPosition(index: index, count: servers.count))
+            }
+        } header: {
+            ForkSectionHeader(title: title)
         }
     }
 

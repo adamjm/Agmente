@@ -4,14 +4,18 @@ import ACPClient
 /// A banner at the top of the gateway home: how many approvals wait, and a way into the inbox.
 struct ApprovalsBanner: View {
     @ObservedObject var inbox: ApprovalsInboxModel
+    /// Projects whose approvals are counted and listed elsewhere (the productivity workspace).
+    var excluding: Set<String> = []
     let open: () -> Void
 
+    private var count: Int { AreaRules.codeApprovalCount(inbox.approvals.map(\.projectId), workspace: excluding) }
+
     var body: some View {
-        if inbox.count > 0 {
+        if count > 0 {
             Button(action: open) {
                 HStack(spacing: 10) {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-                    Text(inbox.count == 1 ? "1 approval waiting" : "\(inbox.count) approvals waiting")
+                    Image(systemName: "hand.raised.fill").foregroundStyle(ForkColor.tone(.approval))
+                    Text(count == 1 ? "1 approval waiting" : "\(count) approvals waiting")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     Spacer()
@@ -20,11 +24,11 @@ struct ApprovalsBanner: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.orange.opacity(0.14)))
+                .forkCard()
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("approvalsBanner")
-            .accessibilityLabel(inbox.count == 1 ? "1 approval waiting" : "\(inbox.count) approvals waiting")
+            .accessibilityLabel(count == 1 ? "1 approval waiting" : "\(count) approvals waiting")
         }
     }
 }
@@ -36,7 +40,10 @@ struct ApprovalsInboxView: View {
     /// For the project and session names on each card.
     let projects: [GatewayProject]
     let sessions: [GatewaySession]
+    var excluding: Set<String> = []
     let onClose: () -> Void
+
+    private var shown: [GatewayApproval] { inbox.approvals.filter { !excluding.contains($0.projectId) } }
 
     var body: some View {
         NavigationStack {
@@ -45,24 +52,24 @@ struct ApprovalsInboxView: View {
                     if let notice = inbox.notice {
                         Label(notice, systemImage: "info.circle")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("approvalsNotice")
                     }
                     if let message = inbox.errorMessage {
                         Label(message, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ForkColor.tone(.approval))
                             .accessibilityIdentifier("approvalsError")
                     }
-                    if inbox.approvals.isEmpty {
+                    if shown.isEmpty {
                         Text("No approvals waiting")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
                             .accessibilityIdentifier("approvalsEmpty")
                     }
-                    ForEach(inbox.approvals) { approval in
+                    ForEach(shown) { approval in
                         ApprovalCard(
                             approval: approval,
                             projectName: projects.first { $0.id == approval.projectId }?.name,
@@ -76,6 +83,7 @@ struct ApprovalsInboxView: View {
                 }
                 .padding(16)
             }
+            .background(ForkColor.page)
             .refreshable { await inbox.refresh() }
             .navigationTitle("Approvals")
 #if os(iOS)
@@ -89,7 +97,7 @@ struct ApprovalsInboxView: View {
     }
 }
 
-private struct ApprovalCard: View {
+struct ApprovalCard: View {
     let approval: GatewayApproval
     let projectName: String?
     let projectKind: ApprovalProjectKind
@@ -105,11 +113,11 @@ private struct ApprovalCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: approval.kind == "execute" ? "terminal" : "wrench.and.screwdriver")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.tone(.approval))
                 Text(verbatim: ProposalReviewModel.visible(approval.title)).font(.headline).lineLimit(2)
                 Spacer()
                 if let since = approval.sinceDate {
-                    Text(since, style: .relative).font(.caption).foregroundStyle(.secondary)
+                    Text(since, style: .relative).font(.caption).foregroundStyle(ForkColor.textSecondary)
                 }
             }
             if productivity == nil, let detail = approval.detail {
@@ -117,12 +125,13 @@ private struct ApprovalCard: View {
                     .font(.system(.footnote, design: .monospaced))
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.12)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ForkColor.page))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(ForkColor.border, lineWidth: 1))
                     .textSelection(.enabled)
             }
             Text([projectName, sessionTitle ?? "New Chat"].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
                 .lineLimit(1)
             if productivity != nil {
                 Button { reviewing = true } label: {
@@ -140,7 +149,7 @@ private struct ApprovalCard: View {
                             Text(option.name).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
-                        .tint(option.isAllow ? .green : .red)
+                        .tint(ForkColor.tone(option.isAllow ? .ok : .error))
                         .disabled(busy)
                         .accessibilityIdentifier("approvalOption.\(approval.approvalId).\(option.optionId)")
                     }
@@ -148,11 +157,13 @@ private struct ApprovalCard: View {
             }
             Button("Cancel request", role: .cancel, action: onCancel)
                 .font(.footnote)
+                // In a List row, a default button would fire on any tap on the card.
+                .buttonStyle(.borderless)
                 .disabled(busy)
                 .accessibilityIdentifier("approvalCancel.\(approval.approvalId)")
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemBackground)))
+        .forkCard()
         .opacity(busy ? 0.6 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval.\(approval.approvalId)")

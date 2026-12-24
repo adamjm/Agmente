@@ -10,16 +10,16 @@ struct ProposalArgumentsView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let to = fields.to {
                 row(label: "To", value: to)
-                Divider()
+                Divider().overlay(ForkColor.divider)
             }
             if let subject = fields.subject {
                 row(label: "Subject", value: subject)
-                Divider()
+                Divider().overlay(ForkColor.divider)
             }
             ForEach(Array(fields.others.enumerated()), id: \.offset) { index, argument in
                 row(label: argument.key, value: argument.value)
                 if index < fields.others.count - 1 || fields.body != nil {
-                    Divider()
+                    Divider().overlay(ForkColor.divider)
                 }
             }
             if let body = fields.body {
@@ -32,7 +32,7 @@ struct ProposalArgumentsView: View {
                     .accessibilityLabel(Text(verbatim: "Body, \(ProposalReviewModel.visible(body))"))
             }
         }
-        .background(RoundedRectangle(cornerRadius: 12).fill(ForkColor.surfaceRow))
+        .forkCard()
     }
 
     /// One very tall `Text` can fail to draw, so long values are laid out in pieces. Nothing is cut.

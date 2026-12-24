@@ -12,7 +12,7 @@ struct GatewayContextBar: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(.quaternary)
                     Capsule()
-                        .fill(Color.accentColor)
+                        .fill(ForkColor.accent)
                         .frame(width: proxy.size.width * fraction)
                 }
             }

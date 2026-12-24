@@ -50,12 +50,12 @@ private struct DayStripCell: View {
             Text(verbatim: count.map(String.init) ?? " ")
                 .font(ForkType.sectionHeader)
         }
-        .foregroundStyle(isActive ? ForkColor.tone(.accent) : ForkColor.textPrimary)
+        .foregroundStyle(isActive ? ForkColor.accent : ForkColor.textPrimary)
         .frame(minWidth: 48)
         .padding(.vertical, ForkSpacing.s4)
         .background(
             RoundedRectangle(cornerRadius: 10)
-                .fill(isActive ? ForkColor.toneFill(.accent) : Color.clear)
+                .fill(isActive ? ForkColor.accentTint : Color.clear)
         )
     }
 }

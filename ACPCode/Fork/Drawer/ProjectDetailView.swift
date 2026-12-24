@@ -36,7 +36,7 @@ struct ProjectDetailView: View {
             } else {
                 Text("This project is no longer listed.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("projectDetailMissing")
@@ -78,19 +78,19 @@ struct ProjectDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(project.path)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .lineLimit(2)
                         .truncationMode(.middle)
                     if let runnerName = GatewayRunnerRules.projectRunnerName(project, runners: runners) {
                         Text(runnerName)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("projectDetailRunner")
                     }
                     if let agent = home.agentState(for: project.id), let text = GatewayAgentStatePresentation.label(agent) {
                         Text(text)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(agent == .running ? Color.blue : Color.secondary)
+                            .foregroundStyle(agent == .running ? ForkColor.tone(.running) : ForkColor.textSecondary)
                     }
                 }
                 Button {
@@ -117,7 +117,7 @@ struct ProjectDetailView: View {
                 if sessions.isEmpty {
                     Text("No sessions yet")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 ForEach(sessions) { session in
                     Button {
@@ -148,7 +148,7 @@ struct ProjectDetailView: View {
             }
         }
 #if os(iOS)
-        .listStyle(.insetGrouped)
+        .listStyle(.insetGrouped).forkPage()
 #endif
         .refreshable { await home.refresh() }
     }

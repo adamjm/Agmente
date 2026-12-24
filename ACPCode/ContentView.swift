@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var serverToEdit: ACPServerConfiguration?
     @State private var previousServerId: UUID?
     @State private var deepLinkNotice: String?
+    /// Which half of the app the drawer shows, and the productivity counts (D-152).
+    @StateObject private var areaModel = ProductivityAreaModel()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -245,7 +247,9 @@ private extension ContentView {
         } else {
             SessionListPage(
                 model: model,
+                areaModel: areaModel,
                 splitSelection: $splitSelection,
+                selectedPage: selectedProductivityPage,
                 onOpen: openFromDrawer,
                 onOpenProjects: openProjectsFromDrawer,
                 onOpenLink: { handleDeepLink($0) },
@@ -305,6 +309,47 @@ private extension ContentView {
     /// Starts a session in a project from the project screen, as the gateway's new-session sheet does (FR-26).
     func startSession(in project: GatewayProject, mcpIDs: [String]?, choice: GatewayNewSessionChoice) async -> String? {
         await model.startGatewaySession(in: project, mcpIDs: mcpIDs, choice: choice)
+    }
+
+    /// The productivity screen in the main area, so the drawer can mark its row.
+    var selectedProductivityPage: ProductivityPage? {
+#if os(macOS)
+        let current = splitSelection
+#else
+        let current = navigationPath.first
+#endif
+        if case .productivity(let page) = current { return page }
+        return nil
+    }
+
+    @ViewBuilder
+    func productivityView(_ page: ProductivityPage) -> some View {
+        if let service = model.productivityService() {
+            switch page {
+            case .approvals:
+                ProposalInboxView(service: service, inbox: model.gatewayApprovals,
+                                  projects: model.gatewayHome.projects, sessions: model.gatewayHome.sessions)
+            case .routines:
+                RoutinesView(service: service)
+            case .tools:
+                ToolsView(service: service, onStart: openStartedSession)
+            case .newSession:
+                NewAssistantSessionView(service: service, onStart: openStartedSession)
+            }
+        } else {
+            Text("The productivity workspace is not connected.")
+                .font(.footnote)
+                .foregroundStyle(ForkColor.textSecondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ForkColor.page)
+        }
+    }
+
+    private func openStartedSession(_ sessionId: String) {
+        Task {
+            await model.gatewayHome.refresh()
+            openLinkedSession(sessionId)
+        }
     }
 
     @ViewBuilder
@@ -372,6 +417,13 @@ private extension ContentView {
                 isOnlyEntry: navigationPath == [.session(sessionId)],
                 openDrawer: { drawerOpen = true }
             ))
+        case .productivity(let page):
+            productivityView(page)
+                .modifier(DrawerEntryModifier(
+                    isOnlyEntry: navigationPath == [.productivity(page)],
+                    openDrawer: { drawerOpen = true }
+                ))
+                .onDisappear { Task { await areaModel.refresh(service: model.productivityService()) } }
         case .developerLogs:
             DeveloperLogsView(log: model.serverLog)
 #if DEBUG && canImport(UIKit)
@@ -555,7 +607,9 @@ private enum AddServerSheet: String, Identifiable {
 
 private struct SessionListPage: View {
     @ObservedObject var model: AppViewModel
+    @ObservedObject var areaModel: ProductivityAreaModel
     @Binding var splitSelection: NavigationDestination?
+    var selectedPage: ProductivityPage?
     /// iOS (D-109): shows a destination in the main area and closes the drawer.
     var onOpen: (NavigationDestination) -> Void = { _ in }
     /// iOS (D-109): shows the Projects view in the main area and closes the drawer.
@@ -580,7 +634,6 @@ private struct SessionListPage: View {
         model.servers.first(where: { $0.id == model.selectedServerId })?.scheme ?? "wss"
     }
     @State private var showingApprovals: Bool = false
-    @State private var showingProductivity: Bool = false
     @State private var showingNewProjectSheet: Bool = false // D-091: New project on a gateway server
     @AppStorage("summaryCardCollapsed") private var summaryCardCollapsed: Bool = false
     @AppStorage("sessionGroupingMode") private var groupingMode: SessionGroupingMode = .byTime
@@ -688,6 +741,37 @@ private struct SessionListPage: View {
 #else
     private var allSessionRows: [AllSessionRow] { [] }
 #endif
+
+    private var hasProductivityArea: Bool {
+        model.selectedServerIsGatewayHome && model.selectedGatewayHasProductivity
+    }
+
+    private var area: AppArea { hasProductivityArea ? areaModel.area : .code }
+
+    private var workspaceIds: Set<String> { AreaRules.workspaceIds(gatewayHome.projects) }
+
+    private var productivityWaiting: Int {
+        AreaRules.workspaceApprovalCount(model.gatewayApprovals.approvals.map(\.projectId), workspace: workspaceIds)
+            + (areaModel.pendingProposals ?? 0)
+    }
+
+    private var codeWaiting: Int {
+        AreaRules.codeApprovalCount(model.gatewayApprovals.approvals.map(\.projectId), workspace: workspaceIds)
+    }
+
+    @ViewBuilder
+    private var productivityContent: some View {
+        ProductivitySidebar(
+            selected: selectedPage,
+            waiting: areaModel.pendingProposals == nil && productivityWaiting == 0 ? nil : productivityWaiting,
+            failedRoutines: areaModel.failedRoutines,
+            recent: AreaRules.recentSessions(gatewayHome.sessions, workspace: workspaceIds)
+                .filter { sessionSearchText.isEmpty || ($0.title ?? "").localizedCaseInsensitiveContains(sessionSearchText) },
+            open: { navigate(to: .productivity($0)) },
+            openSession: { navigate(to: .session($0)) }
+        )
+        OtherAreaBar(count: codeWaiting, area: .code) { areaModel.area = .code }
+    }
 
     /// The row id of the session that is streaming on the selected connection, if any.
     private var activeRowId: String? {
@@ -839,24 +923,25 @@ private struct SessionListPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        SidebarTitleBar(title: "ACP Code")
+                        if hasProductivityArea {
+                            AreaSwitch(area: $areaModel.area)
+                        } else {
+                            SidebarTitleBar(title: "ACP Code")
+                        }
 
+                        if area == .productivity {
+                            productivityContent
+                        } else {
                         summaryCard
 
                         if model.selectedServerIsGatewayHome {
-                            ApprovalsBanner(inbox: model.gatewayApprovals) { showingApprovals = true }
-
-                            if model.selectedGatewayHasProductivity {
-                                SidebarNavRow(title: "Productivity", systemImage: "briefcase", identifier: "sidebarProductivity") {
-                                    showingProductivity = true
-                                }
-                            }
+                            ApprovalsBanner(inbox: model.gatewayApprovals, excluding: workspaceIds) { showingApprovals = true }
 
                             if showsProjectsRow {
                                 SidebarNavRow(
                                     title: "Projects",
                                     systemImage: "folder",
-                                    count: gatewayHome.projects.count,
+                                    count: AreaRules.codeProjects(gatewayHome.projects).count,
                                     identifier: "sidebarProjectsRow"
                                 ) {
 #if os(macOS)
@@ -932,11 +1017,21 @@ private struct SessionListPage: View {
                                 }
                             }
                         }
+                        }
+                        if hasProductivityArea {
+                            OtherAreaBar(count: area == .code ? productivityWaiting : codeWaiting,
+                                         area: area == .code ? .productivity : .code) {
+                                areaModel.area = area == .code ? .productivity : .code
+                            }
+                        }
                     }
                     .padding(.vertical, 8)
                     .padding(.horizontal, 16)
                 }
                 .refreshable {
+                    if hasProductivityArea {
+                        await areaModel.refresh(service: model.productivityService())
+                    }
                     if model.selectedServerIsGatewayHome {
                         async let home: Void = gatewayHome.refresh()
                         async let approvals: Void = model.gatewayApprovals.refresh()
@@ -967,11 +1062,19 @@ private struct SessionListPage: View {
             SidebarBottomBar(
                 initials: SidebarPresentation.initials(for: model.currentServerName),
                 isConnected: model.connectionState == .connected,
+                tint: area == .productivity ? ForkColor.buttonPrimary : nil,
                 onSettings: onOpenSettings,
-                onNewSession: startNewSession,
+                onNewSession: {
+                    if area == .productivity {
+                        navigate(to: .productivity(.newSession))
+                    } else {
+                        startNewSession()
+                    }
+                },
                 onCustomDirectory: openCustomDirectorySheet
             )
         }
+        .background(ForkColor.page)
         .searchable(
             text: $sessionSearchText,
             isPresented: $searchPresented,
@@ -992,6 +1095,12 @@ private struct SessionListPage: View {
             }
         }
         .gatewaySessionDialogs(model.gatewaySessionActions)
+        .task(id: "\(model.selectedServerId?.uuidString ?? "")|\(hasProductivityArea)|\(areaModel.area.rawValue)") {
+            if hasProductivityArea {
+                await areaModel.refresh(service: model.productivityService())
+            }
+        }
+        .onChange(of: model.selectedServerId) { _, _ in areaModel.reset() }
         .sheet(isPresented: $showingNewProjectSheet) {
             // D-091: the gateway makes <root>/<name> and registers it; the new project is then selected.
             GatewayNewProjectSheet(
@@ -1011,31 +1120,15 @@ private struct SessionListPage: View {
                 inbox: model.gatewayApprovals,
                 projects: gatewayHome.projects,
                 sessions: gatewayHome.sessions,
+                excluding: hasProductivityArea ? workspaceIds : [],
                 onClose: { showingApprovals = false }
             )
-        }
-        .sheet(isPresented: $showingProductivity) {
-            if let service = model.productivityService() {
-                ProductivityHubView(
-                    service: service,
-                    onStartSession: { _ in
-                        showingProductivity = false
-                        Task { await gatewayHome.refresh() }
-                    },
-                    onClose: { showingProductivity = false }
-                )
-            } else {
-                Text("The productivity workspace is not connected.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding()
-            }
         }
         .sheet(isPresented: $showingNewSessionSheet) {
             if model.selectedServerIsGatewayHome {
                 // A gateway server picks a project, not a path (FR-26).
                 GatewayNewSessionSheet(
-                    projects: gatewayHome.projects,
+                    projects: AreaRules.codeProjects(gatewayHome.projects),
                     initialSelection: gatewayHome.selectedProjectId,
                     blankWorkingDirectory: model.defaultWorkingDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                     mcpClient: { [weak model] in model?.selectedGatewayClient() },
@@ -2017,6 +2110,8 @@ private enum NavigationDestination: Hashable {
     case folderSessions(path: String, displayName: String)
     /// A gateway project's screen, in the iOS main area (D-109). Never pushed on macOS.
     case projectDetail(String)
+    /// A screen of the productivity area (D-152).
+    case productivity(ProductivityPage)
 }
 
 #if !os(macOS)

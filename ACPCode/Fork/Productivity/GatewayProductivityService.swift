@@ -240,6 +240,13 @@ final class GatewayProductivityService: ProductivityService {
             return try await body()
         } catch let error as GatewayProductivityError {
             throw Self.productivityError(error)
+        } catch let error as ProductivityError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Anything else comes from the connection itself (a socket that closed or never opened).
+            throw ProductivityError.offline
         }
     }
 

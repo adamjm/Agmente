@@ -379,6 +379,14 @@ Plan notes (2026-12-23):
 
 - 2026-12-24: the model-written draft (part of 14.2) is built (D-151, RESULTS). 14.2 stays unticked: no run with a real model. `scripts/check.sh` passes.
 
+## Design alignment (D-152, 2026-12-24)
+
+Plan: `docs/design/design-alignment-plan.md`.
+- [x] DA.1 Tokens, shared components and accent colour.
+- [ ] DA.2 Screens restyled, productivity and Code.
+- [x] DA.3 Drawer areas and productivity sidebar.
+- [x] DA.4 Tests and simulator screenshots, recorded in RESULTS.
+
 ## Backlog (set aside 2026-11-07)
 
 Owner decision, 2026-11-07: Linux host work is moved to the backlog. Not started; re-open when a Linux host is available.

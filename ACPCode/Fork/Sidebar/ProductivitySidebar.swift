@@ -1,0 +1,77 @@
+import SwiftUI
+import ACPClient
+
+/// The drawer's content for the productivity area: its screens, then the workspace's recent sessions.
+/// Today, Upcoming and Tasks have no gateway data yet, so they have no row.
+struct ProductivitySidebar: View {
+    let selected: ProductivityPage?
+    /// Held calls of workspace sessions plus stored proposals. Nil while not known.
+    let waiting: Int?
+    let failedRoutines: Int?
+    let recent: [GatewaySession]
+    let open: (ProductivityPage) -> Void
+    let openSession: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            row(.approvals, "Approvals", "hand.raised", "productivityApprovals") {
+                if let waiting, waiting > 0 {
+                    Text("\(waiting)")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(ForkColor.tone(.approval))
+                        .accessibilityLabel("\(waiting) waiting")
+                }
+            }
+            row(.routines, "Routines", "arrow.triangle.2.circlepath", "productivityRoutines") {
+                if let failedRoutines, failedRoutines > 0 {
+                    ProdPill(text: "\(failedRoutines) failed", glyph: "exclamationmark.triangle", tone: .error)
+                }
+            }
+            row(.tools, "Tools", "wrench.and.screwdriver", "productivityTools") { EmptyView() }
+            row(.newSession, "New session", "plus.bubble", "productivityNewSession") { EmptyView() }
+
+            if !recent.isEmpty {
+                SidebarSectionHeader(title: "Recent")
+                    .padding(.top, 12)
+                ForEach(recent) { session in
+                    Button { openSession(session.sessionId) } label: {
+                        SidebarSessionRow(title: session.title ?? "New Chat",
+                                          status: ForkStatusKind(session.status),
+                                          unread: session.unread,
+                                          isHighlighted: session.status == .running)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("productivitySession.\(session.sessionId)")
+                }
+            }
+        }
+    }
+
+    private func row<Trailing: View>(_ page: ProductivityPage, _ title: String, _ glyph: String, _ identifier: String,
+                                     @ViewBuilder trailing: () -> Trailing) -> some View {
+        Button { open(page) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: glyph)
+                    .font(.body.weight(.medium))
+                    .frame(width: SidebarStyle.rowIconWidth)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(selected == page ? .body.weight(.semibold) : .body)
+                Spacer(minLength: 8)
+                trailing()
+            }
+            .foregroundStyle(ForkColor.textPrimary)
+            .padding(.horizontal, SidebarStyle.rowHorizontalPadding)
+            .padding(.vertical, SidebarStyle.rowVerticalPadding)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background {
+                if selected == page {
+                    RoundedRectangle(cornerRadius: SidebarStyle.rowCornerRadius).fill(ForkColor.sidebarSelected)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+}

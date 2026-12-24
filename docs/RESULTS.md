@@ -2288,3 +2288,40 @@ Not done or not verified:
 - Cause: commit 7f613ab changed the answer before any agent has run (runner's name, empty version, so another agent is not shown as Bob) and did not update `gateway/test/supervisor.test.mjs`.
 - Fix: the test now asserts that behaviour exactly, and also that the capabilities equal the Bob 2.0.9 fixture. No gateway code changed.
 - `scripts/check.sh` -> exit 0, "All checks passed."
+
+## 2026-12-24: real omp 19.8.11 under real srt on the test gateway
+
+Setup: a throwaway gateway on 127.0.0.1:8788, `runner.kind: "srt"` (srt 0.0.83), two model hosts on the LAN, sample mail and calendar MCP servers. Keys were dummy values.
+
+- `curl` under srt reached both model hosts (HTTP 401). Command: `srt -s <settings> -- curl http://<host>/v1/models`.
+- Long state path: `session/new` failed with `EPERM ... lstat '/tmp/omp-501/<hash>.sock'`. `ipcEndpoint` (pi-natives 19.8.11, `index.d.ts`) uses `/tmp/omp-<euid>/` when `<dir>/<name>.sock` does not fit 104 bytes, and srt denies `/tmp`. With the state folder at `~/acpt/state` it passed. The longest state path that still works is unknown.
+- Then, for a code project and for the workspace: `session/new` passed, and the prompt returned the model host's `401 Invalid API key` (about 30 s for the code project, about 200 s for the workspace; cause of the difference unknown).
+- The workspace session listed `mcp__gw_mail_{search_mail,read_mail,draft_reply}` and `mcp__gw_calendar_{list_events,create_event}`. The Off and unreviewed tools were absent.
+- Not checked: a completed model answer, a tool call, an approval (no key).
+
+## 2026-12-24: same test gateway with the owner's keys (model omlx1/Qwen4-35B-A3B-4bit)
+
+Command: `node drive2.mjs <code|productivity> <prompt>` in `~/acpt` (throwaway WebSocket client).
+
+- Code session, "Reply with the single word ready.": reply `ready`, `end_turn`, 83 s.
+- Workspace session, mail search: `mcp__gw_mail_search_mail` ran without a prompt and completed; the reply reported the sample server's placeholder result; `end_turn`, 19 s.
+- Workspace session, draft reply: `mcp__gw_mail_read_mail` ran, then `mcp__gw_mail_draft_reply` raised an approval request (`mail: draft_reply`, with the arguments). Left unanswered. The approve path was not run.
+
+## 2026-12-24: Productivity Approvals did not show held calls
+
+- Seen on the simulator (iPhone 17 Pro): the home banner read "1 approval waiting", Productivity, Approvals read "Nothing is waiting for approval." That screen listed only stored routine proposals. After a gateway restart it also read "Something went wrong" (the app had not reconnected).
+- Fix: the screen also lists the workspace's held approvals with the same card and review sheet; a connection error that is not a gateway error now reads as offline (cause of the generic text not proven).
+- Command: `xcodebuild ... -destination 'id=<iPhone 17 Pro>' test -only-testing:ACPCodeTests` → 968 XCTest (1 skipped, 0 failures), 376 Swift Testing, 0 failures.
+- Simulator: the card shows, and the review sheet shows all four arguments with "Allow once" and "Reject". Neither was pressed at first. The owner then pressed "Allow once": the gateway log shows `approvals/answer`, `approval_answered` (owner/sim), then one `proxy_call` `mail/mail_draft_reply`, and the screen read "Nothing is waiting for approval." "Reject" was not run.
+- Open: the app did not reconnect by itself after the gateway restarted; the app tests leave `localhost:9999` servers in the simulator's store and change the selected server.
+
+## 2026-12-24: Design alignment (D-152), DA.1 to DA.4
+
+- Build and tests: `xcodebuild -project ACPCode.xcodeproj -scheme ACPCode -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test -only-testing:ACPCodeTests` → 1,350 passed, 1 skipped, 0 failed. `scripts/check.sh` → exit 0, "All checks passed." (run before the last change, which removed the composer's unused mic button).
+- First test run: one crash in `GatewaySessionStopTests`. Its fake gateway appended to a list from two tasks at once. The fake now takes a lock. No assertion changed.
+- Seen on the simulator with sample data (`-productivityGallery`), light: Today, Upcoming, Tasks, Review, Asleep, Tools, Rules, Routines. Dark: Today, Review, Routines. Accessibility XL text: Today, Review, Routines, Tools; content wraps and scrolls. The Review footer takes about half the screen at that size.
+- Seen with the test gateway: drawer in both areas, Tools, a session screen (light and dark).
+- Not seen on screen: New session, routine builder, review, rehearsal and files; Projects, project detail, Git, MCP, Skills, Settings subpages, sheets; iPad; Increase Contrast; a device.
+- Not built: the iPad three-column layout, week grid and day timeline (PLAN 15). Today, Upcoming and Tasks have no gateway data and show only in the sample gallery.
+- Differences from the wireframes that remain: list rows show a disclosure chevron; the seventh run mark wraps to a second line on the routines list; navigation bars and segmented pickers are the system's.
+- DA.2 stays unticked: the screens listed as not seen were not checked.

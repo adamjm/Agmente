@@ -22,6 +22,8 @@ struct SidebarBottomBar: View {
     /// Initials of the current server. Empty shows a generic person icon.
     let initials: String
     let isConnected: Bool
+    /// The capsule's fill. Nil is the ink capsule of the Code area.
+    var tint: Color? = nil
     let onSettings: () -> Void
     let onNewSession: () -> Void
     let onCustomDirectory: () -> Void
@@ -29,7 +31,7 @@ struct SidebarBottomBar: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var pillTint: Color {
-        SidebarStyle.pillTint(for: colorScheme)
+        tint ?? SidebarStyle.pillTint(for: colorScheme)
     }
 
     private var pillHeight: CGFloat {

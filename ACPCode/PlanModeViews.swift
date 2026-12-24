@@ -48,7 +48,7 @@ struct ProposedPlanCard: View {
                 Text("Proposed Plan")
                     .font(.footnote.weight(.semibold))
             }
-            .foregroundStyle(.blue)
+            .foregroundStyle(ForkColor.accent)
 
             // Plan content
             if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -63,7 +63,7 @@ struct ProposedPlanCard: View {
                         .controlSize(.small)
                     Text("Planning...")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
             }
 
@@ -79,7 +79,7 @@ struct ProposedPlanCard: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color.blue)
+                        .background(ForkColor.buttonPrimary)
                         .foregroundStyle(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
@@ -90,8 +90,8 @@ struct ProposedPlanCard: View {
                             .font(.footnote.weight(.medium))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(Color(.systemGray5))
-                            .foregroundStyle(.secondary)
+                            .background(ForkColor.sidebarSelected)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
@@ -100,7 +100,7 @@ struct ProposedPlanCard: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
-        .background(Color.blue.opacity(0.08))
+        .background(ForkColor.accentTint)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
@@ -183,7 +183,7 @@ struct UserInputQuestionsSheet: View {
         HStack(spacing: 6) {
             ForEach(0..<questions.count, id: \.self) { index in
                 Circle()
-                    .fill(index == currentPage ? Color.blue : Color(.systemGray4))
+                    .fill(index == currentPage ? ForkColor.buttonPrimary : ForkColor.controlBorder)
                     .frame(width: 7, height: 7)
                     .onTapGesture { currentPage = index }
             }
@@ -215,7 +215,7 @@ struct UserInputQuestionsSheet: View {
                 if question.multiSelect {
                     Text("Select all that apply")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
 
                 // Options
@@ -260,7 +260,7 @@ struct UserInputQuestionsSheet: View {
                 Image(systemName: isSelected
                     ? (question.multiSelect ? "checkmark.square.fill" : "largecircle.fill.circle")
                     : (question.multiSelect ? "square" : "circle"))
-                    .foregroundStyle(isSelected ? .blue : .secondary)
+                    .foregroundStyle(isSelected ? ForkColor.accent : ForkColor.textSecondary)
                     .font(.title3)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -270,7 +270,7 @@ struct UserInputQuestionsSheet: View {
                     if let desc = option.description, !desc.isEmpty {
                         Text(desc)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -279,11 +279,11 @@ struct UserInputQuestionsSheet: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(isSelected ? Color.blue.opacity(0.08) : Color(.systemGray6))
+            .background(isSelected ? ForkColor.accentTint : ForkColor.card)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(isSelected ? Color.blue.opacity(0.3) : Color(.systemGray4).opacity(0.5), lineWidth: 1)
+                    .stroke(isSelected ? ForkColor.buttonPrimary.opacity(0.3) : ForkColor.controlBorder.opacity(0.5), lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -295,7 +295,7 @@ struct UserInputQuestionsSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(option.label)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
 
             if option.isSecret {
                 SecureField("Enter value...", text: Binding(
@@ -313,7 +313,7 @@ struct UserInputQuestionsSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color(.systemGray6))
+        .background(ForkColor.card)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
@@ -334,7 +334,7 @@ struct UserInputQuestionsSheet: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(Color(.systemGray5))
+                    .background(ForkColor.sidebarSelected)
                     .foregroundStyle(.primary)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
@@ -354,7 +354,7 @@ struct UserInputQuestionsSheet: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(hasAnySelection ? Color.blue : Color.blue.opacity(0.4))
+                    .background(hasAnySelection ? ForkColor.buttonPrimary : ForkColor.buttonPrimary.opacity(0.4))
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
@@ -372,7 +372,7 @@ struct UserInputQuestionsSheet: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(Color.blue)
+                    .background(ForkColor.buttonPrimary)
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }

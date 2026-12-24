@@ -39,8 +39,10 @@ struct ProposalEditView: View {
                     }
                 } footer: {
                     Text("Saving makes a new revision. It still needs Approve.")
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
             }
+            .forkPage()
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

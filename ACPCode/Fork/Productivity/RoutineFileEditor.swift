@@ -38,7 +38,7 @@ struct RoutineFileEditor: View {
                     .font(.system(.body, design: .monospaced))
                     .accessibilityLabel("\(title) text")
                     .padding(ForkSpacing.s8)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(ForkColor.surfaceRow))
+                    .forkCard(border: ForkColor.controlBorder)
 
                 if overLimit {
                     Label("Over 64 KiB. Shorten the file to save it.", systemImage: "exclamationmark.triangle")

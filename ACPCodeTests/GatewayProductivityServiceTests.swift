@@ -352,3 +352,35 @@ final class GatewayProductivityServiceTests: XCTestCase {
         await assertFails({ $0 == .unavailable }) { _ = try await service.addTask(title: "x", clientId: UUID()) }
     }
 }
+
+/// The Productivity approvals screen also shows the calls a live session is holding, and says it is offline when the
+/// connection itself fails.
+@MainActor
+final class ProductivityHeldApprovalTests: XCTestCase {
+
+    func testOnlyWorkspaceApprovalsAreShown() {
+        let projects = [
+            GatewayProject(id: "code", name: "app", path: "/p/app"),
+            GatewayProject(id: "work", name: "Productivity", path: "/p/work", kind: "productivity"),
+        ]
+        let held = ["code", "work", "gone"].map {
+            GatewayApproval(approvalId: "a-\($0)", sessionId: "s", projectId: $0, toolCall: .object([:]),
+                            options: [], since: "2026-12-24T00:00:00Z")
+        }
+        XCTAssertEqual(ProposalInboxView.workspaceApprovals(held, projects: projects).map(\.approvalId), ["a-work"])
+    }
+
+    func testAConnectionFailureReadsAsOffline() async {
+        struct SocketClosed: Error {}
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/proposals/list") { _ in throw SocketClosed() }
+        let service = GatewayProductivityService(workspace: GatewayWorkspace(caller), isCurrent: { true },
+                                                 startSession: { _ in "s" })
+        do {
+            _ = try await service.pendingProposals()
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? ProductivityError)?.message, ProductivityError.offline.message)
+        }
+    }
+}

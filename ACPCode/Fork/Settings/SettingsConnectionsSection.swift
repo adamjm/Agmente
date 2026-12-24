@@ -61,7 +61,7 @@ struct SettingsConnectionsSection: View {
                 Button {
                     showingAdd = true
                 } label: {
-                    SettingsRow(icon: "plus.circle", title: "Add connection", iconColor: .accentColor)
+                    SettingsRow(icon: "plus.circle", title: "Add connection", iconColor: ForkColor.accent)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

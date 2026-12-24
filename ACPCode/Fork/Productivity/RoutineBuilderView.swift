@@ -29,8 +29,7 @@ struct RoutineBuilderView: View {
                 TextEditor(text: $model.text)
                     .frame(minHeight: 160)
                     .padding(ForkSpacing.s8)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(ForkColor.surfaceRow))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.4)))
+                    .forkCard(border: ForkColor.controlBorder)
                     .accessibilityLabel("What should happen, and when?")
 
                 Text("A model drafts the routine from your words, with only the servers you pick. It is saved turned off, and you review it next.")
@@ -62,15 +61,13 @@ struct RoutineBuilderView: View {
         }
         .navigationTitle("New routine")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
+        .forkFooter {
             Button { model.startDraft() } label: {
                 Text("Draft the routine")
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .prodPrimaryButton()
             .disabled(!model.canDraft)
-            .padding()
-            .background(.bar)
         }
         .navigationDestination(item: $model.draftedRoutineId) { routineId in
             RoutineReviewView(service: service, routineId: routineId, gate: gate)
@@ -117,7 +114,7 @@ struct RoutineBuilderView: View {
                         .disabled(model.phase == .drafting)
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 12).fill(ForkColor.surfaceRow))
+                .forkCard()
                 Text("A routine with no servers has no tools. A routine never loosens your tool rules.")
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
@@ -158,7 +155,7 @@ struct RoutineBuilderView: View {
                     .disabled(model.phase == .drafting)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 12).fill(ForkColor.surfaceRow))
+            .forkCard()
         }
     }
 

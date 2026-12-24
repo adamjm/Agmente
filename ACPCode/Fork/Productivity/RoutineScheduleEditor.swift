@@ -52,6 +52,7 @@ struct RoutineScheduleEditor: View {
                                 if isOn { days.insert(day) } else { days.remove(day) }
                             }
                         ))
+                            .tint(ForkColor.buttonPrimary)
                     }
                 } header: {
                     Text("Days")
@@ -82,6 +83,7 @@ struct RoutineScheduleEditor: View {
                     }
                 }
             }
+            .forkPage()
             .navigationTitle("Schedule")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

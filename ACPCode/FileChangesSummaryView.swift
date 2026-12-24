@@ -164,6 +164,7 @@ struct FileChangesSummaryView: View {
                 Button("Review", action: onReview)
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.borderedProminent)
+                    .tint(ForkColor.buttonPrimary)
             }
 
             ForEach(uniqueItems) { item in

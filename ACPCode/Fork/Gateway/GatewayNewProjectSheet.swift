@@ -59,7 +59,7 @@ struct GatewayNewProjectSheet: View {
                     } else if let root = model.roots.first {
                         Text(root)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("newProjectRoot")
                     }
                     if model.isLoadingRoots {
@@ -68,7 +68,7 @@ struct GatewayNewProjectSheet: View {
                     if let preview = model.folderPreview, model.canCreate {
                         Text(preview)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .lineLimit(2)
                             .truncationMode(.middle)
                             .accessibilityIdentifier("newProjectPath")
@@ -96,6 +96,7 @@ struct GatewayNewProjectSheet: View {
                     }
                 }
             }
+            .forkPage()
             .navigationTitle("New Project")
 #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -138,6 +139,7 @@ struct GatewayNewProjectSheet: View {
     private var gitSection: some View {
         Section {
             Toggle("Create Git repository", isOn: $model.gitEnabled)
+                .tint(ForkColor.buttonPrimary)
                 .disabled(model.gitUnsupported)
                 .accessibilityIdentifier("newProjectGitToggle")
             if model.gitEnabled && !model.gitUnsupported {
@@ -162,7 +164,7 @@ struct GatewayNewProjectSheet: View {
                     } label: {
                         LabeledContent("Credential") {
                             Text(model.selectedCredentialName)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                         }
                     }
                     .accessibilityLabel("Credential, \(model.selectedCredentialName)")

@@ -35,7 +35,7 @@ private struct SidebarProjectHeader: View {
                 Text("\(section.unread)")
                     .font(.caption2.weight(.bold))
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(Color.accentColor))
+                    .background(Capsule().fill(ForkColor.buttonPrimary))
                     .foregroundStyle(.white)
                     .accessibilityLabel("\(section.unread) unread")
             }
@@ -118,7 +118,7 @@ struct SidebarGatewaySections: View {
                     .padding(.horizontal, SidebarStyle.rowHorizontalPadding)
                     .accessibilityIdentifier("gatewayHomeError")
             }
-            let sections = home.sections(search: search)
+            let sections = home.sections(search: search).filter { !($0.project?.isProductivityWorkspace ?? false) }
             if sections.isEmpty && home.hasLoaded {
                 Text(search.isEmpty ? "No projects yet. Register one on the gateway to start a session." : "No matching sessions")
                     .font(.subheadline)

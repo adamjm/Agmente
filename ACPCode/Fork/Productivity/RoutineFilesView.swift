@@ -222,7 +222,7 @@ struct RoutineFilesView: View {
         }
         .navigationTitle("Files")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
+        .forkFooter {
             Button {
                 guard let current = model.current else { return }
                 editing = EditTarget(kind: model.selected, version: current, text: model.currentText)
@@ -232,8 +232,6 @@ struct RoutineFilesView: View {
             }
             .prodPrimaryButton()
             .disabled(model.current == nil || model.isSaving)
-            .padding()
-            .background(.bar)
         }
         .sheet(item: $editing) { target in
             RoutineFileEditor(title: target.kind.rawValue, initialText: target.text,
@@ -309,6 +307,7 @@ struct RoutineFilesView: View {
                 }
             }
         }
+        .forkPage()
     }
 }
 
@@ -338,6 +337,7 @@ private struct RoutineCompareView: View {
                     Label("These files are too long to compare line by line.", systemImage: "exclamationmark.triangle")
                 }
             }
+            .forkPage()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

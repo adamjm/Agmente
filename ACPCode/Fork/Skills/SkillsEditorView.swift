@@ -15,7 +15,7 @@ struct SkillsListView: View {
             }
             Section {
                 if model.skills.isEmpty && !model.isLoading {
-                    Text("No skills in this project.").foregroundStyle(.secondary)
+                    Text("No skills in this project.").foregroundStyle(ForkColor.textSecondary)
                 }
                 ForEach(model.skills) { skill in
                     NavigationLink {
@@ -23,7 +23,7 @@ struct SkillsListView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(skill.name).font(.body.monospaced())
-                            Text("\(skill.bytes) bytes").font(.caption).foregroundStyle(.secondary)
+                            Text("\(skill.bytes) bytes").font(.caption).foregroundStyle(ForkColor.textSecondary)
                         }
                     }
                     .swipeActions {
@@ -128,6 +128,7 @@ struct SkillEditorView: View {
                 }
             }
         }
+        .forkPage()
         .navigationTitle(existingName ?? "New skill")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

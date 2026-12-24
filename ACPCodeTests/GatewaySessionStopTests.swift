@@ -10,9 +10,10 @@ private final class StopFakeGateway: GatewayCalling, @unchecked Sendable {
     var calls: [(method: String, params: ACP.Value?)] = []
     var results: [String: ACP.Value] = [:]
     var errors: [String: Error] = [:]
+    private let lock = NSLock()
 
     func gatewayCall(method: String, params: ACP.Value?) async throws -> ACP.Value {
-        calls.append((method, params))
+        lock.withLock { calls.append((method, params)) } // the home model reads two lists at once
         if let error = errors[method] { throw error }
         return results[method] ?? .null
     }

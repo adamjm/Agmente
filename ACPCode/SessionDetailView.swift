@@ -89,7 +89,7 @@ struct SessionDetailView: View {
                 if let label = gatewayRunnerLabel {
                     Text(label)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .accessibilityIdentifier("sessionHeaderRunner")
@@ -421,7 +421,7 @@ private extension SessionDetailView {
                             PixelBot()
                             Text("Start building here")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                         }
                         .padding(.top, 60)
                     }
@@ -512,7 +512,7 @@ private extension SessionDetailView {
                         PixelBot()
                         Text("Start building here")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                     }
                     .padding(.top, 60)
                 }
@@ -599,9 +599,9 @@ private extension SessionDetailView {
                             } label: {
                                 Image(systemName: "folder")
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(model.currentSessionCwd.isEmpty ? .secondary : .primary)
+                                    .foregroundStyle(model.currentSessionCwd.isEmpty ? ForkColor.textSecondary : .primary)
                                     .frame(width: 32, height: 32)
-                                    .background(Circle().fill(Color(.systemGray5)))
+                                    .background(Circle().fill(ForkColor.sidebarSelected))
                                     .forkHitTarget()
                             }
                             .buttonStyle(.plain)
@@ -642,11 +642,11 @@ private extension SessionDetailView {
             .padding(.bottom, 8)
             .background(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(Color(.systemBackground))
+                    .fill(ForkColor.card)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color(.systemGray4), lineWidth: 0.5)
+                    .stroke(ForkColor.controlBorder, lineWidth: 0.5)
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -682,11 +682,11 @@ private extension SessionDetailView {
                             }
                             Text(command.description)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                             if let hint = command.inputHint {
                                 Text(hint)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(ForkColor.textSecondary)
                             }
                         }
                         Spacer()
@@ -699,7 +699,7 @@ private extension SessionDetailView {
                 .font(.footnote.weight(.semibold))
                 .padding(8)
                 .background(
-                    Color(.systemGray5)
+                    ForkColor.sidebarSelected
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .forkHitTarget()
@@ -720,11 +720,11 @@ private extension SessionDetailView {
                 }
                 Text(command.description)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                 if let hint = command.inputHint {
                     Text(hint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
             }
 
@@ -737,7 +737,7 @@ private extension SessionDetailView {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .forkHitTarget()
                     .accessibilityLabel("Clear selected command")
             }
@@ -745,7 +745,7 @@ private extension SessionDetailView {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 10)
-        .background(Color(.systemGray6))
+        .background(ForkColor.card)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
@@ -773,7 +773,7 @@ private extension SessionDetailView {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(supportsImages ? .primary : .quaternary)
                 .frame(width: 32, height: 32)
-                .background(Circle().fill(supportsImages ? Color(.systemGray5) : Color(.systemGray6)))
+                .background(Circle().fill(supportsImages ? ForkColor.sidebarSelected : ForkColor.card))
                 .forkHitTarget()
                 .accessibilityLabel("Attach image")
         }
@@ -805,7 +805,7 @@ private extension SessionDetailView {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color(.systemGray4), lineWidth: 1)
+                                    .stroke(ForkColor.controlBorder, lineWidth: 1)
                             )
                         
                         // Remove button
@@ -817,7 +817,7 @@ private extension SessionDetailView {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 18))
                                 .foregroundStyle(.white, Color(.systemGray))
-                                .background(Circle().fill(Color(.systemBackground)).padding(2))
+                                .background(Circle().fill(ForkColor.card).padding(2))
                                 .accessibilityLabel("Remove image")
                         }
                         .offset(x: 6, y: -6)
@@ -933,7 +933,7 @@ private extension SessionDetailView {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
-                            .background(Color.blue.opacity(0.08))
+                            .background(ForkColor.accentTint)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                 }
@@ -1106,7 +1106,7 @@ private extension SessionDetailView {
                 let displayOutput = output.truncatedToolOutput(maxLines: 6, maxChars: 1_200)
                 Text(displayOutput)
                     .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
             }
@@ -1231,7 +1231,7 @@ private extension SessionDetailView {
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -1280,11 +1280,11 @@ private extension SessionDetailView {
                         .font(.footnote.weight(.medium))
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color(.systemGray5))
+                .background(ForkColor.sidebarSelected)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             .menuStyle(.borderlessButton)
@@ -1306,7 +1306,7 @@ private extension SessionDetailView {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background((option.currentValue.boolValue ?? false) ? Color.green.opacity(0.15) : Color(.systemGray5))
+                .background((option.currentValue.boolValue ?? false) ? Color.green.opacity(0.15) : ForkColor.sidebarSelected)
                 .foregroundStyle((option.currentValue.boolValue ?? false) ? Color.green : Color.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
@@ -1360,18 +1360,18 @@ private extension SessionDetailView {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "brain")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .padding(.top, 1)
 
                     Text("Thinking")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
 
                     Spacer()
 
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
 
                     if isStreaming {
                         ProgressView()
@@ -1384,13 +1384,13 @@ private extension SessionDetailView {
 
             if isExpanded {
                 MarkdownText(content: text, font: .caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color(.systemGray6))
+        .background(ForkColor.card)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
@@ -1418,7 +1418,7 @@ private extension SessionDetailView {
 
     func colorForToolKind(_ kind: String?) -> Color {
         switch kind {
-        case "read": return .blue
+        case "read": return ForkColor.accent
         case "edit": return .orange
         case "delete": return .red
         case "execute": return .purple
@@ -1456,9 +1456,9 @@ private extension SessionDetailView {
 //                 VStack(spacing: 12) {
 //                     Image(systemName: "slash.circle")
 //                         .font(.system(size: 36))
-//                         .foregroundStyle(.secondary)
+//                         .foregroundStyle(ForkColor.textSecondary)
 //                     Text("No commands available")
-//                         .foregroundStyle(.secondary)
+//                         .foregroundStyle(ForkColor.textSecondary)
 //                 }
 //                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 //                 .background(Color(.systemGroupedBackground))
@@ -1482,11 +1482,11 @@ private extension SessionDetailView {
 //                                 }
 //                                 Text(command.description)
 //                                     .font(.subheadline)
-//                                     .foregroundStyle(.secondary)
+//                                     .foregroundStyle(ForkColor.textSecondary)
 //                                 if let hint = command.inputHint {
 //                                     Text(hint)
 //                                         .font(.caption)
-//                                         .foregroundStyle(.secondary)
+//                                         .foregroundStyle(ForkColor.textSecondary)
 //                                 }
 //                             }
 //                             Spacer()
@@ -1535,9 +1535,9 @@ struct WorkingDirectoryPickerSheet: View {
                     } else {
                         HStack {
                             Image(systemName: "folder.fill")
-                                .foregroundStyle(.blue)
+                                .foregroundStyle(ForkColor.accent)
                             Text(model.currentSessionCwd.isEmpty ? "Not set" : model.currentSessionCwd)
-                                .foregroundStyle(model.currentSessionCwd.isEmpty ? .secondary : .primary)
+                                .foregroundStyle(model.currentSessionCwd.isEmpty ? ForkColor.textSecondary : .primary)
                                 .lineLimit(2)
                                 .truncationMode(.middle)
                         }
@@ -1562,13 +1562,13 @@ struct WorkingDirectoryPickerSheet: View {
                                 Image(systemName: "folder.badge.gearshape")
                                     .foregroundStyle(.orange)
                                 Text(model.workingDirectory.isEmpty ? "Not set" : model.workingDirectory)
-                                    .foregroundStyle(model.workingDirectory.isEmpty ? .secondary : .primary)
+                                    .foregroundStyle(model.workingDirectory.isEmpty ? ForkColor.textSecondary : .primary)
                                     .lineLimit(2)
                                     .truncationMode(.middle)
                                 Spacer()
                                 if pendingWorkingDirectory == model.workingDirectory {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(ForkColor.accent)
                                 }
                             }
                         }
@@ -1578,7 +1578,7 @@ struct WorkingDirectoryPickerSheet: View {
                             Image(systemName: "folder.badge.gearshape")
                                 .foregroundStyle(.orange)
                             Text(model.workingDirectory.isEmpty ? "Not set" : model.workingDirectory)
-                                .foregroundStyle(model.workingDirectory.isEmpty ? .secondary : .primary)
+                                .foregroundStyle(model.workingDirectory.isEmpty ? ForkColor.textSecondary : .primary)
                                 .lineLimit(2)
                                 .truncationMode(.middle)
                         }
@@ -1604,7 +1604,7 @@ struct WorkingDirectoryPickerSheet: View {
                                 } label: {
                                     HStack {
                                         Image(systemName: "folder")
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(ForkColor.textSecondary)
                                         Text(directory)
                                             .font(.system(.body, design: .monospaced))
                                             .lineLimit(1)
@@ -1612,7 +1612,7 @@ struct WorkingDirectoryPickerSheet: View {
                                         Spacer()
                                         if pendingWorkingDirectory == directory {
                                             Image(systemName: "checkmark")
-                                                .foregroundStyle(Color.accentColor)
+                                                .foregroundStyle(ForkColor.accent)
                                         }
                                     }
                                 }
@@ -1620,7 +1620,7 @@ struct WorkingDirectoryPickerSheet: View {
                             } else {
                                 HStack {
                                     Image(systemName: "folder")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(ForkColor.textSecondary)
                                     Text(directory)
                                         .font(.system(.body, design: .monospaced))
                                         .lineLimit(1)

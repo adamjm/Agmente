@@ -6,7 +6,7 @@ import SwiftUI
 
 enum SidebarStyle {
     /// Light grey fill behind the running row (the reference's selected-row highlight).
-    static var rowHighlight: Color { Color(.systemGray5) }
+    static var rowHighlight: Color { ForkColor.sidebarSelected }
     /// The dot for a running or unread session.
     static let activeDot = Color.blue
     static let rowIconWidth: CGFloat = 24
@@ -33,8 +33,8 @@ struct SidebarSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .font(ForkType.sectionHeader)
+            .foregroundStyle(ForkColor.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, SidebarStyle.rowHorizontalPadding)
             .padding(.top, 4)

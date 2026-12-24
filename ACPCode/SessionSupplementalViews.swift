@@ -306,18 +306,18 @@ struct ShimmeringBubble: View {
         HStack(spacing: 6) {
             ProgressView()
                 .progressViewStyle(.circular)
-                .tint(.secondary)
+                .tint(ForkColor.textSecondary)
 #if os(macOS)
                 .controlSize(.small)
                 .scaleEffect(0.8)
 #endif
             Text(text)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color(.systemGray6))
+        .background(ForkColor.card)
         .clipShape(RoundedRectangle(cornerRadius: 18))
     }
 }
@@ -332,14 +332,14 @@ struct SystemBubble: View {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                 Text(content)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color(.systemGray5))
+            .background(ForkColor.sidebarSelected)
             .clipShape(Capsule())
             Spacer()
         }
@@ -394,7 +394,7 @@ struct UserBubble: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10)
-                                        .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
+                                        .stroke(ForkColor.accent.opacity(0.3), lineWidth: 1)
                                 )
                         }
                     }
@@ -439,7 +439,7 @@ struct SessionPlaceholderView: View {
             Text(onAddServer == nil ? "Create a session to start chatting." : "Add or pick a server to start chatting.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
             if let onAddServer {
                 Button(action: onAddServer) {
                     Label("Add Server", systemImage: "plus.circle")
@@ -467,20 +467,20 @@ struct SessionCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.body)
-                .foregroundStyle(isDimmed ? .secondary : .primary)
+                .foregroundStyle(isDimmed ? ForkColor.textSecondary : .primary)
             Text(subtitle)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .background(
             RoundedRectangle(cornerRadius: 12)
-                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(.tertiarySystemBackground))
+                .fill(isSelected ? ForkColor.accent.opacity(0.12) : ForkColor.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                .stroke(isSelected ? ForkColor.accent : Color.clear, lineWidth: 1.5)
         )
     }
 }

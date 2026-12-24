@@ -26,7 +26,7 @@ struct UpcomingView: View {
         }
         .safeAreaInset(edge: .bottom) {
             ProductivityComposer(service: service, prompt: "Ask about the next days")
-                .background(ForkColor.surfaceGrouped)
+                .background(ForkColor.page)
         }
         .task { await model.load() }
         .sheet(item: $model.detailEvent) { event in
@@ -98,7 +98,7 @@ struct UpcomingView: View {
                     rowView(row)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 12).fill(ForkColor.surfaceRow))
+            .forkCard()
             .padding(.horizontal, ForkSpacing.rowHorizontal)
             if visible.hidden > 0 {
                 Button {
@@ -298,6 +298,7 @@ struct UpcomingEventDetail: View {
                         .font(.title3.weight(.semibold))
                     Text(verbatim: timeText)
                         .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 if !event.detail.isEmpty {
                     Section("Details") {
@@ -312,6 +313,7 @@ struct UpcomingEventDetail: View {
                     }
                 }
             }
+            .forkPage()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button { dismiss() } label: {

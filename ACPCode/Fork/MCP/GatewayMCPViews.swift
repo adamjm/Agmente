@@ -39,11 +39,12 @@ struct GatewayMCPToggleRows: View {
                     Text(server.name)
                     Text(GatewayMCPRowText.detail(server))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
             }
+                .tint(ForkColor.buttonPrimary)
             .frame(minHeight: 44)
             .accessibilityHint(hint)
             .accessibilityIdentifier("gatewayMCPToggle.\(server.name)")
@@ -100,7 +101,7 @@ struct GatewayMCPSessionSection: View {
                 Spacer()
                 ProgressView()
                     .accessibilityLabel("Loading MCP servers")
-                Text("Loading").foregroundStyle(.secondary)
+                Text("Loading").foregroundStyle(ForkColor.textSecondary)
             }
             .frame(minHeight: 44)
             .accessibilityElement(children: .combine)
@@ -109,7 +110,7 @@ struct GatewayMCPSessionSection: View {
             HStack {
                 Text("MCP servers")
                 Spacer()
-                Text("Not loaded").foregroundStyle(.secondary)
+                Text("Not loaded").foregroundStyle(ForkColor.textSecondary)
                 Button("Try again") { Task { await model.load() } }
                     .frame(minHeight: 44)
                     .accessibilityHint("Loads the MCP servers again")
@@ -133,7 +134,7 @@ struct GatewayMCPSessionSection: View {
                 HStack {
                     Text("MCP servers")
                     Spacer()
-                    Text(model.summary).foregroundStyle(.secondary)
+                    Text(model.summary).foregroundStyle(ForkColor.textSecondary)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -232,14 +233,14 @@ struct GatewayMCPSessionSheet: View {
                     Section { ProgressView("Loading MCP servers") }
                 case .failed:
                     Section {
-                        Text("MCP servers could not be loaded.").foregroundStyle(.secondary)
+                        Text("MCP servers could not be loaded.").foregroundStyle(ForkColor.textSecondary)
                         Button("Try again") { Task { await model.load() } }
                             .frame(minHeight: 44)
                     }
                 case .unsupported:
-                    Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(.secondary) }
+                    Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(ForkColor.textSecondary) }
                 case .loaded:
-                    Section { Text("This gateway has no MCP servers.").foregroundStyle(.secondary) }
+                    Section { Text("This gateway has no MCP servers.").foregroundStyle(ForkColor.textSecondary) }
                 }
                 if let message {
                     Section {

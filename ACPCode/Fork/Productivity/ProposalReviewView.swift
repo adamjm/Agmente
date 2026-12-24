@@ -14,6 +14,8 @@ struct ProposalReviewView: View {
 
     var body: some View {
         content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ForkColor.page)
             .navigationBarTitleDisplayMode(.inline)
             .task { await model.load() }
             .task(id: model.proposal?.argsHash) {
@@ -43,41 +45,39 @@ struct ProposalReviewView: View {
     @ViewBuilder
     private var content: some View {
         if let proposal = model.proposal {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: ForkSpacing.s16) {
-                        header(proposal)
-                        if let notice = model.notice {
-                            Text(verbatim: notice)
-                                .font(.callout)
-                                .foregroundStyle(ForkColor.textPrimary)
-                                .accessibilityAddTraits(.isStaticText)
-                        }
-                        Text(verbatim: ProposalReviewModel.visible(proposal.title))
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(ForkColor.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(model.warnings, id: \.self) { warning in
-                            Label {
-                                Text(verbatim: warning)
-                            } icon: {
-                                Image(systemName: "exclamationmark.triangle")
-                            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: ForkSpacing.s16) {
+                    header(proposal)
+                    if let notice = model.notice {
+                        Text(verbatim: notice)
                             .font(.callout)
-                            .foregroundStyle(ForkColor.tone(.approval))
-                        }
-                        ProposalArgumentsView(fields: model.fields)
-                        if let source = proposal.source {
-                            sourceSection(source)
-                        }
-                        whatRunsSection(proposal)
+                            .foregroundStyle(ForkColor.textPrimary)
+                            .accessibilityAddTraits(.isStaticText)
                     }
-                    .padding(ForkSpacing.rowHorizontal)
+                    Text(verbatim: ProposalReviewModel.visible(proposal.title))
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(ForkColor.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(model.warnings, id: \.self) { warning in
+                        Label {
+                            Text(verbatim: warning)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle")
+                        }
+                        .font(.callout)
+                        .foregroundStyle(ForkColor.tone(.approval))
+                    }
+                    ProposalArgumentsView(fields: model.fields)
+                    if let source = proposal.source {
+                        sourceSection(source)
+                    }
+                    whatRunsSection(proposal)
                 }
-                // New text starts from the top, where the notice is.
-                .id(proposal.argsHash)
-                bottomBar
+                .padding(ForkSpacing.rowHorizontal)
             }
+            // New text starts from the top, where the notice is.
+            .id(proposal.argsHash)
+            .forkFooter { bottomBar }
         } else {
             switch model.phase {
             case .loadFailed(let message), .actionFailed(let message):
@@ -144,35 +144,30 @@ struct ProposalReviewView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(ForkSpacing.rowHorizontal)
-        .background(RoundedRectangle(cornerRadius: 12).fill(ForkColor.surfaceRow))
+        .forkCard()
         .accessibilityElement(children: .combine)
     }
 
+    @ViewBuilder
     private var bottomBar: some View {
-        VStack(spacing: ForkSpacing.s8) {
-            if model.phase == .changed, let notice = model.notice {
-                Text(verbatim: notice)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(ForkColor.textPrimary)
-            }
-            if canRetry {
-                Button("Try again") { Task { await model.load() } }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-            }
-            if let expiry = model.expiryText {
-                Text(verbatim: expiry)
-                    .font(ForkType.rowMeta)
-                    .foregroundStyle(ForkColor.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-            if model.canAct || model.phase == .sending {
-                actionButtons
-            }
+        if model.phase == .changed, let notice = model.notice {
+            Text(verbatim: notice)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(ForkColor.textPrimary)
         }
-        .padding(ForkSpacing.rowHorizontal)
-        .frame(maxWidth: .infinity)
-        .background(ForkColor.surfaceGrouped)
+        if canRetry {
+            Button("Try again") { Task { await model.load() } }
+                .buttonStyle(.forkSecondary)
+        }
+        if let expiry = model.expiryText {
+            Text(verbatim: expiry)
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        if model.canAct || model.phase == .sending {
+            actionButtons
+        }
     }
 
     /// A failed reload or a lost connection leaves the text on screen with no buttons; this reads it again.
@@ -188,20 +183,20 @@ struct ProposalReviewView: View {
         let stack = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: ForkSpacing.s8))
             : AnyLayout(HStackLayout(spacing: ForkSpacing.s8))
-        // `.controlSize(.large)` keeps each button at least 44 pt high.
+        // The button styles keep each button at least 48 pt high. Discard and Edit hug their words in a row.
+        let hug = !dynamicTypeSize.isAccessibilitySize
         stack {
             Button { Task { await model.discard() } } label: {
                 Text("Discard").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .tint(.red)
+            .buttonStyle(.forkDestructive)
+            .fixedSize(horizontal: hug, vertical: false)
             .disabled(!model.canAct || settling)
             Button { model.beginEdit() } label: {
                 Text("Edit").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            .buttonStyle(.forkSecondary)
+            .fixedSize(horizontal: hug, vertical: false)
             .disabled(!model.canAct || settling)
             Button {
                 Task { await model.approve() }

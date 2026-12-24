@@ -237,7 +237,8 @@ struct DesignTokensUIKitContrastTests {
             for surfaceColor in [UIColor.secondarySystemGroupedBackground, UIColor.systemGroupedBackground] {
                 let surface = Self.rgb(surfaceColor.resolvedColor(with: traits)).0
                 for text in [UIColor(ForkColor.textPrimary), UIColor(ForkColor.textSecondary)] {
-                    let (textRGB, _) = Self.rgb(text.resolvedColor(with: traits))
+                    let (rgb, alpha) = Self.rgb(text.resolvedColor(with: traits))
+                    let textRGB = rgb.over(surface, alpha: Double(alpha))
                     #expect(ForkContrast.ratio(textRGB, surface) >= ForkContrast.textMinimum,
                             Comment(rawValue: "\(appearance) text token on surface"))
                 }
@@ -246,6 +247,55 @@ struct DesignTokensUIKitContrastTests {
     }
 }
 #endif
+
+/// The wireframe surfaces (D-152), in every appearance.
+struct DesignSurfaceContrastTests {
+    private static func rgb(_ surface: ForkSurface, _ appearance: ForkAppearance) -> ForkContrast.RGB {
+        ForkContrast.RGB(hex: ForkSurfaceTable.hex(surface, appearance))
+    }
+
+    @Test func secondaryTextAndTonesMeetContrastOnEveryBackground() {
+        for appearance in ForkAppearance.allCases {
+            for surface in [ForkSurface.page, .card, .sidebar, .sidebarSelected, .accentTint] {
+                let background = Self.rgb(surface, appearance)
+                let secondary = Self.rgb(.textSecondary, appearance)
+                #expect(ForkContrast.ratio(secondary, background) >= ForkContrast.textMinimum,
+                        Comment(rawValue: "secondary \(appearance) on \(surface)"))
+            }
+            for surface in [ForkSurface.page, .card, .sidebar] {
+                let background = Self.rgb(surface, appearance)
+                for tone in ForkTone.allCases {
+                    let text = ForkContrast.RGB(hex: ForkTokenTable.hex(tone, appearance))
+                    let fill = text.over(background, alpha: ForkTokenTable.fillAlpha(appearance))
+                    #expect(ForkContrast.ratio(text, fill) >= ForkContrast.textMinimum,
+                            Comment(rawValue: "\(tone) \(appearance) on \(surface)"))
+                }
+            }
+        }
+    }
+
+    @Test func whiteOnTheFilledButtonAndAccentOnItsTintMeetContrast() {
+        let white = ForkContrast.RGB(hex: 0xFFFFFF)
+        for appearance in ForkAppearance.allCases {
+            #expect(ForkContrast.ratio(white, Self.rgb(.buttonPrimary, appearance)) >= ForkContrast.textMinimum)
+            let accent = ForkContrast.RGB(hex: ForkTokenTable.hex(.accent, appearance))
+            #expect(ForkContrast.ratio(accent, Self.rgb(.accentTint, appearance)) >= ForkContrast.textMinimum)
+        }
+    }
+
+    @Test func controlOutlinesMeetGlyphContrastWithIncreaseContrast() {
+        for appearance in [ForkAppearance.lightHighContrast, .darkHighContrast] {
+            #expect(ForkContrast.ratio(Self.rgb(.controlBorder, appearance), Self.rgb(.card, appearance))
+                    >= ForkContrast.graphicMinimum)
+        }
+    }
+
+    @Test func accentIsThePlumFromTheWireframes() {
+        #expect(ForkTokenTable.hex(.accent, .light) == 0x692C70)
+        #expect(ForkSurfaceTable.hex(.buttonPrimary, .light) == 0x692C70)
+        #expect(ForkSurfaceTable.hex(.page, .light) == 0xF9F9F8)
+    }
+}
 
 struct DesignStatusPillTests {
     @Test func everyGatewayStatusMapsToAPillWithAWordExceptIdle() {

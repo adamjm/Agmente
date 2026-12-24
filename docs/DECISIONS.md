@@ -1335,3 +1335,9 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Decision:** `_acpcode/routines/draftStart`, `draftStatus` and `draftCancel` run one turn of the workspace omp runner without shell, whose only tool is the gateway's `gateway_draft_routine`. The owner picks the routine's servers; the model may only drop some. The model sets no rules, narrowing, limits or on/off. The result is saved off and needs a rehearsal. The draft session is hidden, unreachable from the phone and deleted afterwards. The description cap is 16 KiB. `routines/draft` stays as the plain fallback.
 - **Reason:** Choosing a server widens what a run can do without asking, so untrusted text must not choose it.
 - **Amends:** D-150 item 5 (a description is no longer only stored as text). Differs from the productivity plan 6.9, which let the model name servers.
+
+## D-152 The app's look follows the productivity wireframes
+- **Date:** 2026-12-24
+- **Status:** the owner asked for the change; the single values below were chosen while building, say so to change one.
+- **Decision:** `docs/design/design-alignment-plan.md`. The accent is plum (692C70), not violet and not system blue. Filled controls in dark mode use 7B4A9A, because white on the light dark-mode accent is 2.4:1. Secondary text is an opaque grey (5C5C62, AEAEB2): the system secondary label is about 3.4:1 on white, and the contrast test ignored its alpha. The drawer gets Code and Productivity areas; the app opens in Code. The iPad split layout is left to PLAN 15.
+- **Reason:** The built screens had drifted from the wireframes.

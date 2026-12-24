@@ -41,7 +41,7 @@ struct SlideOverDrawer<Main: View, Drawer: View>: View {
                 drawer()
                     .frame(width: width)
                     .frame(maxHeight: .infinity)
-                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+                    .background(ForkColor.page.ignoresSafeArea())
                     .shadow(color: .black.opacity(0.18 * openness), radius: 12, x: 4, y: 0)
                     .offset(x: x)
                     .opacity(reduceMotion ? openness : 1)

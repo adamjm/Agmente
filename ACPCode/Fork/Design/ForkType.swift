@@ -6,7 +6,8 @@ enum ForkType {
     /// Row metadata (cwd, times). Replaces caption2, which fails contrast and is too small.
     static let rowMeta: Font = .subheadline
     static let pill: Font = .caption.weight(.bold)
-    static let sectionHeader: Font = .footnote.weight(.semibold)
+    static let sectionHeader: Font = .subheadline.weight(.bold)
+    static let screenTitle: Font = .largeTitle.weight(.bold)
 }
 
 enum ForkSpacing {

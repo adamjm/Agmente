@@ -16,12 +16,14 @@ struct NewAssistantSessionView: View {
                 Section {
                     Label("Your Mac can't be reached. You can't start a session now.", systemImage: "wifi.slash")
                         .font(ForkType.rowMeta)
+                        .forkPageRow()
                 }
             }
             if let message = model.errorMessage, !model.isOffline {
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(ForkColor.tone(.error))
+                        .forkPageRow()
                 }
             }
             Section {
@@ -38,17 +40,20 @@ struct NewAssistantSessionView: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
+                .forkCardRow(.only)
             }
-            Section("Tools") {
+            Section {
                 if model.isLoading && !model.hasLoaded {
                     ProgressView("Loading tools")
+                        .forkCardRow(.only)
                 }
                 if model.hasLoaded && model.servers.isEmpty {
                     Text("No tool servers yet. Add one on your Mac, or start without tools.")
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
+                        .forkCardRow(.only)
                 }
-                ForEach(model.servers, id: \.id) { server in
+                ForEach(Array(model.servers.enumerated()), id: \.element.id) { index, server in
                     Toggle(isOn: toolBinding(server.id)) {
                         VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                             Text(verbatim: server.name)
@@ -58,12 +63,18 @@ struct NewAssistantSessionView: View {
                                 .foregroundStyle(ForkColor.textSecondary)
                         }
                     }
+                        .tint(ForkColor.buttonPrimary)
                     .disabled(!server.isReachable)
+                    .forkCardRow(ForkCardPosition(index: index, count: model.servers.count))
                 }
+            } header: {
+                ForkSectionHeader(title: "Tools")
             }
-            Section("Sandbox") {
+            Section {
                 sandboxRow(title: "Files", detail: NewAssistantSessionModel.filesDetail, value: "Limited", symbol: "folder")
+                    .forkCardRow(ForkCardPosition(index: 0, count: 3))
                 sandboxRow(title: "Network", detail: NewAssistantSessionModel.networkDetail, value: "Limited", symbol: "network")
+                    .forkCardRow(ForkCardPosition(index: 1, count: 3))
                 Toggle(isOn: shellBinding) {
                     VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                         Text("Shell commands")
@@ -73,13 +84,19 @@ struct NewAssistantSessionView: View {
                             .foregroundStyle(ForkColor.textSecondary)
                     }
                 }
+                    .tint(ForkColor.buttonPrimary)
+                .forkCardRow(ForkCardPosition(index: 2, count: 3))
+            } header: {
+                ForkSectionHeader(title: "Sandbox")
             }
             Section {
                 Text(NewAssistantSessionModel.sandboxNote)
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             }
         }
+        .forkCardList()
         .navigationTitle("New session")
         .task { await model.load() }
         .refreshable { await model.load() }
@@ -93,7 +110,7 @@ struct NewAssistantSessionView: View {
         } message: {
             Text(NewAssistantSessionModel.shellConfirmationText)
         }
-        .safeAreaInset(edge: .bottom) {
+        .forkFooter {
             Button {
                 Task { await model.start(onStart: onStart) }
             } label: {
@@ -102,8 +119,6 @@ struct NewAssistantSessionView: View {
             }
             .prodPrimaryButton()
             .disabled(!model.canStart)
-            .padding(ForkSpacing.s16)
-            .background(.bar)
         }
     }
 

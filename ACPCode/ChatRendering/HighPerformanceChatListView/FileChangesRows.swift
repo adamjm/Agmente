@@ -28,7 +28,7 @@ final class FileChangesRowView: BaseRowView {
 
         var undoConfig = UIButton.Configuration.bordered()
         undoConfig.title = "Undo"
-        undoConfig.baseForegroundColor = .systemBlue
+        undoConfig.baseForegroundColor = ForkColor.uiColor(.accent)
         undoConfig.cornerStyle = .capsule
         undoConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
         undoConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -40,7 +40,7 @@ final class FileChangesRowView: BaseRowView {
 
         var turnDiffConfig = UIButton.Configuration.bordered()
         turnDiffConfig.title = "Turn diff"
-        turnDiffConfig.baseForegroundColor = .systemBlue
+        turnDiffConfig.baseForegroundColor = ForkColor.uiColor(.accent)
         turnDiffConfig.cornerStyle = .capsule
         turnDiffConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
         turnDiffConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -55,7 +55,7 @@ final class FileChangesRowView: BaseRowView {
         var reviewConfig = UIButton.Configuration.borderedProminent()
         reviewConfig.title = "Review"
         reviewConfig.baseForegroundColor = .white
-        reviewConfig.baseBackgroundColor = .systemBlue
+        reviewConfig.baseBackgroundColor = ForkColor.uiColor(.buttonPrimary)
         reviewConfig.cornerStyle = .capsule
         reviewConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
         reviewConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in

@@ -21,12 +21,14 @@ struct AsleepTodayView: View {
                 Text(verbatim: ProdFormat.day(Date()))
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
                 OfflineBanner(lastAnswered: lastAnswered, detail: bannerDetail, retry: retry)
+                    .forkPageRow()
             }
             copySection
             queueSection
         }
-        .listStyle(.insetGrouped)
+        .forkCardList()
         .navigationTitle("Today")
         .safeAreaInset(edge: .bottom) { composer }
     }
@@ -38,12 +40,18 @@ struct AsleepTodayView: View {
                 .submitLabel(.done)
                 .onSubmit(queueDraft)
             Button("Add", action: queueDraft)
+                .foregroundStyle(ForkColor.accent)
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .forkHitTarget()
         }
+        .padding(.leading, ForkSpacing.s16)
+        .padding(.trailing, ForkSpacing.s8)
+        .padding(.vertical, ForkSpacing.s8)
+        .background(Capsule().fill(ForkColor.card))
+        .overlay(Capsule().strokeBorder(ForkColor.border, lineWidth: 1))
         .padding(.horizontal, ForkSpacing.s16)
         .padding(.vertical, ForkSpacing.s8)
-        .background(.bar)
+        .background(ForkColor.page)
     }
 
     private var bannerDetail: String {
@@ -56,14 +64,21 @@ struct AsleepTodayView: View {
     private var copySection: some View {
         if let cached {
             Section {
-                ForEach(cached.proposals.filter { $0.state == .pending }) { proposal in
+                let proposals = cached.proposals.filter { $0.state == .pending }
+                let events = cached.events
+                let tasks = cached.tasks.filter { $0.doneAt == nil }
+                let total = proposals.count + events.count + tasks.count
+                ForEach(Array(proposals.enumerated()), id: \.element.id) { index, proposal in
                     proposalRow(proposal)
+                        .forkCardRow(ForkCardPosition(index: index, count: total))
                 }
-                ForEach(cached.events) { event in
+                ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                     eventRow(event)
+                        .forkCardRow(ForkCardPosition(index: proposals.count + index, count: total))
                 }
-                ForEach(cached.tasks.filter { $0.doneAt == nil }) { task in
+                ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
                     taskRow(task)
+                        .forkCardRow(ForkCardPosition(index: proposals.count + events.count + index, count: total))
                 }
             } header: {
                 ProdSectionHeader(title: "Last night's copy", detail: "From \(ProdFormat.time(cached.checkedAt))")
@@ -72,6 +87,7 @@ struct AsleepTodayView: View {
             Section {
                 Text("Nothing saved yet.")
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             } header: {
                 ProdSectionHeader(title: "Last night's copy")
             }
@@ -87,7 +103,7 @@ struct AsleepTodayView: View {
 
     private var queuedRows: some View {
         Section {
-            ForEach(queue.items) { item in
+            ForEach(Array(queue.items.enumerated()), id: \.element.id) { index, item in
                 HStack(spacing: ForkSpacing.s12) {
                     VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                         Text(verbatim: item.title)
@@ -104,6 +120,7 @@ struct AsleepTodayView: View {
                     .forkHitTarget()
                     .accessibilityLabel("Remove \(item.title) from the queue")
                 }
+                .forkCardRow(ForkCardPosition(index: index, count: queue.items.count))
             }
         } header: {
             ProdSectionHeader(title: "Waiting to send")

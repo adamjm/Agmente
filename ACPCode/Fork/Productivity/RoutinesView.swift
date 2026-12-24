@@ -26,7 +26,7 @@ struct RoutinesView: View {
                     .accessibilityLabel("New routine")
                 }
             }
-            .safeAreaInset(edge: .bottom) {
+            .forkFooter {
                 NavigationLink {
                     RoutineBuilderView(service: service, gate: gate)
                 } label: {
@@ -34,8 +34,6 @@ struct RoutinesView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .prodPrimaryButton()
-                .padding(ForkSpacing.s16)
-                .background(.bar)
             }
             .confirmationDialog(
                 "Delete routine?",
@@ -78,9 +76,12 @@ struct RoutinesView: View {
                 Section {
                     Text("No routines yet")
                         .foregroundStyle(ForkColor.textSecondary)
+                        .forkCardRow()
+                } header: {
+                    ForkSectionHeader(title: "Routines")
                 }
             }
-            .listStyle(.insetGrouped)
+            .forkCardList()
         case .loaded:
             List {
                 banners
@@ -88,20 +89,21 @@ struct RoutinesView: View {
                     Text(verbatim: next)
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
-                        .listRowBackground(Color.clear)
+                        .forkPageRow()
                 }
                 Section {
-                    ForEach(model.routines) { routine in
+                    ForEach(Array(model.routines.enumerated()), id: \.element.id) { index, routine in
                         RoutineRow(model: model, routine: routine, service: service, gate: gate)
+                            .forkCardRow(ForkCardPosition(index: index, count: model.routines.count))
                     }
                 }
                 Section {
                     RunMarkLegend()
                         .padding(.vertical, ForkSpacing.s4)
-                        .listRowBackground(Color.clear)
+                        .forkPageRow()
                 }
             }
-            .listStyle(.insetGrouped)
+            .forkCardList()
         }
     }
 
@@ -116,6 +118,7 @@ struct RoutinesView: View {
             }
             .font(ForkType.rowMeta)
             .foregroundStyle(ForkColor.textSecondary)
+            .forkPageRow()
         }
         if let notice = model.notice {
             Label {
@@ -125,6 +128,7 @@ struct RoutinesView: View {
             }
             .font(ForkType.rowMeta)
             .foregroundStyle(ForkColor.tone(.error))
+            .forkPageRow()
         }
     }
 }
@@ -187,6 +191,7 @@ private struct RoutineRow: View {
                 ) {
                     Text(verbatim: routine.name)
                 }
+                    .tint(ForkColor.buttonPrimary)
                 .labelsHidden()
                 // Turning on needs this version rehearsed; the gateway refuses it otherwise.
                 .disabled(!model.canToggle(routine) || (!routine.isEnabled && routine.rehearsedVersion != routine.version))

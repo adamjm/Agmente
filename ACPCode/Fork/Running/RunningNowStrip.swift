@@ -28,7 +28,7 @@ struct RunningNowStrip: View {
                 if work.runningToolCount > 0 {
                     Label("Running now: \(work.runningToolCount) \(work.runningToolCount == 1 ? "tool" : "tools")", systemImage: "gearshape.2")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(ForkColor.tone(.running))
                         .accessibilityIdentifier("runningNow.count")
 
                     ForEach(Array(work.listedTools.enumerated()), id: \.offset) { _, tool in
@@ -42,7 +42,7 @@ struct RunningNowStrip: View {
                     if work.hiddenToolCount > 0 {
                         Text("and \(work.hiddenToolCount) more")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                     }
                 }
 
@@ -52,7 +52,7 @@ struct RunningNowStrip: View {
                         systemImage: "hand.raised"
                     )
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ForkColor.tone(.approval))
                     .accessibilityIdentifier("runningNow.approval")
                 }
 
@@ -62,13 +62,14 @@ struct RunningNowStrip: View {
 
                 Text("Subagent work is not shown.")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(.secondarySystemBackground))
+                    .fill(ForkColor.card)
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ForkColor.border, lineWidth: 1))
             )
             .padding(.horizontal, 12)
             .padding(.bottom, 6)

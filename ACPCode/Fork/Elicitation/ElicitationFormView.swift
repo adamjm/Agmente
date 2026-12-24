@@ -64,6 +64,7 @@ struct ElicitationFormView: View {
                         .accessibilityIdentifier("elicitationCancel")
                 }
             }
+            .forkPage()
             .navigationTitle("Agent question")
         }
         .interactiveDismissDisabled()
@@ -77,7 +78,7 @@ struct ElicitationFormView: View {
             VStack(alignment: .leading, spacing: 4) {
                 TextField(label, text: textBinding(field.name))
                     .accessibilityIdentifier("field-\(field.name)")
-                if let description = field.description { Text(description).font(.footnote).foregroundStyle(.secondary) }
+                if let description = field.description { Text(description).font(.footnote).foregroundStyle(ForkColor.textSecondary) }
             }
         case .number, .integer:
             VStack(alignment: .leading, spacing: 4) {
@@ -86,13 +87,14 @@ struct ElicitationFormView: View {
                     .keyboardType(field.kind == .integer ? .numberPad : .decimalPad)
 #endif
                     .accessibilityIdentifier("field-\(field.name)")
-                if let description = field.description { Text(description).font(.footnote).foregroundStyle(.secondary) }
+                if let description = field.description { Text(description).font(.footnote).foregroundStyle(ForkColor.textSecondary) }
             }
         case .boolean:
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(label, isOn: Binding(get: { form.toggles[field.name] ?? false }, set: { form.toggles[field.name] = $0 }))
+                    .tint(ForkColor.buttonPrimary)
                     .accessibilityIdentifier("field-\(field.name)")
-                if let description = field.description { Text(description).font(.footnote).foregroundStyle(.secondary) }
+                if let description = field.description { Text(description).font(.footnote).foregroundStyle(ForkColor.textSecondary) }
             }
         case .choice(let options):
             // Each option is its own Form row, so the choices read as separate, tappable answers. Packing them
@@ -103,7 +105,7 @@ struct ElicitationFormView: View {
             ForEach(options) { option in
                 choiceButton(field: field, option: option)
             }
-            if let description = field.description { Text(description).font(.footnote).foregroundStyle(.secondary) }
+            if let description = field.description { Text(description).font(.footnote).foregroundStyle(ForkColor.textSecondary) }
         case .unsupported(let reason):
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(field.label): not supported (\(reason))")

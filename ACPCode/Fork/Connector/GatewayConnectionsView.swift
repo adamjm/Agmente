@@ -44,7 +44,7 @@ struct GatewayConnectionsView: View {
                     if model.pairings.isEmpty {
                         Text("No client is waiting. Add a connector in Claude, and its code will appear here.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("connectionsNoPairings")
                     }
                     ForEach(model.pairings) { pairing in
@@ -60,7 +60,7 @@ struct GatewayConnectionsView: View {
                     if model.grants.isEmpty {
                         Text("No client is connected.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("connectionsNoGrants")
                     }
                     ForEach(model.grants) { grant in
@@ -113,7 +113,7 @@ private struct PairingRow: View {
                         Text(GatewayConnectionsModel.timeLeftText(expiresAt: pairing.expiresDate, now: context.date))
                             .font(.caption)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("connectionsTimeLeft.\(pairing.pairingId)")
                     }
                 }
@@ -130,7 +130,7 @@ private struct PairingRow: View {
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("connectionsDeny.\(pairing.pairingId)")
                 Button("Approve", action: onApprove)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.forkPrimary)
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("connectionsApprove.\(pairing.pairingId)")
             }
@@ -152,8 +152,8 @@ private struct GrantRow: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(grant.label).font(.headline)
-                Text(grant.scope.summary).font(.caption).foregroundStyle(.secondary)
-                Text(lastUsedText).font(.caption).foregroundStyle(.secondary)
+                Text(grant.scope.summary).font(.caption).foregroundStyle(ForkColor.textSecondary)
+                Text(lastUsedText).font(.caption).foregroundStyle(ForkColor.textSecondary)
                     .accessibilityIdentifier("connectionsLastUsed.\(grant.grantId)")
             }
             Spacer()
@@ -192,7 +192,7 @@ private struct ApproveSheet: View {
                 Section {
                     Text("Check that this code matches the one on the client's page.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                     Text(GatewayConnectionsModel.displayCode(pairing.code))
                         .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
                         .frame(maxWidth: .infinity)
@@ -215,7 +215,7 @@ private struct ApproveSheet: View {
                         if model.sessions.isEmpty {
                             Text(model.sessionsMessage ?? "No sessions yet. Start one on the gateway, or choose All projects.")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                                 .accessibilityIdentifier("connectionsNoSessions")
                         }
                         ForEach(model.sessions) { session in
@@ -226,7 +226,7 @@ private struct ApproveSheet: View {
                                     Text(session.title ?? "New Chat").foregroundStyle(.primary).lineLimit(1)
                                     Spacer()
                                     if model.selectedSessionId == session.sessionId {
-                                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                                        Image(systemName: "checkmark").foregroundStyle(ForkColor.accent)
                                     }
                                 }
                             }
@@ -239,6 +239,7 @@ private struct ApproveSheet: View {
                         .accessibilityIdentifier("connectionsApproveError")
                 }
             }
+            .forkPage()
             .navigationTitle("Approve \(pairing.clientName)")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onDone) }

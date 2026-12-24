@@ -35,24 +35,14 @@ struct ProdSectionHeader: View {
     var detail: String?
 
     var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            if let detail { Text(detail) }
-        }
-        .font(ForkType.sectionHeader)
-        .foregroundStyle(ForkColor.textSecondary)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        ForkSectionHeader(title: title, detail: detail)
     }
 }
 
 extension View {
-    /// The filled purple button used for the main action on a screen.
+    /// The filled plum button used for the main action on a screen.
     func prodPrimaryButton() -> some View {
-        self.buttonStyle(.borderedProminent)
-            .tint(Color(red: 0x5B / 255, green: 0x3F / 255, blue: 0xC4 / 255))
-            .controlSize(.large)
+        self.buttonStyle(.forkPrimary)
     }
 }
 

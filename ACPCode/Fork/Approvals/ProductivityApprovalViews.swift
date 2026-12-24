@@ -40,9 +40,10 @@ struct ProductivityApprovalSheet: View {
                             .accessibilityIdentifier("productivityApprovalNoArguments")
                     }
                     ForEach(approval.displayPieces) { piece in
+                        let position = cardPosition(of: piece.id)
                         VStack(alignment: .leading, spacing: 2) {
                             if let key = piece.key {
-                                Divider()
+                                if !position.isTop { Divider().overlay(ForkColor.divider) }
                                 Text(verbatim: key)
                                     .font(ForkType.rowMeta)
                                     .foregroundStyle(ForkColor.textSecondary)
@@ -56,27 +57,32 @@ struct ProductivityApprovalSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("productivityApprovalArgument")
+                        .modifier(ArgumentCardSlice(position: position))
+                        // Takes back the stack spacing, so that the slices make one card.
+                        .padding(.bottom, position.isBottom ? 0 : -10)
                     }
                     // The end of the arguments.
-                    Divider().onAppear { argumentsShown = true }
+                    Divider().overlay(ForkColor.divider).onAppear { argumentsShown = true }
                     notice(approval.blockReason, "exclamationmark.triangle", "productivityApprovalBlocked")
                     ForEach(choices) { choice in
+                        // Only the first allowing choice is filled: one main action.
+                        let style: ForkButtonStyle = !choice.isAllow ? .forkDestructive
+                            : choice.id == choices.first(where: \.isAllow)?.id ? .forkPrimary : .forkSecondary
                         Button {
                             onAnswer(choice.optionId)
                             dismiss()
                         } label: {
                             Text(verbatim: ProposalReviewModel.visible(choice.name))
-                                .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(choice.isAllow ? .green : .red)
+                        .buttonStyle(style)
                         .disabled(!gate.isEnabled(allowOption: choice.isAllow))
                         .accessibilityIdentifier("productivityApproval.option.\(choice.optionId)")
                     }
                 }
                 .padding(16)
             }
+            .background(ForkColor.page)
             .navigationTitle("Review action")
 #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -92,13 +98,39 @@ struct ProductivityApprovalSheet: View {
         if let text {
             Label(text, systemImage: symbol)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(ForkColor.tone(.approval))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(identifier)
         }
     }
 
+    private func cardPosition(of id: ProductivityToolApproval.Piece.ID) -> ForkCardPosition {
+        let pieces = approval.displayPieces
+        let index = pieces.firstIndex { $0.id == id } ?? 0
+        return ForkCardPosition(index: index, count: pieces.count)
+    }
+
     private var gate: ProductivityApprovalGate {
         ProductivityApprovalGate(reviewRequired: true, argumentsShown: argumentsShown, blocked: approval.blockReason != nil)
+    }
+}
+
+/// One argument piece's share of the arguments card. Each piece stays its own view in the lazy stack.
+private struct ArgumentCardSlice: ViewModifier {
+    let position: ForkCardPosition
+
+    func body(content: Content) -> some View {
+        let top = position.isTop ? ForkLayout.cardRadius : 0
+        let bottom = position.isBottom ? ForkLayout.cardRadius : 0
+        content
+            .padding(.horizontal, ForkSpacing.s12)
+            .padding(.top, position.isTop ? ForkSpacing.s12 : 5)
+            .padding(.bottom, position.isBottom ? ForkSpacing.s12 : 5)
+            .background(
+                UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                       bottomTrailingRadius: bottom, topTrailingRadius: top)
+                    .fill(ForkColor.card)
+                    .overlay(ForkCardEdge(position: position).stroke(ForkColor.border, lineWidth: 1))
+            )
     }
 }

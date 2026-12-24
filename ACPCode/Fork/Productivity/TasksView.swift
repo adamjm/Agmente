@@ -24,6 +24,7 @@ struct TasksView: View {
                     OfflineBanner(lastAnswered: model.lastAnswered,
                                   detail: "Nothing can be sent from here. A task you add waits on this phone.",
                                   retry: { Task { await model.load() } })
+                    .forkPageRow()
                 }
             }
             switch model.state {
@@ -41,7 +42,7 @@ struct TasksView: View {
                 loadedContent
             }
         }
-        .listStyle(.insetGrouped)
+        .forkCardList()
         .navigationTitle("Tasks")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -68,22 +69,25 @@ struct TasksView: View {
                 Text(verbatim: "\(model.openCount) open")
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             }
         }
         if model.isEmpty {
             Section {
                 Text(model.hasNothingSaved ? "Nothing saved yet." : "No open tasks")
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             }
         }
         if !model.pendingTaskProposals.isEmpty {
             Section {
-                ForEach(model.pendingTaskProposals) { proposal in
+                ForEach(Array(model.pendingTaskProposals.enumerated()), id: \.element.id) { index, proposal in
                     NavigationLink {
                         ProposalReviewView(service: service, proposalId: proposal.id)
                     } label: {
                         proposalRow(proposal)
                     }
+                    .forkCardRow(ForkCardPosition(index: index, count: model.pendingTaskProposals.count))
                 }
             } header: {
                 ProdSectionHeader(title: "Needs approval")
@@ -91,22 +95,26 @@ struct TasksView: View {
         }
         if !model.queuedItems.isEmpty {
             Section {
-                ForEach(model.queuedItems) { item in
+                ForEach(Array(model.queuedItems.enumerated()), id: \.element.id) { index, item in
                     queuedRow(item)
+                        .forkCardRow(ForkCardPosition(index: index, count: model.queuedItems.count))
                 }
             } header: {
                 ProdSectionHeader(title: "Waiting to send")
             }
         }
         ForEach(model.groups) { group in
+            let limited = group.section == .later && !showsAllLater
+            let shown = limited ? Array(group.tasks.prefix(Self.laterPreviewLimit)) : group.tasks
             Section {
-                let limited = group.section == .later && !showsAllLater
-                ForEach(limited ? Array(group.tasks.prefix(Self.laterPreviewLimit)) : group.tasks) { task in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, task in
                     taskRow(task)
+                        .forkCardRow(ForkCardPosition(index: index, count: shown.count))
                 }
                 if limited && group.tasks.count > Self.laterPreviewLimit {
                     Button("Show all (\(group.tasks.count))") { showsAllLater = true }
                         .forkHitTarget()
+                        .forkPageRow()
                 }
             } header: {
                 ProdSectionHeader(title: group.section.rawValue, detail: "\(group.tasks.count)")
@@ -116,6 +124,7 @@ struct TasksView: View {
             Section {
                 Text(verbatim: message)
                     .foregroundStyle(ForkColor.tone(.error))
+                    .forkPageRow()
             }
         }
     }
@@ -128,12 +137,18 @@ struct TasksView: View {
                 .onSubmit(submit)
             Button("Add", action: submit)
                 .buttonStyle(.borderless)
+                .foregroundStyle(ForkColor.accent)
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .forkHitTarget()
         }
+        .padding(.leading, ForkSpacing.s16)
+        .padding(.trailing, ForkSpacing.s8)
+        .padding(.vertical, ForkSpacing.s8)
+        .background(Capsule().fill(ForkColor.card))
+        .overlay(Capsule().strokeBorder(ForkColor.border, lineWidth: 1))
         .padding(.horizontal, ForkSpacing.s16)
         .padding(.vertical, ForkSpacing.s8)
-        .background(.bar)
+        .background(ForkColor.page)
     }
 
     private func submit() {

@@ -17,7 +17,7 @@ enum ShowMoreControl {
     static func makeButton() -> ActionButton {
         let button = ActionButton(frame: .zero)
         button.setTitle(title, for: .normal)
-        button.setTitleColor(.systemBlue, for: .normal)
+        button.setTitleColor(ForkColor.uiColor(.accent), for: .normal)
         button.titleLabel?.font = .preferredFont(forTextStyle: .footnote).withWeight(.medium)
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.contentHorizontalAlignment = .leading

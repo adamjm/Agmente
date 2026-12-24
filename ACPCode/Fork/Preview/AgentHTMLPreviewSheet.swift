@@ -21,6 +21,7 @@ struct AgentHTMLPreviewSheet: View {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Run scripts", isOn: $scriptsEnabled)
+                        .tint(ForkColor.buttonPrimary)
                         .accessibilityIdentifier("htmlPreviewScriptsToggle")
                     Text("Sandboxed preview: no network")
                         .font(.footnote)

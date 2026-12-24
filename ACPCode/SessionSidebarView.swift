@@ -86,6 +86,7 @@ private extension SessionSidebarView {
                     Label("Connect", systemImage: "bolt")
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(ForkColor.buttonPrimary)
                 .disabled(model.selectedServerId == nil || model.connectionState == .connected || model.isConnecting)
             }
         }
@@ -113,9 +114,12 @@ private extension SessionSidebarView {
                         .disabled(model.selectedServerId == nil)
                 }
             }
-            Toggle("Supports FS read", isOn: $model.supportsFSRead).disabled(model.selectedServerId == nil)
-            Toggle("Supports FS write", isOn: $model.supportsFSWrite).disabled(model.selectedServerId == nil)
-            Toggle("Supports terminal", isOn: $model.supportsTerminal).disabled(model.selectedServerId == nil)
+            Toggle("Supports FS read", isOn: $model.supportsFSRead)
+                .tint(ForkColor.buttonPrimary).disabled(model.selectedServerId == nil)
+            Toggle("Supports FS write", isOn: $model.supportsFSWrite)
+                .tint(ForkColor.buttonPrimary).disabled(model.selectedServerId == nil)
+            Toggle("Supports terminal", isOn: $model.supportsTerminal)
+                .tint(ForkColor.buttonPrimary).disabled(model.selectedServerId == nil)
 
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading) {
@@ -128,6 +132,7 @@ private extension SessionSidebarView {
                 Spacer()
                 Button("Initialize", action: model.sendInitialize)
                     .buttonStyle(.borderedProminent)
+                    .tint(ForkColor.buttonPrimary)
                     .disabled(model.selectedServerId == nil || model.connectionState != .connected)
             }
         }

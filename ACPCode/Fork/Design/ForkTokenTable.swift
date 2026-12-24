@@ -12,7 +12,7 @@ enum ForkTone: String, CaseIterable {
     case error
     case ok
     case neutral
-    /// The productivity area's purple (plan task 11.5). Not a status.
+    /// The app's plum (D-152). Not a status.
     case accent
 }
 
@@ -33,7 +33,7 @@ enum ForkTokenTable {
             case .running: return 0x88BBFF
             case .error: return 0xFF9C94
             case .neutral: return 0xB9B9BC
-            case .accent: return 0xC2B4FF
+            case .accent: return 0xC9B3E0
             case .approval, .ok: break
             }
         }
@@ -43,28 +43,28 @@ enum ForkTokenTable {
         case (.error, .light): return 0xA31A12
         case (.ok, .light): return 0x176433
         case (.neutral, .light): return 0x5C5C62
-        case (.accent, .light): return 0x5B3FC4
+        case (.accent, .light): return 0x692C70
 
         case (.running, .dark): return 0x6EACFF
         case (.approval, .dark): return 0xFFBD46
         case (.error, .dark): return 0xFF7D73
         case (.ok, .dark): return 0x5AD67D
         case (.neutral, .dark): return 0xAEAEB2
-        case (.accent, .dark): return 0xB7A6FF
+        case (.accent, .dark): return 0xB39DDB
 
         case (.running, .lightHighContrast): return 0x003F8A
         case (.approval, .lightHighContrast): return 0x5E3900
         case (.error, .lightHighContrast): return 0x8A1208
         case (.ok, .lightHighContrast): return 0x0C4D22
         case (.neutral, .lightHighContrast): return 0x3A3A3C
-        case (.accent, .lightHighContrast): return 0x3F2A99
+        case (.accent, .lightHighContrast): return 0x4E1D5C
 
         case (.running, .darkHighContrast): return 0xA6CCFF
         case (.approval, .darkHighContrast): return 0xFFD98A
         case (.error, .darkHighContrast): return 0xFFB3AC
         case (.ok, .darkHighContrast): return 0x9DF0B5
         case (.neutral, .darkHighContrast): return 0xC7C7CC
-        case (.accent, .darkHighContrast): return 0xD4C9FF
+        case (.accent, .darkHighContrast): return 0xD2BFEB
         }
     }
 

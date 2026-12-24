@@ -124,7 +124,7 @@ struct GatewayHomeSections: View {
                             Text("\(section.unread)")
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Capsule().fill(Color.accentColor))
+                                .background(Capsule().fill(ForkColor.buttonPrimary))
                                 .foregroundStyle(.white)
                         }
                         if let agent = home.agentState(for: section.id) {
@@ -195,7 +195,7 @@ struct GatewaySessionRow: View {
                 Text("\(session.unread)")
                     .font(.caption2.weight(.bold))
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(Color.accentColor))
+                    .background(Capsule().fill(ForkColor.buttonPrimary))
                     .foregroundStyle(.white)
                     .accessibilityLabel("\(session.unread) unread")
             }
@@ -386,6 +386,7 @@ struct GatewayNewSessionSheet: View {
                     get: { runnerState.worktree },
                     set: { runnerState.setWorktree($0) }
                 ))
+                    .tint(ForkColor.buttonPrimary)
                 .accessibilityIdentifier("newSessionWorktree")
             }
         } footer: {

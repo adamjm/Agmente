@@ -27,6 +27,7 @@ struct RoutineToolsNarrowingView: View {
                 }
             }
         }
+        .forkPage()
         .navigationTitle("Tools")
         .navigationBarTitleDisplayMode(.inline)
     }

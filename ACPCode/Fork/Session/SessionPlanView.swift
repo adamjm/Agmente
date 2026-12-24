@@ -46,7 +46,7 @@ struct SessionPlanView: View {
                             Text(entry.content)
                                 .font(.callout)
                                 .strikethrough(ForkPlanRowState(entry.status) == .completed)
-                                .foregroundStyle(ForkPlanRowState(entry.status) == .completed ? .secondary : .primary)
+                                .foregroundStyle(ForkPlanRowState(entry.status) == .completed ? ForkColor.textSecondary : .primary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .accessibilityElement(children: .combine)
@@ -69,10 +69,11 @@ struct SessionPlanView: View {
         } label: {
             Label("Plan \(completedCount) of \(entries.count) done", systemImage: "checklist")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
         }
         .padding(12)
-        .background(.background, in: RoundedRectangle(cornerRadius: 12))
+        .background(ForkColor.card, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(ForkColor.border, lineWidth: 1))
         .padding(.horizontal, 12)
         .accessibilityIdentifier("sessionPlan")
     }
@@ -87,9 +88,9 @@ struct SessionPlanView: View {
 
     private func color(for state: ForkPlanRowState) -> Color {
         switch state {
-        case .pending: return .secondary
-        case .inProgress: return .blue
-        case .completed: return .green
+        case .pending: return ForkColor.textSecondary
+        case .inProgress: return ForkColor.tone(.running)
+        case .completed: return ForkColor.tone(.ok)
         }
     }
 

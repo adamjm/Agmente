@@ -135,9 +135,11 @@ struct ProductivityComposer: View {
                     }
                     .accessibilityHint(onStarted == nil ? "" : "Return starts a session with this text")
             }
-            .padding(.horizontal, ForkSpacing.s16)
+            .padding(.leading, ForkSpacing.s16)
+            .padding(.trailing, ForkSpacing.s16)
             .padding(.vertical, ForkSpacing.s12)
-            .background(Capsule().fill(ForkColor.surfaceRow))
+            .background(Capsule().fill(ForkColor.card))
+            .overlay(Capsule().strokeBorder(ForkColor.border, lineWidth: 1))
         }
         .padding(.horizontal, ForkSpacing.s16)
         .padding(.vertical, ForkSpacing.s8)

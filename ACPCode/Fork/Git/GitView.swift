@@ -24,7 +24,7 @@ struct GitBranchChip: View {
                 }
             }
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ForkColor.textSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Capsule().fill(Color.secondary.opacity(0.15)))
@@ -190,12 +190,12 @@ struct GitTabView: View {
                     Text(GatewayGitHeadText.label(branch: status.branch, unborn: status.unborn)).font(.headline)
                     Spacer()
                     if let upstream = status.upstream {
-                        Text(upstream).font(.caption).foregroundStyle(.secondary)
+                        Text(upstream).font(.caption).foregroundStyle(ForkColor.textSecondary)
                     }
                 }
                 if status.ahead > 0 || status.behind > 0 {
                     Text("\(status.ahead) ahead, \(status.behind) behind")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(ForkColor.textSecondary)
                 }
                 if case .failed(let message) = model.state {
                     Label("Refresh failed: \(message)", systemImage: "exclamationmark.triangle")
@@ -210,7 +210,7 @@ struct GitTabView: View {
             }
             Section(status.files.isEmpty ? "" : "Changed files (\(status.files.count))") {
                 if status.files.isEmpty {
-                    Text("No changes").foregroundStyle(.secondary).accessibilityIdentifier("gitClean")
+                    Text("No changes").foregroundStyle(ForkColor.textSecondary).accessibilityIdentifier("gitClean")
                 }
                 ForEach(status.files) { file in
                     Button {
@@ -224,7 +224,7 @@ struct GitTabView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.insetGrouped).forkPage()
         .refreshable { await model.refresh() }
     }
 }
@@ -245,7 +245,7 @@ struct GitFileRow: View {
                     Text(GitFileText.label(file.status))
                     if file.staged { Text("staged").foregroundStyle(.green) }
                 }
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(ForkColor.textSecondary)
             }
             Spacer()
             if let added = file.added, let removed = file.removed {
@@ -300,9 +300,9 @@ struct GitMessageView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: icon).font(.largeTitle).foregroundStyle(.secondary)
+            Image(systemName: icon).font(.largeTitle).foregroundStyle(ForkColor.textSecondary)
             Text(title).font(.headline)
-            Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(detail).font(.subheadline).foregroundStyle(ForkColor.textSecondary).multilineTextAlignment(.center)
             if let retry {
                 Button("Try again", action: retry).buttonStyle(.bordered).accessibilityIdentifier("\(identifier).retry")
             }
@@ -367,7 +367,7 @@ struct GitDiffBody: View {
                         .accessibilityIdentifier("gitDiffTruncated")
                 }
                 if files.isEmpty && !diff.truncated {
-                    Text(emptyText).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("gitDiffEmpty")
+                    Text(emptyText).font(.subheadline).foregroundStyle(ForkColor.textSecondary).accessibilityIdentifier("gitDiffEmpty")
                 }
                 ForEach(files) { file in
                     GitDiffFileView(file: file)
@@ -385,7 +385,7 @@ struct GitDiffFileView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Image(systemName: file.hidden ? "lock.fill" : "doc.text").foregroundStyle(.secondary)
+                Image(systemName: file.hidden ? "lock.fill" : "doc.text").foregroundStyle(ForkColor.textSecondary)
                 Text(file.path).font(.footnote.weight(.semibold)).lineLimit(2).truncationMode(.middle)
                 Spacer()
                 if !file.hidden {
@@ -396,7 +396,7 @@ struct GitDiffFileView: View {
             .padding(.bottom, 6)
             if file.hidden {
                 Text("Content hidden")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(ForkColor.textSecondary)
                     .accessibilityIdentifier("gitHidden.\(file.path)")
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -467,7 +467,7 @@ struct GitLogList: View {
                                     Text(commit.author)
                                     if let date = commit.dateValue { Text(date, style: .relative) }
                                 }
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(ForkColor.textSecondary)
                             }
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("gitCommit.\(commit.shortHash)")
@@ -477,7 +477,7 @@ struct GitLogList: View {
                                 .accessibilityIdentifier("gitLogMore")
                         }
                     }
-                    .listStyle(.insetGrouped)
+                    .listStyle(.insetGrouped).forkPage()
                 }
             }
         }

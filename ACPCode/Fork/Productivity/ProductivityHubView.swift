@@ -1,54 +1,6 @@
 import SwiftUI
 import ACPClient
 
-/// The Productivity entry on the gateway home (D-138). It appears only when the gateway reports the `productivity`
-/// extension. Today, Upcoming and Tasks are not shown: the gateway has no such methods yet.
-struct ProductivityHubView: View {
-    let service: any ProductivityService
-    let onStartSession: (String) -> Void
-    let onClose: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                NavigationLink {
-                    ProposalInboxView(service: service)
-                } label: {
-                    Label("Approvals", systemImage: "hand.raised")
-                }
-                .accessibilityIdentifier("productivityApprovals")
-
-                NavigationLink {
-                    ToolsView(service: service, onStart: onStartSession)
-                } label: {
-                    Label("Tools", systemImage: "wrench.and.screwdriver")
-                }
-                .accessibilityIdentifier("productivityTools")
-
-                NavigationLink {
-                    NewAssistantSessionView(service: service, onStart: onStartSession)
-                } label: {
-                    Label("New session", systemImage: "plus.bubble")
-                }
-                .accessibilityIdentifier("productivityNewSession")
-
-                NavigationLink {
-                    RoutinesView(service: service)
-                } label: {
-                    Label("Routines", systemImage: "clock.arrow.circlepath")
-                }
-                .accessibilityIdentifier("productivityRoutines")
-            }
-            .navigationTitle("Productivity")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done", action: onClose)
-                }
-            }
-        }
-    }
-}
-
 /// A screen for a feature the gateway does not have yet. It says so plainly and offers nothing to act on.
 struct ProductivityUnavailableView: View {
     let title: String
@@ -57,23 +9,35 @@ struct ProductivityUnavailableView: View {
         VStack(spacing: 12) {
             Image(systemName: "clock.badge.questionmark")
                 .font(.largeTitle)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
             Text(ProductivityError.unavailable.message)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ForkColor.page)
         .navigationTitle(title)
         .accessibilityIdentifier("productivityUnavailable")
     }
 }
 
-/// The proposals waiting for an approval on the gateway, oldest first. Each row opens the review screen, where
-/// the action is shown in full before anything can be approved.
+/// What waits for an answer in the workspace: calls a live session is holding, then the proposals routine runs
+/// stored, oldest first. Each is shown in full on its review screen before anything can be approved.
 struct ProposalInboxView: View {
     let service: any ProductivityService
+    @ObservedObject var inbox: ApprovalsInboxModel
+    let projects: [GatewayProject]
+    let sessions: [GatewaySession]
+
+    /// The held approvals that belong to the workspace; a code project's stay on the gateway home.
+    static func workspaceApprovals(_ approvals: [GatewayApproval], projects: [GatewayProject]) -> [GatewayApproval] {
+        let workspace = Set(projects.filter(\.isProductivityWorkspace).map(\.id))
+        return approvals.filter { workspace.contains($0.projectId) }
+    }
+
+    private var held: [GatewayApproval] { Self.workspaceApprovals(inbox.approvals, projects: projects) }
 
     @State private var proposals: [ProdProposal] = []
     @State private var phase: Phase = .loading
@@ -86,43 +50,77 @@ struct ProposalInboxView: View {
 
     var body: some View {
         List {
+            if let notice = inbox.notice {
+                Label(notice, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
+            }
+            if let message = inbox.errorMessage {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.tone(.approval))
+                    .forkPageRow()
+            }
+            ForEach(held) { approval in
+                ApprovalCard(
+                    approval: approval,
+                    projectName: projects.first { $0.id == approval.projectId }?.name,
+                    projectKind: ApprovalProjectKind.of(projectId: approval.projectId, in: projects),
+                    sessionTitle: sessions.first { $0.sessionId == approval.sessionId }?.title,
+                    busy: inbox.answering.contains(approval.approvalId),
+                    onAnswer: { option in Task { await inbox.answer(approval, option: option) } },
+                    onCancel: { Task { await inbox.cancel(approval) } }
+                )
+                .forkPageRow()
+            }
             switch phase {
             case .loading:
-                ProgressView().frame(maxWidth: .infinity)
+                ProgressView().frame(maxWidth: .infinity).forkPageRow()
             case .failed(let text):
                 Label(text, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .accessibilityIdentifier("proposalInboxError")
+                    .forkPageRow()
             case .loaded:
-                if proposals.isEmpty {
+                if proposals.isEmpty && held.isEmpty {
                     Text("Nothing is waiting for approval.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .accessibilityIdentifier("proposalInboxEmpty")
+                        .forkPageRow()
                 }
             }
-            ForEach(proposals) { proposal in
+            ForEach(Array(proposals.enumerated()), id: \.element.id) { index, proposal in
                 NavigationLink {
                     ProposalReviewView(service: service, proposalId: proposal.id)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: proposal.title)
-                            .font(.headline)
+                            .font(ForkType.rowTitle)
                         Text(verbatim: ProposalReviewModel.visible(proposal.summary))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(ForkType.rowMeta)
+                            .foregroundStyle(ForkColor.textSecondary)
                         if let block = proposal.blockReason, block != GatewayProductivityService.argumentsMissingText {
                             Text("Cannot be approved here")
                                 .font(.footnote)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(ForkColor.tone(.approval))
                         }
                     }
                 }
+                .forkCardRow(ForkCardPosition(index: index, count: proposals.count))
             }
         }
+        .forkCardList()
         .navigationTitle("Approvals")
-        .task { await load() }
-        .refreshable { await load() }
+        .task { await refresh() }
+        .refreshable { await refresh() }
+    }
+
+    private func refresh() async {
+        async let stored: Void = load()
+        await inbox.refresh()
+        await stored
     }
 
     private func load() async {

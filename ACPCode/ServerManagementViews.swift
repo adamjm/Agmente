@@ -87,6 +87,7 @@ struct AddServerView: View {
             Form {
                 formSections
             }
+            .forkPage()
             .formStyle(.grouped)
             .frame(maxWidth: 720)
             .padding(.horizontal, 24)
@@ -96,6 +97,7 @@ struct AddServerView: View {
         Form {
             formSections
         }
+        .forkPage()
 #endif
     }
 
@@ -122,11 +124,12 @@ struct AddServerView: View {
         } footer: {
             Text(serverType.description)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
         }
 
         Section {
             Toggle("Local only", isOn: $localOnly)
+                .tint(ForkColor.buttonPrimary)
                 .accessibilityIdentifier("LocalOnlyToggle")
                 .onChange(of: localOnly) { newValue in
                     if !newValue && !Self.plaintextOffered(localOnly: false) { scheme = "wss" }
@@ -223,11 +226,11 @@ struct AddServerView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(workingDirectoryHelpText)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                 if isWorkingDirectoryEmpty, serverType == .codexAppServer {
                     Text("Leave blank if you do not want a default working directory.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 if hasAttemptedSave && isWorkingDirectoryEmpty && !allowsEmptyWorkingDirectory {
                     Label("A working directory is required for the agent to operate safely.", systemImage: "exclamationmark.triangle.fill")
@@ -255,7 +258,7 @@ struct AddServerView: View {
                         Label("Git credentials", systemImage: "key")
                         Spacer()
                         Text("\(gitCredentials.credentials.count)")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityHidden(true)
                     }
                 }
@@ -580,7 +583,7 @@ private struct ServerSummaryOverlay: View {
                         .font(.title3.weight(.semibold))
                     Text("Before inserting \(displayName), confirm what this server reports supporting.")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
 
                 Spacer()
@@ -588,7 +591,7 @@ private struct ServerSummaryOverlay: View {
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
                         .font(.headline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 .accessibilityLabel("Dismiss summary overlay")
             }
@@ -600,7 +603,7 @@ private struct ServerSummaryOverlay: View {
                     // Authentication notice (always shown)
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "person.badge.key.fill")
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(ForkColor.accent)
                             .font(.title3)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Authentication Required")
@@ -612,18 +615,18 @@ private struct ServerSummaryOverlay: View {
                                 : "Make sure you have authenticated with the agent CLI (OAuth, API key, etc.) before connecting. ACP Code does not handle agent authentication."
                             )
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                         }
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.blue.opacity(0.1))
+                            .fill(ForkColor.accentTint)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.blue.opacity(0.3), lineWidth: 1)
+                            .stroke(ForkColor.border, lineWidth: 1)
                     )
                     
                     // Root directory warning
@@ -638,7 +641,7 @@ private struct ServerSummaryOverlay: View {
                                     .foregroundStyle(.primary)
                                 Text("You are using root (/) as the working directory. The agent will have access to your entire filesystem, which may cause system instability or data loss.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(ForkColor.textSecondary)
                             }
                         }
                         .padding(12)
@@ -656,7 +659,7 @@ private struct ServerSummaryOverlay: View {
                     if isCodexServer && workingDirectory.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "folder.badge.questionmark")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                                 .font(.title3)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("No Default Working Directory")
@@ -664,7 +667,7 @@ private struct ServerSummaryOverlay: View {
                                     .foregroundStyle(.primary)
                                 Text("You can still connect and open existing threads. New threads will not have a preset working directory.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(ForkColor.textSecondary)
                             }
                         }
                         .padding(12)
@@ -682,7 +685,7 @@ private struct ServerSummaryOverlay: View {
                             if let description = agentInfo.description, !description.isEmpty {
                                 Text(description)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(ForkColor.textSecondary)
                             }
                             if isCodexServer {
                                 CodexProtocolSummary()
@@ -717,7 +720,7 @@ private struct ServerSummaryOverlay: View {
                         .font(.headline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forkPrimary)
                 .accessibilityIdentifier("serverSummaryConfirmButton")
 
                 Button(action: onCancel) {

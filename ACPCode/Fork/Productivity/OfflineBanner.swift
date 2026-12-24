@@ -28,9 +28,10 @@ struct OfflineBanner: View {
                     .frame(maxWidth: .infinity)
                     .forkHitTarget()
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.forkSecondary)
         }
-        .padding(.vertical, ForkSpacing.s4)
+        .padding(ForkSpacing.s16)
+        .forkCard(border: ForkColor.tone(.error))
         .accessibilityElement(children: .contain)
         .onAppear {
             AccessibilityNotification.Announcement(Self.headline(lastAnswered: lastAnswered)).post()

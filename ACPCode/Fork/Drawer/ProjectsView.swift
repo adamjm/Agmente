@@ -75,7 +75,7 @@ struct ProjectsView: View {
 
     @ViewBuilder
     private var content: some View {
-        if home.projects.isEmpty {
+        if AreaRules.codeProjects(home.projects).isEmpty {
             if home.hasLoaded {
                 emptyState
             } else {
@@ -95,7 +95,7 @@ struct ProjectsView: View {
                     .foregroundStyle(.orange)
                     .accessibilityIdentifier("projectsError")
             }
-            ForEach(home.projects) { project in
+            ForEach(AreaRules.codeProjects(home.projects)) { project in
                 Button {
                     onOpenProject(project.id)
                 } label: {
@@ -117,7 +117,7 @@ struct ProjectsView: View {
         VStack(spacing: 14) {
             Image(systemName: "tray.full")
                 .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
                 .frame(width: 88, height: 88)
                 .background(Circle().fill(Color(.systemGray5)))
                 .accessibilityHidden(true)
@@ -125,7 +125,7 @@ struct ProjectsView: View {
                 .font(.title3.weight(.semibold))
             Text("Create one to organize sessions around a folder on your Mac.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 32)
@@ -171,7 +171,7 @@ struct ProjectRowLabel: View {
         HStack(spacing: 12) {
             Image(systemName: "folder")
                 .font(.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
                 .frame(width: SidebarStyle.rowIconWidth)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
@@ -181,22 +181,22 @@ struct ProjectRowLabel: View {
                     .lineLimit(1)
                 Text(project.path)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 HStack(spacing: 8) {
                     Text(ProjectsLogic.sessionCountLabel(sessionCount))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                     if let agent, let text = GatewayAgentStatePresentation.label(agent) {
                         Text(text)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(agent == .running ? Color.blue : Color.secondary)
+                            .foregroundStyle(agent == .running ? ForkColor.tone(.running) : ForkColor.textSecondary)
                     }
                     if let runnerName {
                         Text(runnerName)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("projectRunnerLabel")
                     }
                 }
@@ -221,14 +221,14 @@ struct NoSessionOpenView: View {
         VStack(spacing: 14) {
             Image(systemName: "bubble.left.and.bubble.right")
                 .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ForkColor.textSecondary)
                 .frame(width: 88, height: 88)
                 .background(Circle().fill(Color(.systemGray5)))
                 .accessibilityHidden(true)
             Text("No session open")
                 .font(.title3.weight(.semibold))
             Button("Show sessions", action: onOpenDrawer)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.forkPrimary)
                 .forkHitTarget()
                 .accessibilityIdentifier("noSessionOpenDrawerButton")
         }

@@ -16,40 +16,31 @@ struct ToolRulesView: View {
                 if model.isLoading && !model.hasLoaded {
                     Section {
                         ProgressView("Loading tools")
+                            .forkPageRow()
                     }
                 }
                 if let message = model.errorMessage {
                     Section {
                         Label(message, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(ForkColor.tone(.error))
+                            .forkPageRow()
                         if model.serverFound {
                             Button("Reload") {
                                 Task { await model.load() }
                             }
                             .forkHitTarget()
+                            .forkPageRow()
                         }
                     }
                 }
                 if !model.reviewRows.isEmpty {
-                    Section("Needs review") {
-                        ForEach(model.reviewRows) { row in
-                            ruleRow(row)
-                        }
-                    }
+                    ruleSection("Needs review", model.reviewRows)
                 }
                 if !model.readRows.isEmpty {
-                    Section("Reads") {
-                        ForEach(model.readRows) { row in
-                            ruleRow(row)
-                        }
-                    }
+                    ruleSection("Reads", model.readRows)
                 }
                 if !model.changeRows.isEmpty {
-                    Section("Changes") {
-                        ForEach(model.changeRows) { row in
-                            ruleRow(row)
-                        }
-                    }
+                    ruleSection("Changes", model.changeRows)
                 }
                 Section {
                     HStack(spacing: ForkSpacing.s12) {
@@ -65,13 +56,16 @@ struct ToolRulesView: View {
                         }
                     }
                     .accessibilityElement(children: .combine)
+                    .forkCardRow(.only)
                 }
                 Section {
                     Text(ToolRulesModel.footer)
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.textSecondary)
+                        .forkPageRow()
                 }
             }
+            .forkCardList()
         )
         .navigationTitle(model.serverName)
         .navigationBarBackButtonHidden(model.hasUnsavedChanges)
@@ -94,7 +88,7 @@ struct ToolRulesView: View {
         .task {
             if !model.hasLoaded { await model.load() }
         }
-        .safeAreaInset(edge: .bottom) {
+        .forkFooter {
             Button {
                 Task { _ = await model.save() }
             } label: {
@@ -103,8 +97,6 @@ struct ToolRulesView: View {
             }
             .prodPrimaryButton()
             .disabled(!model.canSave)
-            .padding(ForkSpacing.s16)
-            .background(.bar)
         }
     }
 
@@ -114,6 +106,18 @@ struct ToolRulesView: View {
             content.searchable(text: $model.searchText, prompt: "Search tools")
         } else {
             content
+        }
+    }
+
+    @ViewBuilder
+    private func ruleSection(_ title: String, _ rows: [ToolRulesModel.Row]) -> some View {
+        Section {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ruleRow(row)
+                    .forkCardRow(ForkCardPosition(index: index, count: rows.count))
+            }
+        } header: {
+            ForkSectionHeader(title: title)
         }
     }
 
@@ -170,10 +174,28 @@ struct ToolRulesView: View {
             }
             .disabled(model.isSendLike(row.name))
         } label: {
-            ProdPill(text: ProdToolCopy.word(row.rule), glyph: ProdToolCopy.glyph(row.rule), tone: ProdToolCopy.tone(row.rule))
+            ruleLabel(row.rule)
                 .forkHitTarget()
         }
         .disabled(model.isSaving)
         .accessibilityLabel([row.title, row.name, row.review, ProdToolCopy.word(row.rule)].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// The Runs, Asks or Off control's face: an outlined shape with a glyph and a coloured word.
+    private func ruleLabel(_ rule: ProdRule) -> some View {
+        Label(ProdToolCopy.word(rule), systemImage: ProdToolCopy.glyph(rule))
+            .labelStyle(.titleAndIcon)
+            .font(ForkType.pill.weight(.semibold))
+            .padding(.horizontal, ForkSpacing.s12)
+            .padding(.vertical, ForkSpacing.s4)
+            .foregroundStyle(ForkColor.tone(ProdToolCopy.tone(rule)))
+            .background(
+                RoundedRectangle(cornerRadius: ForkLayout.buttonRadius)
+                    .fill(ForkColor.card)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: ForkLayout.buttonRadius)
+                    .strokeBorder(ForkColor.controlBorder, lineWidth: 1)
+            )
     }
 }

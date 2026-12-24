@@ -43,7 +43,7 @@ struct CodexSessionDetailView: View {
 
     var body: some View {
         ZStack {
-            Color(.systemGray6)
+            ForkColor.page
                 .ignoresSafeArea()
 
             VStack(spacing: 12) {
@@ -342,7 +342,7 @@ private extension CodexSessionDetailView {
                         PixelBot()
                         Text("Start building here")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                     }
                     .padding(.top, 60)
                 }
@@ -423,7 +423,7 @@ private extension CodexSessionDetailView {
                     PixelBot()
                     Text("Start building here")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 .padding(.top, 60)
             }
@@ -468,7 +468,7 @@ private extension CodexSessionDetailView {
             .overlay {
                 HStack(spacing: 0) {
                     LinearGradient(
-                        colors: [Color(.systemGray6), Color(.systemGray6).opacity(0)],
+                        colors: [ForkColor.page, ForkColor.page.opacity(0)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -477,7 +477,7 @@ private extension CodexSessionDetailView {
                     Spacer(minLength: 0)
 
                     LinearGradient(
-                        colors: [Color(.systemGray6).opacity(0), Color(.systemGray6)],
+                        colors: [ForkColor.page.opacity(0), ForkColor.page],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -507,11 +507,11 @@ private extension CodexSessionDetailView {
                 )
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(.systemBackground))
+                        .fill(ForkColor.card)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color(.systemGray4))
+                        .stroke(ForkColor.controlBorder)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -583,7 +583,7 @@ private extension CodexSessionDetailView {
                                 if !model.description.isEmpty {
                                     Text(model.description)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(ForkColor.textSecondary)
                                 }
                             }
                             Spacer()
@@ -610,7 +610,7 @@ private extension CodexSessionDetailView {
                                     if !option.description.isEmpty {
                                         Text(option.description)
                                             .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(ForkColor.textSecondary)
                                     }
                                 }
                                 Spacer()
@@ -632,19 +632,19 @@ private extension CodexSessionDetailView {
                 if let effort = currentEffortDisplayName {
                     Text("·")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                     Text(effort)
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.blue.opacity(0.15))
-            .foregroundStyle(.blue)
+            .background(ForkColor.accentTint)
+            .foregroundStyle(ForkColor.accent)
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
 #if os(iOS)
@@ -689,11 +689,11 @@ private extension CodexSessionDetailView {
                                         if let shortDesc = skill.shortDescription, !shortDesc.isEmpty {
                                             Text(shortDesc)
                                                 .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(ForkColor.textSecondary)
                                         } else if !skill.description.isEmpty {
                                             Text(skill.description)
                                                 .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(ForkColor.textSecondary)
                                                 .lineLimit(2)
                                         }
                                     }
@@ -725,12 +725,12 @@ private extension CodexSessionDetailView {
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(serverViewModel.enabledSkillNames.isEmpty ? Color(.systemGray5) : Color.purple.opacity(0.15))
-            .foregroundStyle(serverViewModel.enabledSkillNames.isEmpty ? Color.secondary : Color.purple)
+            .background(serverViewModel.enabledSkillNames.isEmpty ? ForkColor.sidebarSelected : Color.purple.opacity(0.15))
+            .foregroundStyle(serverViewModel.enabledSkillNames.isEmpty ? ForkColor.textSecondary : Color.purple)
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
 #if os(iOS)
@@ -788,12 +788,12 @@ private extension CodexSessionDetailView {
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(serverViewModel.permissionPreset == .fullAccess ? Color.orange.opacity(0.18) : Color(.systemGray5))
-            .foregroundStyle(serverViewModel.permissionPreset == .fullAccess ? Color.orange : Color.secondary)
+            .background(serverViewModel.permissionPreset == .fullAccess ? Color.orange.opacity(0.18) : ForkColor.sidebarSelected)
+            .foregroundStyle(serverViewModel.permissionPreset == .fullAccess ? Color.orange : ForkColor.textSecondary)
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
 #if os(iOS)
@@ -817,8 +817,8 @@ private extension CodexSessionDetailView {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(serverViewModel.isPlanModeEnabled ? Color.blue.opacity(0.12) : Color(.systemGray5))
-            .foregroundStyle(serverViewModel.isPlanModeEnabled ? Color.blue : Color.secondary)
+            .background(serverViewModel.isPlanModeEnabled ? ForkColor.accentTint : ForkColor.sidebarSelected)
+            .foregroundStyle(serverViewModel.isPlanModeEnabled ? ForkColor.buttonPrimary : ForkColor.textSecondary)
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -843,11 +843,11 @@ private extension CodexSessionDetailView {
                             }
                             Text(command.description)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                             if let hint = command.inputHint {
                                 Text(hint)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(ForkColor.textSecondary)
                             }
                         }
                         Spacer()
@@ -859,7 +859,7 @@ private extension CodexSessionDetailView {
             Image(systemName: "slash.circle")
                 .font(.footnote.weight(.semibold))
                 .padding(8)
-                .background(Color(.systemGray5))
+                .background(ForkColor.sidebarSelected)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .forkHitTarget()
                 .accessibilityLabel("Commands")
@@ -878,11 +878,11 @@ private extension CodexSessionDetailView {
                 }
                 Text(command.description)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                 if let hint = command.inputHint {
                     Text(hint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                 }
             }
 
@@ -895,7 +895,7 @@ private extension CodexSessionDetailView {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .forkHitTarget()
                     .accessibilityLabel("Clear selected command")
             }
@@ -903,7 +903,7 @@ private extension CodexSessionDetailView {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 10)
-        .background(Color(.systemGray6))
+        .background(ForkColor.card)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
@@ -1089,10 +1089,10 @@ private extension CodexSessionDetailView {
                 let displayOutput = output.truncatedToolOutput(maxLines: 6, maxChars: 1_200)
                 Text(displayOutput)
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
-                    .background(Color(.systemGray6))
+                    .background(ForkColor.card)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
@@ -1356,7 +1356,7 @@ private extension CodexSessionDetailView {
         case .rejectOnce, .rejectAlways:
             return ToolCallCardStyle.declineBackground
         case .unknown:
-            return Color(.systemGray5)
+            return ForkColor.sidebarSelected
         }
     }
 
@@ -1467,7 +1467,7 @@ private struct CodexSessionLogShareSheet: View {
             if let url = activityItems.first as? URL {
                 Text(url.lastPathComponent)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
             }
         }
         .padding()

@@ -100,11 +100,13 @@ struct SettingsView: View {
             SettingsCard {
                 SettingsRow(icon: "hammer", title: "Developer mode", showsDivider: true) {
                     Toggle("Developer mode", isOn: $model.devModeEnabled)
+                        .tint(ForkColor.buttonPrimary)
                         .labelsHidden()
                         .accessibilityIdentifier("settingsDeveloperMode")
                 }
                 SettingsRow(icon: "doc.text", title: "Codex session logging") {
                     Toggle("Codex session logging", isOn: $model.codexSessionLoggingEnabled)
+                        .tint(ForkColor.buttonPrimary)
                         .labelsHidden()
                         .accessibilityIdentifier("settingsCodexSessionLogging")
                 }
@@ -114,7 +116,7 @@ struct SettingsView: View {
                 Text("Writes per-session JSONL logs for Codex app-server. Stored in Application Support.")
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ForkColor.textSecondary)
             .padding(.horizontal, 16)
 
             if model.codexSessionLoggingEnabled {
@@ -328,7 +330,7 @@ private struct ShareSheetView: View {
             if let url = activityItems.first as? URL {
                 Text(url.lastPathComponent)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                 Button("Reveal in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }

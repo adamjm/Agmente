@@ -138,7 +138,7 @@ struct ComposerEditor: View {
             if draft.text.isEmpty && !hasImages {
                 Text(placeholder)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
                     .padding(style.placeholderPadding)
                     .allowsHitTesting(false)
             }
@@ -175,11 +175,11 @@ struct ComposerSendButton: View {
         } label: {
             Image(systemName: isStreaming ? "stop.fill" : "arrow.up")
                 .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(isStreaming ? Color.primary : Color(.systemBackground))
+                .foregroundStyle(isStreaming ? Color.primary : Color.white)
                 .frame(width: 32, height: 32)
                 .background(
                     Circle()
-                        .fill(isStreaming ? Color(.systemGray5) : (isConnected ? Color.primary : Color(.systemGray3)))
+                        .fill(isStreaming ? ForkColor.sidebarSelected : (isConnected ? ForkColor.buttonPrimary : ForkColor.controlBorder))
                 )
                 .forkHitTarget()
                 .accessibilityLabel(isStreaming ? "Stop response" : "Send message")
@@ -222,11 +222,11 @@ struct CodexComposerSendButton: View {
                 .frame(width: 44, height: 44)
                 .background(
                     Circle()
-                        .fill(showsPendingAction ? Color(.systemGray5) : (isConnected ? Color.black : Color.gray))
+                        .fill(showsPendingAction ? ForkColor.sidebarSelected : (isConnected ? ForkColor.buttonPrimary : ForkColor.controlBorder))
                 )
                 .overlay(
                     Circle()
-                        .stroke(Color(.systemGray3), lineWidth: showsPendingAction ? 1 : 0)
+                        .stroke(ForkColor.controlBorder, lineWidth: showsPendingAction ? 1 : 0)
                 )
         }
         .disabled(!canSend && !canCancel && !canReset)

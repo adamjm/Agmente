@@ -166,7 +166,8 @@ struct RoutineReviewView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) {
+            .forkPage()
+            .forkFooter {
                 NavigationLink {
                     RehearsalView(service: service, routineId: routineId, gate: gate,
                                   model: rehearsal)
@@ -176,8 +177,6 @@ struct RoutineReviewView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .prodPrimaryButton()
-                .padding()
-                .background(.bar)
             }
             .sheet(isPresented: $editingSchedule) {
                 RoutineScheduleEditor(days: routine.days, times: routine.times) { days, times in

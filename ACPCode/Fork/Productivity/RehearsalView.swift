@@ -207,6 +207,7 @@ struct RehearsalView: View {
                 }
             }
         }
+        .forkPage()
     }
 
     private var footer: some View {
@@ -225,8 +226,10 @@ struct RehearsalView: View {
             .prodPrimaryButton()
             .disabled(model.result == nil || model.isTurningOn || model.isOn)
         }
-        .padding()
-        .background(.bar)
+        .padding(ForkSpacing.s16)
+        .frame(maxWidth: .infinity)
+        .background(ForkColor.card)
+        .overlay(alignment: .top) { Rectangle().fill(ForkColor.border).frame(height: 1) }
     }
 
     private func glyph(for kind: String) -> String {

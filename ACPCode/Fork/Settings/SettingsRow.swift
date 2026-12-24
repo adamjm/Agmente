@@ -11,7 +11,7 @@ struct SettingsSectionLabel: View {
     var body: some View {
         Text(text)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ForkColor.textSecondary)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
@@ -83,7 +83,7 @@ struct SettingsRow<Trailing: View>: View {
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ForkColor.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -91,7 +91,7 @@ struct SettingsRow<Trailing: View>: View {
                 Spacer(minLength: 8)
                 if let value {
                     Text(value)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .multilineTextAlignment(.trailing)
                         .lineLimit(2)
                 }

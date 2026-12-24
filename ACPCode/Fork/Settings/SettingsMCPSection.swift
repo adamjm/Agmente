@@ -112,14 +112,14 @@ struct GatewayMCPReadOnlyList: View {
             case .loaded:
                 Section {
                     if model.servers.isEmpty {
-                        Text("No servers on the gateway.").foregroundStyle(.secondary)
+                        Text("No servers on the gateway.").foregroundStyle(ForkColor.textSecondary)
                     }
                     ForEach(model.servers) { server in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(server.name)
                             Text(GatewayMCPRowText.detail(server))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(ForkColor.textSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -131,12 +131,12 @@ struct GatewayMCPReadOnlyList: View {
                 Section { ProgressView("Loading MCP servers") }
             case .failed:
                 Section {
-                    Text("Gateway servers could not be loaded.").foregroundStyle(.secondary)
+                    Text("Gateway servers could not be loaded.").foregroundStyle(ForkColor.textSecondary)
                     Button("Try again") { Task { await model.load() } }
                         .frame(minHeight: 44)
                 }
             case .unsupported:
-                Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(.secondary) }
+                Section { Text(GatewayMCPCopy.unsupported).foregroundStyle(ForkColor.textSecondary) }
             }
         }
         .navigationTitle("Gateway servers")

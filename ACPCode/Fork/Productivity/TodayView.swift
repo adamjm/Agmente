@@ -38,7 +38,7 @@ struct TodayView: View {
                                  onStarted: onStartSession,
                                  onTaskAdded: { Task { await model.load() } })
         }
-        .background(ForkColor.surfaceGrouped)
+        .background(ForkColor.page)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
@@ -69,9 +69,7 @@ struct TodayView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: ForkSpacing.s8) {
-            Text("Today")
-                .font(.largeTitle.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
+            ForkScreenHeader(title: "Today")
                 .padding(.horizontal, ForkSpacing.s16)
                 .padding(.top, ForkSpacing.s8)
 
@@ -114,8 +112,10 @@ struct TodayView: View {
                 Section {
                     Text(verbatim: notice)
                         .foregroundStyle(ForkColor.tone(.error))
+                        .forkPageRow()
                     Button("Dismiss") { model.dismissExpiredNotice() }
                         .forkHitTarget()
+                        .forkPageRow()
                 }
             }
 
@@ -124,8 +124,10 @@ struct TodayView: View {
                     Text(verbatim: message)
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.tone(model.isOffline ? .neutral : .error))
+                        .forkPageRow()
                     Button("Try again") { Task { await model.load() } }
                         .forkHitTarget()
+                        .forkPageRow()
                 }
             }
 
@@ -139,15 +141,16 @@ struct TodayView: View {
                 sourceErrorsSection
             }
         }
-        .listStyle(.insetGrouped)
+        .forkCardList()
         .refreshable { await model.load() }
     }
 
     private var placeholderRows: some View {
         Section {
-            ForEach(0..<3, id: \.self) { _ in
+            ForEach(0..<3, id: \.self) { index in
                 Text(verbatim: "Loading your day")
                     .font(ForkType.rowTitle)
+                    .forkCardRow(ForkCardPosition(index: index, count: 3))
             }
         }
         .redacted(reason: .placeholder)
@@ -161,7 +164,7 @@ struct TodayView: View {
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
             } else {
-                ForEach(model.visibleApprovals) { proposal in
+                ForEach(Array(model.visibleApprovals.enumerated()), id: \.element.id) { index, proposal in
                     let row = TodayApprovalRow(proposal)
                     NavigationLink {
                         ProposalReviewView(service: service, proposalId: proposal.id)
@@ -183,10 +186,12 @@ struct TodayView: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(row.accessibilityLabel)
                     }
+                    .forkCardRow(ForkCardPosition(index: index, count: model.visibleApprovals.count))
                 }
                 if model.hiddenApprovalCount > 0 {
                     Button("Show all (\(model.approvals.count))") { model.showAllApprovals() }
                         .forkHitTarget()
+                        .forkPageRow()
                 }
             }
         } header: {
@@ -202,12 +207,16 @@ struct TodayView: View {
                 Text("No events today")
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             } else {
-                ForEach(items) { item in
-                    switch item {
-                    case .event(let event): eventItem(event)
-                    case .task(let task): taskRow(task)
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    Group {
+                        switch item {
+                        case .event(let event): eventItem(event)
+                        case .task(let task): taskRow(task)
+                        }
                     }
+                    .forkCardRow(ForkCardPosition(index: index, count: items.count))
                 }
             }
         } header: {
@@ -300,8 +309,10 @@ struct TodayView: View {
                     Text(verbatim: TodayRows.sourceErrorLine(error, checkedAt: model.today?.checkedAt ?? model.now))
                         .font(ForkType.rowMeta)
                         .foregroundStyle(ForkColor.tone(.error))
+                        .forkPageRow()
                     Button("Try again") { Task { await model.load() } }
                         .forkHitTarget()
+                        .forkPageRow()
                 }
             }
         }

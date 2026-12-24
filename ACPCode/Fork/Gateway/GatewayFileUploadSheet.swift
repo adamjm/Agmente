@@ -52,6 +52,7 @@ struct GatewayFileUploadSheet: View {
                     }
                 }
             }
+            .forkPage()
             .navigationTitle("Upload Files")
             .navigationBarTitleDisplayModeIfAvailable()
             .toolbar {

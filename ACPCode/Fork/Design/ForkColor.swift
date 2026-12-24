@@ -5,18 +5,38 @@ import UIKit
 import AppKit
 #endif
 
-// Colour tokens (plan 4.1). Status colours come from ForkTokenTable. Surfaces and
-// text use system semantic colours, so dark mode and Increase Contrast follow the OS.
+// Colour tokens. Status colours come from ForkTokenTable, surfaces from ForkSurfaceTable (D-152).
+// Primary text stays the system label.
 enum ForkColor {
-    #if canImport(UIKit)
-    static let surfaceRow = Color(uiColor: .secondarySystemGroupedBackground)
-    static let surfaceGrouped = Color(uiColor: .systemGroupedBackground)
-    #else
-    static let surfaceRow = Color(nsColor: .controlBackgroundColor)
-    static let surfaceGrouped = Color(nsColor: .windowBackgroundColor)
-    #endif
+    static var page: Color { surface(.page) }
+    static var card: Color { surface(.card) }
+    static var border: Color { surface(.border) }
+    static var controlBorder: Color { surface(.controlBorder) }
+    static var divider: Color { surface(.divider) }
+    static var sidebar: Color { surface(.sidebar) }
+    static var sidebarSelected: Color { surface(.sidebarSelected) }
+    static var accentTint: Color { surface(.accentTint) }
+    static var buttonPrimary: Color { surface(.buttonPrimary) }
+    static var accent: Color { tone(.accent) }
+    static var surfaceRow: Color { card }
+    static var surfaceGrouped: Color { page }
     static let textPrimary = Color.primary
-    static let textSecondary = Color.secondary
+    static var textSecondary: Color { surface(.textSecondary) }
+
+    static func surface(_ surface: ForkSurface) -> Color {
+        #if canImport(UIKit)
+        Color(uiColor: uiColor(surface))
+        #else
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let a: ForkAppearance = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+            let value = ForkSurfaceTable.hex(surface, a)
+            return NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+                           green: CGFloat((value >> 8) & 0xFF) / 255,
+                           blue: CGFloat(value & 0xFF) / 255,
+                           alpha: 1)
+        })
+        #endif
+    }
 
     /// Status text and glyph colour for a tone.
     static func tone(_ tone: ForkTone) -> Color {
@@ -32,6 +52,12 @@ enum ForkColor {
     /// UIKit colour for a tone, resolved per trait collection. Used by the tests.
     static func uiColor(_ tone: ForkTone, fill: Bool = false) -> UIColor {
         uiColorOrNS(tone, fill: fill)
+    }
+
+    static func uiColor(_ surface: ForkSurface) -> UIColor {
+        UIColor { traits in
+            rgbColor(ForkSurfaceTable.hex(surface, appearance(for: traits)), alpha: 1)
+        }
     }
 
     static func appearance(for traits: UITraitCollection) -> ForkAppearance {
