@@ -55,7 +55,7 @@ enum RunMarks {
 /// One run mark: a tinted square with the glyph, or a small spinner while the run is open.
 struct RunMarkChip: View {
     let mark: ProdRunMark
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 24
 
     var body: some View {
         ZStack {
@@ -76,13 +76,13 @@ struct RunMarkChip: View {
 /// The last runs of one routine, read as one element.
 struct RunMarkRow: View {
     let marks: [ProdRunMark]
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 24
 
     var body: some View {
         // A grid, so the marks wrap at large text sizes.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: size, maximum: size), spacing: ForkSpacing.s8)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: size, maximum: size), spacing: 6)],
                   alignment: .leading,
-                  spacing: ForkSpacing.s8) {
+                  spacing: 6) {
             ForEach(RunMarks.recent(marks).indices, id: \.self) { index in
                 RunMarkChip(mark: RunMarks.recent(marks)[index])
             }
@@ -95,9 +95,7 @@ struct RunMarkRow: View {
 /// The key under the list: one item per mark, glyph and word.
 struct RunMarkLegend: View {
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)],
-                  alignment: .leading,
-                  spacing: ForkSpacing.s8) {
+        FlowLayout(spacing: ForkSpacing.s12) {
             ForEach(RunMarks.legend, id: \.self) { mark in
                 HStack(spacing: ForkSpacing.s8) {
                     RunMarkChip(mark: mark)

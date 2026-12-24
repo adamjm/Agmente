@@ -1341,3 +1341,10 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Status:** the owner asked for the change; the single values below were chosen while building, say so to change one.
 - **Decision:** `docs/design/design-alignment-plan.md`. The accent is plum (692C70), not violet and not system blue. Filled controls in dark mode use 7B4A9A, because white on the light dark-mode accent is 2.4:1. Secondary text is an opaque grey (5C5C62, AEAEB2): the system secondary label is about 3.4:1 on white, and the contrast test ignored its alpha. The drawer gets Code and Productivity areas; the app opens in Code. The iPad split layout is left to PLAN 15.
 - **Reason:** The built screens had drifted from the wireframes.
+
+## D-153 The drawer is one flat session list; project controls move to the project screen
+- **Date:** 2026-12-24
+- **Status:** the owner sent the drawer image and asked for the layout; say so to change it.
+- **Decision:** The code drawer lists the gateway's sessions newest first, each with its project name and a status pill. It no longer groups them under project headers. The header's unread count, agent state, auto-approve menu, branch and git chip are on the project's screen. "New session" is a row, not a floating button. The bottom holds the other area's waiting bar and "Settings and connections". The agent capability card shows in developer mode only.
+- **Not from the image:** "On this phone only" (D-106) and "Other connections" (D-113) stay. Today, Tasks and Spaces have no rows: the gateway has no data for them.
+- **Amends:** D-113 (grouping), D-109.

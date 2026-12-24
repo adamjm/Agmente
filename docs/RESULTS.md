@@ -2325,3 +2325,11 @@ Command: `node drive2.mjs <code|productivity> <prompt>` in `~/acpt` (throwaway W
 - Not built: the iPad three-column layout, week grid and day timeline (PLAN 15). Today, Upcoming and Tasks have no gateway data and show only in the sample gallery.
 - Differences from the wireframes that remain: list rows show a disclosure chevron; the seventh run mark wraps to a second line on the routines list; navigation bars and segmented pickers are the system's.
 - DA.2 stays unticked: the screens listed as not seen were not checked.
+
+## 2026-12-24: Builder, routines and drawer layouts (D-152, D-153)
+
+- `xcodebuild ... -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test -only-testing:ACPCodeTests` → 1,350 passed, 1 skipped, 0 failed.
+- Simulator, sample data, light: New routine, routine review, Rehearsal, Files, Routines compared with the wireframes.
+- Simulator, test gateway: both drawers, Projects, a project screen; a long press on the project status line shows "Turn on auto-approve" (not pressed).
+- Differences that remain: the builder has a server picker (D-151) and no "A session you just finished" row; the review keeps "Run now" and edits limits in a sheet; rehearsal "Stopped" lines are plain text; the files button says "Edit", not "Edit in Code".
+- Not checked: dark mode and large text for these layouts; Increase Contrast; a device; iPad.

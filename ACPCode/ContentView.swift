@@ -443,7 +443,8 @@ private extension ContentView {
                 defaultRunner: model.selectedGatewayInfo?.defaultRunner,
                 onDeleteSession: { session in
                     model.gatewaySessionActions.requestDelete(sessionId: session.sessionId, title: session.title)
-                }
+                },
+                git: model.gitStore
             )
         case .folderSessions(let path, let displayName):
             FolderSessionsView(
@@ -932,7 +933,10 @@ private struct SessionListPage: View {
                         if area == .productivity {
                             productivityContent
                         } else {
-                        summaryCard
+                        // The agent's capabilities and state are a developer view.
+                        if model.devModeEnabled {
+                            summaryCard
+                        }
 
                         if model.selectedServerIsGatewayHome {
                             ApprovalsBanner(inbox: model.gatewayApprovals, excluding: workspaceIds) { showingApprovals = true }
@@ -951,27 +955,32 @@ private struct SessionListPage: View {
 #endif
                                 }
                             }
+                        }
 
-                            if !gatewayHome.projects.isEmpty {
-                                SidebarNavRow(
-                                    title: "On this phone only",
-                                    systemImage: "iphone",
-                                    count: nil,
-                                    identifier: "gatewayPhoneOnlyRow"
-                                ) {
-                                    model.gatewaySessionActions.showingPhoneOnly = true
-                                }
+                        SidebarNewSessionRow(
+                            isConnected: model.connectionState == .connected,
+                            onNewSession: startNewSession,
+                            onCustomDirectory: openCustomDirectorySheet
+                        )
+
+                        if model.selectedServerIsGatewayHome && !gatewayHome.projects.isEmpty {
+                            SidebarNavRow(
+                                title: "On this phone only",
+                                systemImage: "iphone",
+                                count: nil,
+                                identifier: "gatewayPhoneOnlyRow"
+                            ) {
+                                model.gatewaySessionActions.showingPhoneOnly = true
                             }
                         }
 
                         if model.selectedServerIsGatewayHome {
                             if !gatewayHome.projects.isEmpty {
-                                SidebarSectionHeader(title: "Recents")
+                                SidebarSectionHeader(title: "Sessions")
                             }
                             SidebarGatewaySections(
                                 home: gatewayHome,
                                 search: sessionSearchText,
-                                git: model.gitStore,
                                 actions: model.gatewaySessionActions,
                                 serverColour: ServerColour.color(index: model.selectedServerId.map { model.serverColourIndex($0) } ?? 0),
                                 isConnected: model.connectionState == .connected,
@@ -979,7 +988,6 @@ private struct SessionListPage: View {
                             ) { sessionId in
                                 navigate(to: .session(sessionId))
                             }
-                            .gitHomeTabSheet(store: model.gitStore)
                             if !allRows.isEmpty {
                                 // D-113: the other connections' sessions, below the gateway's own project sections.
                                 SidebarSectionHeader(title: "Other connections")
@@ -1000,7 +1008,7 @@ private struct SessionListPage: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.top, 4)
                         } else {
-                            SidebarSectionHeader(title: "Recents")
+                            SidebarSectionHeader(title: "Sessions")
                             switch groupingMode {
                             case .byTime:
 #if os(iOS)
@@ -1017,12 +1025,6 @@ private struct SessionListPage: View {
                                 }
                             }
                         }
-                        }
-                        if hasProductivityArea {
-                            OtherAreaBar(count: area == .code ? productivityWaiting : codeWaiting,
-                                         area: area == .code ? .productivity : .code) {
-                                areaModel.area = area == .code ? .productivity : .code
-                            }
                         }
                     }
                     .padding(.vertical, 8)
@@ -1059,20 +1061,14 @@ private struct SessionListPage: View {
                 }
             }
 
-            SidebarBottomBar(
-                initials: SidebarPresentation.initials(for: model.currentServerName),
-                isConnected: model.connectionState == .connected,
-                tint: area == .productivity ? ForkColor.buttonPrimary : nil,
-                onSettings: onOpenSettings,
-                onNewSession: {
-                    if area == .productivity {
-                        navigate(to: .productivity(.newSession))
-                    } else {
-                        startNewSession()
+            SidebarBottomBar(onSettings: onOpenSettings) {
+                if hasProductivityArea {
+                    OtherAreaBar(count: area == .code ? productivityWaiting : codeWaiting,
+                                 area: area == .code ? .productivity : .code) {
+                        areaModel.area = area == .code ? .productivity : .code
                     }
-                },
-                onCustomDirectory: openCustomDirectorySheet
-            )
+                }
+            }
         }
         .background(ForkColor.page)
         .searchable(

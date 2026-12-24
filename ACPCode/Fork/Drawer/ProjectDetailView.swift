@@ -20,6 +20,8 @@ struct ProjectDetailView: View {
     var defaultRunner: String?
     /// Asks to delete a session (the caller confirms first). Nil hides the action.
     var onDeleteSession: ((GatewaySession) -> Void)?
+    /// The git chip and its sheet. Nil hides them.
+    var git: GitStore?
 
     @State private var showingNewSession = false
     /// The Upload File sheet for this project (D-115).
@@ -61,6 +63,7 @@ struct ProjectDetailView: View {
                 }
             )
         }
+        .modifier(OptionalGitSheet(store: git))
         .sheet(isPresented: $showingUpload) {
             GatewayFileUploadSheet(
                 projectId: projectId,
@@ -87,11 +90,13 @@ struct ProjectDetailView: View {
                             .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("projectDetailRunner")
                     }
-                    if let agent = home.agentState(for: project.id), let text = GatewayAgentStatePresentation.label(agent) {
-                        Text(text)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(agent == .running ? ForkColor.tone(.running) : ForkColor.textSecondary)
-                    }
+                    SidebarProjectHeader(
+                        section: GatewayProjectSection(project: project, sessions: sessions),
+                        home: home,
+                        git: git,
+                        showsName: false
+                    )
+                    .padding(.horizontal, -SidebarStyle.rowHorizontalPadding)
                 }
                 Button {
                     showingNewSession = true
@@ -151,5 +156,17 @@ struct ProjectDetailView: View {
         .listStyle(.insetGrouped).forkPage()
 #endif
         .refreshable { await home.refresh() }
+    }
+}
+
+private struct OptionalGitSheet: ViewModifier {
+    let store: GitStore?
+
+    func body(content: Content) -> some View {
+        if let store {
+            content.gitHomeTabSheet(store: store)
+        } else {
+            content
+        }
     }
 }

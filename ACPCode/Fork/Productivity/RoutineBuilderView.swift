@@ -29,24 +29,21 @@ struct RoutineBuilderView: View {
                 TextEditor(text: $model.text)
                     .frame(minHeight: 160)
                     .padding(ForkSpacing.s8)
-                    .forkCard(border: ForkColor.controlBorder)
+                    .forkCard(border: ForkColor.tone(.accent))
                     .accessibilityLabel("What should happen, and when?")
-
-                Text("A model drafts the routine from your words, with only the servers you pick. It is saved turned off, and you review it next.")
-                    .font(ForkType.rowMeta)
-                    .foregroundStyle(ForkColor.textSecondary)
 
                 serverPicker
 
-                HStack {
-                    if model.isOverLimit {
-                        Label("Shorten it to 4,000 characters.", systemImage: "exclamationmark.triangle")
-                            .font(ForkType.rowMeta)
+                if model.characterCount > 3_500 {
+                    HStack {
+                        if model.isOverLimit {
+                            Label("Shorten it to 4,000 characters.", systemImage: "exclamationmark.triangle")
+                        }
+                        Spacer()
+                        Text("\(model.characterCount) of 4,000")
+                            .foregroundStyle(ForkColor.textSecondary)
                     }
-                    Spacer()
-                    Text("\(model.characterCount) of 4,000")
-                        .font(ForkType.rowMeta)
-                        .foregroundStyle(ForkColor.textSecondary)
+                    .font(ForkType.rowMeta)
                 }
 
                 Text("Or start from")
@@ -91,31 +88,31 @@ struct RoutineBuilderView: View {
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
             } else {
-                VStack(spacing: 0) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: ForkSpacing.s8)],
+                          alignment: .leading, spacing: ForkSpacing.s8) {
                     ForEach(model.servers) { server in
                         let chosen = model.selectedServerIds.contains(server.id)
                         Button { model.toggleServer(server.id) } label: {
-                            HStack(spacing: ForkSpacing.s12) {
+                            HStack(spacing: ForkSpacing.s8) {
                                 Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(chosen ? ForkColor.tone(.accent) : ForkColor.textSecondary)
                                     .accessibilityHidden(true)
-                                Text(verbatim: server.name).font(ForkType.rowTitle)
-                                Spacer()
+                                Text(verbatim: server.name)
+                                    .font(ForkType.rowMeta.weight(.semibold))
+                                    .foregroundStyle(ForkColor.textPrimary)
+                                    .lineLimit(1)
                             }
-                            .padding(.horizontal, ForkSpacing.rowHorizontal)
-                            .padding(.vertical, ForkSpacing.rowVertical)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, ForkSpacing.s12)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .forkCard(border: chosen ? ForkColor.tone(.accent) : ForkColor.border)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .forkHitTarget()
-                        .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(chosen ? .isSelected : [])
                         .disabled(model.phase == .drafting)
                     }
                 }
-                .forkCard()
-                Text("A routine with no servers has no tools. A routine never loosens your tool rules.")
+                Text("A model drafts from your words with only these servers. The routine is saved turned off.")
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
             }

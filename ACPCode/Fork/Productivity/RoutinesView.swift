@@ -5,6 +5,7 @@ struct RoutinesView: View {
     @StateObject private var model: RoutinesModel
     private let service: any ProductivityService
     private let gate: any ProductivityGate
+    @State private var openedRoutine: String?
 
     init(service: any ProductivityService, gate: any ProductivityGate = BiometricProductivityGate()) {
         self.service = service
@@ -15,6 +16,9 @@ struct RoutinesView: View {
     var body: some View {
         content
             .navigationTitle("Routines")
+            .navigationDestination(item: $openedRoutine) { id in
+                RoutineReviewView(service: service, routineId: id, gate: gate)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
@@ -93,7 +97,7 @@ struct RoutinesView: View {
                 }
                 Section {
                     ForEach(Array(model.routines.enumerated()), id: \.element.id) { index, routine in
-                        RoutineRow(model: model, routine: routine, service: service, gate: gate)
+                        RoutineRow(model: model, routine: routine) { openedRoutine = routine.id }
                             .forkCardRow(ForkCardPosition(index: index, count: model.routines.count))
                     }
                 }
@@ -137,15 +141,14 @@ struct RoutinesView: View {
 private struct RoutineRow: View {
     @ObservedObject var model: RoutinesModel
     let routine: ProdRoutine
-    let service: any ProductivityService
-    let gate: any ProductivityGate
+    let open: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: ForkSpacing.s8) {
             HStack(alignment: .center, spacing: ForkSpacing.s12) {
-                NavigationLink {
-                    RoutineReviewView(service: service, routineId: routine.id, gate: gate)
+                Button {
+                    open()
                 } label: {
                     VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                         Text(verbatim: routine.name)
@@ -223,12 +226,8 @@ private struct RoutineRow: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: ForkSpacing.s8))
         return VStack(alignment: .leading, spacing: ForkSpacing.s8) {
             layout {
-                Label {
-                    Text(verbatim: problem)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle")
-                }
-                .font(ForkType.rowMeta)
+                Text(verbatim: problem)
+                .font(ForkType.rowMeta.weight(.medium))
                 .foregroundStyle(ForkColor.tone(.error))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if routine.signInHelp != nil {
@@ -238,7 +237,7 @@ private struct RoutineRow: View {
                         Text(model.isHelpShown(routine) ? "Hide" : "Show how")
                             .forkHitTarget()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ForkButtonStyle(kind: .secondary, fillsWidth: false))
                 }
             }
             if model.isHelpShown(routine), let help = routine.signInHelp {

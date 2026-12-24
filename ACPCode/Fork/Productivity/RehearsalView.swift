@@ -155,78 +155,92 @@ struct RehearsalView: View {
     private func results(_ result: ProdRehearsal) -> some View {
         List {
             Section {
-                VStack(alignment: .leading, spacing: ForkSpacing.s4) {
-                    Label("Nothing was changed", systemImage: "checkmark.circle.fill")
-                        .font(ForkType.rowTitle)
+                HStack(alignment: .top, spacing: ForkSpacing.s12) {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(ForkColor.tone(.ok))
-                    Text(verbatim: RehearsalModel.detail(result.summary))
-                        .font(ForkType.rowMeta)
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                        Text("Nothing was changed")
+                            .font(ForkType.rowTitle)
+                            .foregroundStyle(ForkColor.tone(.ok))
+                        Text(verbatim: RehearsalModel.detail(result.summary))
+                            .font(ForkType.rowMeta)
+                    }
+                    Spacer(minLength: 0)
                 }
+                .padding(ForkSpacing.s16)
+                .background(RoundedRectangle(cornerRadius: ForkLayout.cardRadius).fill(ForkColor.toneFill(.ok)))
                 .accessibilityElement(children: .combine)
+                .forkPageRow()
             }
 
             Section {
                 if model.wouldAskNothing {
                     Text("It would not have asked for anything.")
                         .font(ForkType.rowMeta)
+                        .forkCardRow()
                 } else {
-                    ForEach(result.wouldAsk) { proposal in
-                        VStack(alignment: .leading, spacing: ForkSpacing.s4) {
-                            Label(proposal.title, systemImage: glyph(for: proposal.kind))
-                                .font(ForkType.rowTitle)
-                            Text(verbatim: proposal.summary)
-                                .font(ForkType.rowMeta)
-                                .foregroundStyle(ForkColor.textSecondary)
-                            Text(verbatim: RehearsalModel.keyArgument(proposal))
-                                .font(.footnote.monospaced())
-                                .textSelection(.enabled)
+                    ForEach(Array(result.wouldAsk.enumerated()), id: \.element.id) { index, proposal in
+                        ProdIconRow(glyph: glyph(for: proposal.kind), tone: .approval,
+                                    title: proposal.title, detail: proposal.summary) {
+                            codeLine(RehearsalModel.keyArgument(proposal))
                         }
+                        .forkCardRow(ForkCardPosition(index: index, count: result.wouldAsk.count))
                     }
                 }
             } header: {
-                Text("It would have asked you to")
+                ForkSectionHeader(title: "It would have asked you to")
             }
 
             if !model.stopped.isEmpty {
                 Section {
-                    ForEach(Array(model.stopped.enumerated()), id: \.offset) { _, line in
-                        Label {
-                            Text(verbatim: line).font(.footnote.monospaced())
-                        } icon: {
-                            Image(systemName: "nosign")
-                        }
+                    ForEach(Array(model.stopped.enumerated()), id: \.offset) { index, line in
+                        ProdIconRow(glyph: "nosign", tone: .error, title: line)
+                            .forkCardRow(ForkCardPosition(index: index, count: model.stopped.count))
                     }
                 } header: {
-                    Text("Stopped")
+                    ForkSectionHeader(title: "Stopped")
                 }
             }
 
             if let message = model.turnOnMessage {
                 Section {
-                    Label(message, systemImage: "exclamationmark.triangle")
+                    ProdIconRow(glyph: "exclamationmark.triangle", tone: .error, title: message)
+                        .forkCardRow()
                 }
             }
         }
-        .forkPage()
+        .forkCardList()
+        .listSectionSpacing(.compact)
+    }
+
+    private func codeLine(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.footnote.monospaced())
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, ForkSpacing.s8)
+            .padding(.vertical, ForkSpacing.s4)
+            .background(RoundedRectangle(cornerRadius: 6).fill(ForkColor.divider))
     }
 
     private var footer: some View {
         HStack(spacing: ForkSpacing.s12) {
-            Button { dismiss() } label: {
-                Text("Change it")
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.bordered)
+            Button { dismiss() } label: { Text("Change it") }
+                .buttonStyle(ForkButtonStyle(kind: .secondary, fillsWidth: false))
             Button {
                 Task { await model.turnOn(gate: gate) }
             } label: {
                 Text(model.isOn ? "On" : "Turn on")
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(maxWidth: .infinity)
             }
             .prodPrimaryButton()
             .disabled(model.result == nil || model.isTurningOn || model.isOn)
         }
-        .padding(ForkSpacing.s16)
+        .padding(.horizontal, ForkSpacing.s16)
+        .padding(.vertical, ForkSpacing.s12)
         .frame(maxWidth: .infinity)
         .background(ForkColor.card)
         .overlay(alignment: .top) { Rectangle().fill(ForkColor.border).frame(height: 1) }

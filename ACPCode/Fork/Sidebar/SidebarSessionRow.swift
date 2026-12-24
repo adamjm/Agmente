@@ -14,8 +14,10 @@ struct SidebarSessionRow: View {
     var serverColour: Color?
     /// Whether the session's connection is open. Nil draws no connection dot.
     var isConnected: Bool?
-    /// A small second line under the title: the session's runner and branch on a gateway with two or more runners.
+    /// A small second line under the title: the project or time, then the runner when there is a choice.
     var secondary: String?
+    /// The drawer's rows have no leading icon (D-152).
+    var showsIcon = true
 
     private var indicator: SidebarRowIndicator {
         SidebarPresentation.indicator(status: status, unread: unread)
@@ -23,11 +25,13 @@ struct SidebarSessionRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "bubble.left")
-                .font(.body)
-                .foregroundStyle(serverColour ?? .secondary)
-                .frame(width: SidebarStyle.rowIconWidth)
-                .accessibilityHidden(true)
+            if showsIcon {
+                Image(systemName: "bubble.left")
+                    .font(.body)
+                    .foregroundStyle(serverColour ?? .secondary)
+                    .frame(width: SidebarStyle.rowIconWidth)
+                    .accessibilityHidden(true)
+            }
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -37,8 +41,8 @@ struct SidebarSessionRow: View {
                     .truncationMode(.tail)
                 if let secondary {
                     Text(secondary)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(ForkColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .accessibilityIdentifier("sessionRunnerLabel")
@@ -75,25 +79,15 @@ struct SidebarSessionRow: View {
         ))
     }
 
+    /// A status that needs a look is a pill with its word; unread alone is a dot.
     @ViewBuilder
     private var indicatorView: some View {
-        switch indicator {
-        case .none:
-            EmptyView()
-        case .dot:
+        if status == .running || indicator == .approval || indicator == .failed {
+            ForkStatusPill(kind: status)
+        } else if indicator == .dot {
             Circle()
                 .fill(SidebarStyle.activeDot)
                 .frame(width: 9, height: 9)
-                .accessibilityHidden(true)
-        case .approval:
-            Image(systemName: "hand.raised.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-        case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.red)
                 .accessibilityHidden(true)
         }
     }

@@ -93,9 +93,11 @@ struct ProjectsView: View {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
                     .foregroundStyle(.orange)
+                    .forkPageRow()
                     .accessibilityIdentifier("projectsError")
             }
-            ForEach(AreaRules.codeProjects(home.projects)) { project in
+            let projects = AreaRules.codeProjects(home.projects)
+            ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
                 Button {
                     onOpenProject(project.id)
                 } label: {
@@ -107,9 +109,11 @@ struct ProjectsView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .forkCardRow(ForkCardPosition(index: index, count: projects.count))
                 .accessibilityIdentifier("projectRow.\(project.id)")
             }
         }
+        .forkCardList()
         .refreshable { await home.refresh() }
     }
 

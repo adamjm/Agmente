@@ -223,14 +223,17 @@ struct RoutineFilesView: View {
         .navigationTitle("Files")
         .navigationBarTitleDisplayMode(.inline)
         .forkFooter {
+            Text("An edit pauses the routine until you rehearse it again.")
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+                .multilineTextAlignment(.center)
             Button {
                 guard let current = model.current else { return }
                 editing = EditTarget(kind: model.selected, version: current, text: model.currentText)
             } label: {
-                Label("Edit", systemImage: "pencil")
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                Label("Edit", systemImage: "chevron.left.forwardslash.chevron.right")
             }
-            .prodPrimaryButton()
+            .buttonStyle(.forkSecondary)
             .disabled(model.current == nil || model.isSaving)
         }
         .sheet(item: $editing) { target in
@@ -257,7 +260,7 @@ struct RoutineFilesView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .listRowInsets(EdgeInsets(top: ForkSpacing.s8, leading: ForkSpacing.s16, bottom: ForkSpacing.s8, trailing: ForkSpacing.s16))
+                .forkPageRow()
             }
 
             Section {
@@ -266,48 +269,47 @@ struct RoutineFilesView: View {
                         Text(verbatim: paragraph)
                     }
                 }
-                .font(.system(.body, design: .monospaced))
+                .font(.footnote.monospaced())
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            } footer: {
+                .forkCardRow()
                 Text("Permissions aren't in these files. The gateway enforces them, so the agent can't change its own.")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
             }
 
             Section {
-                ForEach(model.versions) { version in
+                ForEach(Array(model.versions.enumerated()), id: \.element.id) { index, version in
                     HStack(spacing: ForkSpacing.s12) {
-                        VStack(alignment: .leading, spacing: ForkSpacing.s4) {
-                            Text("Version \(version.number)\(version.isCurrent ? ", in use" : "")")
-                                .font(ForkType.rowTitle)
-                            Text(verbatim: version.note)
-                                .font(ForkType.rowMeta)
-                                .foregroundStyle(ForkColor.textSecondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        Spacer(minLength: ForkSpacing.s8)
+                        ProdIconRow(glyph: "doc", tone: .neutral,
+                                    title: "Version \(version.number)\(version.isCurrent ? ", in use" : "")",
+                                    detail: version.note)
                         if version.isCurrent {
-                            Label("Current", systemImage: "checkmark.circle")
-                                .font(ForkType.pill)
-                                .foregroundStyle(ForkColor.tone(.ok))
+                            ProdPill(text: "Current", glyph: "checkmark", tone: .ok)
                         } else if model.hasCompare {
                             Button("Compare") { comparing = version }
+                                .font(ForkType.rowMeta.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .tint(ForkColor.tone(.accent))
                                 .forkHitTarget()
                         }
                     }
+                    .forkCardRow(ForkCardPosition(index: index, count: model.versions.count))
                 }
             } header: {
-                Text("Versions")
-            } footer: {
-                Text("An edit pauses the routine until you rehearse it again.")
+                ForkSectionHeader(title: "Versions")
             }
 
             if let message = model.message {
                 Section {
-                    Label(message, systemImage: "exclamationmark.triangle")
+                    ProdIconRow(glyph: "exclamationmark.triangle", tone: .error, title: message)
+                        .forkCardRow()
                 }
             }
         }
-        .forkPage()
+        .forkCardList()
+        .listSectionSpacing(.compact)
     }
 }
 

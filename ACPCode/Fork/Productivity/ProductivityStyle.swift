@@ -1,5 +1,51 @@
 import SwiftUI
 
+/// The wireframes' card row: a glyph in its own column, a bold title, grey lines under it.
+struct ProdIconRow<Extra: View>: View {
+    let glyph: String
+    var tone: ForkTone = .accent
+    let title: String
+    var detail: String?
+    var chevron = false
+    @ViewBuilder var extra: () -> Extra
+
+    var body: some View {
+        HStack(spacing: ForkSpacing.s12) {
+            Image(systemName: glyph)
+                .foregroundStyle(ForkColor.tone(tone))
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                Text(verbatim: title)
+                    .font(ForkType.rowTitle)
+                    .foregroundStyle(ForkColor.textPrimary)
+                if let detail {
+                    Text(verbatim: detail)
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
+                }
+                extra()
+            }
+            Spacer(minLength: 0)
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension ProdIconRow where Extra == EmptyView {
+    init(glyph: String, tone: ForkTone = .accent, title: String, detail: String? = nil, chevron: Bool = false) {
+        self.init(glyph: glyph, tone: tone, title: title, detail: detail, chevron: chevron) { EmptyView() }
+    }
+}
+
 /// Shared pieces for the productivity screens. Status is always a glyph plus a word (D-103).
 struct ProdPill: View {
     let text: String

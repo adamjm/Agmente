@@ -38,7 +38,9 @@ struct ProductivitySidebar: View {
                         SidebarSessionRow(title: session.title ?? "New Chat",
                                           status: ForkStatusKind(session.status),
                                           unread: session.unread,
-                                          isHighlighted: session.status == .running)
+                                          isHighlighted: session.status == .running,
+                                          secondary: session.lastActivityDate.map { SidebarTimeText.text($0) },
+                                          showsIcon: false)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("productivitySession.\(session.sessionId)")
@@ -73,5 +75,18 @@ struct ProductivitySidebar: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// "07:02" today, a weekday within the week, else the date.
+enum SidebarTimeText {
+    static func text(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7 {
+            return date.formatted(.dateTime.weekday(.wide))
+        }
+        return date.formatted(.dateTime.day().month(.wide))
     }
 }

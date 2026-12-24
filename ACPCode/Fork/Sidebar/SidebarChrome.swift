@@ -16,91 +16,48 @@ struct SidebarTitleBar: View {
     }
 }
 
-/// The sidebar's bottom bar: a round avatar at the left, which opens Settings, and a dark capsule
-/// "New session" button at the right. The capsule keeps the custom working directory menu it had.
-struct SidebarBottomBar: View {
-    /// Initials of the current server. Empty shows a generic person icon.
-    let initials: String
-    let isConnected: Bool
-    /// The capsule's fill. Nil is the ink capsule of the Code area.
-    var tint: Color? = nil
+/// The sidebar's bottom: what waits in the other area, then Settings and connections (D-152).
+struct SidebarBottomBar<Notice: View>: View {
     let onSettings: () -> Void
+    @ViewBuilder var notice: () -> Notice
+
+    var body: some View {
+        VStack(spacing: ForkSpacing.s4) {
+            notice()
+            SidebarNavRow(title: "Settings and connections", systemImage: "slider.horizontal.3",
+                          identifier: "sidebarAvatarButton", action: onSettings)
+                .frame(minHeight: 44)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+}
+
+/// "New session" in the code area's drawer, with the custom working directory in its menu.
+struct SidebarNewSessionRow: View {
+    let isConnected: Bool
     let onNewSession: () -> Void
     let onCustomDirectory: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var pillTint: Color {
-        tint ?? SidebarStyle.pillTint(for: colorScheme)
-    }
-
-    private var pillHeight: CGFloat {
-#if os(macOS)
-        36
-#else
-        50
-#endif
-    }
-
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: onSettings) {
-                ZStack {
-                    Circle().fill(Color(.systemGray5))
-                    if initials.isEmpty {
-                        Image(systemName: "person.fill")
-                            .font(.body.weight(.medium))
-                    } else {
-                        Text(initials)
-                            .font(.subheadline.weight(.semibold))
-                    }
+        HStack(spacing: 0) {
+            SidebarNavRow(title: "New session", systemImage: "plus", identifier: "newSessionButton",
+                          action: onNewSession)
+            Menu {
+                Button(action: onCustomDirectory) {
+                    Label("Custom Working Directory…", systemImage: "folder")
                 }
-                .foregroundStyle(.primary)
-                .frame(width: SidebarStyle.circleControlSize, height: SidebarStyle.circleControlSize)
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Settings")
-            .accessibilityIdentifier("sidebarAvatarButton")
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 0) {
-                Button(action: onNewSession) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus")
-                            .font(.body.weight(.semibold))
-                        Text("New session")
-                            .font(.body.weight(.semibold))
-                    }
-                    .padding(.leading, 18)
-                    .padding(.trailing, 12)
-                    .frame(height: pillHeight)
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New Session")
-                .accessibilityIdentifier("newSessionButton")
-
-                Menu {
-                    Button(action: onCustomDirectory) {
-                        Label("Custom Working Directory…", systemImage: "folder")
-                    }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 36, height: pillHeight)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("New session options")
-                .accessibilityIdentifier("newSessionMenuButton")
             }
-            .foregroundStyle(.white)
-            .background(Capsule().fill(pillTint))
-            .opacity(isConnected ? 1 : 0.6)
+            .accessibilityLabel("New session options")
+            .accessibilityIdentifier("newSessionMenuButton")
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .disabled(!isConnected)
+        .opacity(isConnected ? 1 : 0.5)
     }
 }

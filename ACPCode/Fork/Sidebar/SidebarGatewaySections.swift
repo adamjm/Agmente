@@ -5,24 +5,28 @@ import ACPClient
 // `GatewayHomeSections`: sessions grouped by project, newest first, with the agent state and git chip on
 // each project header. Only the rows and headers are drawn differently.
 
-/// The project header above a group of sessions on the gateway home: a grey folder label with the unread
-/// count, the agent state and the git chip, as before.
-private struct SidebarProjectHeader: View {
+/// A project's line on its own screen: the unread count, the agent state, auto-approve and the git chip.
+/// Its context menu switches auto-approve.
+struct SidebarProjectHeader: View {
     let section: GatewayProjectSection
     @ObservedObject var home: GatewayHomeModel
     var git: GitStore?
+    /// Off where the screen already carries the project's name.
+    var showsName = true
     @State private var confirmingAutoApprove = false
 
     private var autoApprove: Bool { section.project?.autoApprove ?? false }
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "folder")
-                .font(.subheadline)
-                .accessibilityHidden(true)
-            Text(section.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+            if showsName {
+                Image(systemName: "folder")
+                    .font(.subheadline)
+                    .accessibilityHidden(true)
+                Text(section.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
             if let branch = section.project?.branch {
                 Text(branch)
                     .font(.caption2)
@@ -95,11 +99,10 @@ private struct SidebarProjectHeader: View {
     }
 }
 
-/// The gateway's sessions, grouped by project. Rows open the session through `open`.
+/// The gateway's code sessions in one list, newest first (D-152). Rows open the session through `open`.
 struct SidebarGatewaySections: View {
     @ObservedObject var home: GatewayHomeModel
     let search: String
-    var git: GitStore?
     /// Stop, stop agent and the stalled notice (D-106). Its prompts are shown by the root view.
     let actions: GatewaySessionActions
     /// The gateway connection's colour and whether it is open (D-113). Every row of this gateway shares them.
@@ -128,44 +131,46 @@ struct SidebarGatewaySections: View {
                     .padding(.top, 28)
                     .accessibilityIdentifier("gatewayHomeEmpty")
             }
-            ForEach(sections) { section in
-                VStack(alignment: .leading, spacing: 2) {
-                    SidebarProjectHeader(section: section, home: home, git: git)
-                    if section.sessions.isEmpty {
-                        Text("No sessions yet")
-                            .font(.footnote)
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, SidebarStyle.rowHorizontalPadding)
-                            .padding(.vertical, SidebarStyle.rowVerticalPadding)
-                    }
-                    ForEach(section.sessions) { session in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Button { open(session.sessionId) } label: {
-                                SidebarSessionRow(
-                                    title: session.title ?? "New Chat",
-                                    status: ForkStatusKind(session.status),
-                                    unread: session.unread,
-                                    isHighlighted: session.status == .running,
-                                    serverColour: serverColour,
-                                    isConnected: isConnected,
-                                    secondary: GatewaySessionRunnerRules.sessionLabel(session, project: section.project, runners: runners)
-                                )
-                                .overlay(alignment: .bottom) {
-                                    GatewayContextBar(usage: home.usage[session.sessionId])
-                                }
+            let rows = sections
+                .flatMap { section in section.sessions.map { (section: section, session: $0) } }
+                .sorted { ($0.session.lastActivityDate ?? .distantPast) > ($1.session.lastActivityDate ?? .distantPast) }
+            if rows.isEmpty && !sections.isEmpty {
+                Text("No sessions yet")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .padding(.horizontal, SidebarStyle.rowHorizontalPadding)
+                    .padding(.vertical, SidebarStyle.rowVerticalPadding)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(rows, id: \.session.sessionId) { row in
+                    let session = row.session
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button { open(session.sessionId) } label: {
+                            SidebarSessionRow(
+                                title: session.title ?? "New Chat",
+                                status: ForkStatusKind(session.status),
+                                unread: session.unread,
+                                isHighlighted: session.status == .running,
+                                secondary: [row.section.title,
+                                            GatewaySessionRunnerRules.sessionLabel(session, project: row.section.project, runners: runners)]
+                                    .compactMap { $0 }
+                                    .joined(separator: ", "),
+                                showsIcon: false
+                            )
+                            .overlay(alignment: .bottom) {
+                                GatewayContextBar(usage: home.usage[session.sessionId])
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("gatewaySession.\(session.sessionId)")
-                            .contextMenu {
-                                sessionActions(session, agentRunning: home.agentState(for: section.id) == .running)
-                            }
-                            if GatewayStopRules.showsStalledBadge(session) {
-                                GatewayStalledBadge(sessionId: session.sessionId) { actions.explainStalled() }
-                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("gatewaySession.\(session.sessionId)")
+                        .contextMenu {
+                            sessionActions(session, agentRunning: home.agentState(for: row.section.id) == .running)
+                        }
+                        if GatewayStopRules.showsStalledBadge(session) {
+                            GatewayStalledBadge(sessionId: session.sessionId) { actions.explainStalled() }
                         }
                     }
                 }
-                .id(SidebarScroll.project(section.id))
             }
         }
     }
