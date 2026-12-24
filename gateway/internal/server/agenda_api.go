@@ -635,7 +635,7 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 	}
 	r := s.refresher()
 	if !r.enter() {
-		return nil, &rpcError{Code: rpcInternal, Message: "the gateway is stopping"}
+		return nil, notSent("the gateway is stopping")
 	}
 	defer r.wg.Done()
 	ctx = r.base() // a socket that closes does not abort a call that was asked for
@@ -652,7 +652,7 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 		var err error
 		if stored, err = s.store.ActRecord(ctx, req.clientID); err != nil {
 			s.audit.Log("store_error", audit.Fields{Reason: "act_read"})
-			return nil, &rpcError{Code: rpcInternal, Message: "cannot read the act record"}
+			return nil, notSent("cannot read the act record")
 		}
 		if stored != nil && stored.Request != digest {
 			return nil, clientIDReused()
@@ -671,7 +671,7 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 		case <-e.done:
 			return e.res, e.rerr
 		case <-ctx.Done():
-			return nil, &rpcError{Code: rpcInternal, Message: "the action is still running"}
+			return nil, inProgress()
 		}
 	}
 	now := r.now()
@@ -808,7 +808,7 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 	r := s.refresher()
 	maps, err := r.mappings(ctx)
 	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the mappings"}
+		return nil, notSent("cannot read the mappings")
 	}
 	serverID := req.serverID
 	var write mapping.Write
@@ -819,7 +819,7 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 		serverID = ""
 		may, err := s.canWrite(ctx, maps, "task_add")
 		if err != nil {
-			return nil, &rpcError{Code: rpcInternal, Message: "cannot read the tools"}
+			return nil, notSent("cannot read the tools")
 		}
 		// The first server that may add; else the first mapped one, so the refusal says rule_off.
 		for _, id := range sortedKeys(maps) {
@@ -847,7 +847,7 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 		write = w
 		c, err := s.cachedTask(ctx, serverID, req.itemID)
 		if err != nil {
-			return nil, &rpcError{Code: rpcInternal, Message: "cannot read the items"}
+			return nil, notSent("cannot read the items")
 		}
 		if c == nil {
 			return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown item", Data: map[string]string{"reason": "unknown_item"}}
@@ -876,7 +876,7 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 	// The rule is read after the server answers, so one turned off meanwhile still refuses.
 	tools, err := s.store.ListTools(ctx, serverID)
 	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the tools"}
+		return nil, notSent("cannot read the tools")
 	}
 	tool := findTool(tools, write.Tool)
 	if !usableTool(tool, live, string(toolrules.RuleRuns), string(toolrules.RuleAsks)) {
@@ -888,7 +888,7 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot build the call"}
+		return nil, notSent("cannot build the call")
 	}
 	// The claim is stored before the call, so a stop during the call leaves a record that forbids a
 	// second call. A refusal above makes no claim.
@@ -896,7 +896,7 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 		claimed, err := s.store.ClaimAct(ctx, req.clientID, digest, actStamp(r.now()))
 		if err != nil || !claimed {
 			s.audit.Log("store_error", audit.Fields{Reason: "act_claim"})
-			return nil, &rpcError{Code: rpcInternal, Message: "cannot record the act"}
+			return nil, notSent("cannot record the act")
 		}
 	}
 	*called = true
@@ -954,6 +954,18 @@ func (s *Server) cachedTask(ctx context.Context, serverID, itemID string) (*mapp
 		return &t, nil
 	}
 	return nil, nil
+}
+
+// notSent is an internal error for a request that made no upstream call. The reason "not_sent" tells
+// the app the action did not happen, so a resend with the same clientId is safe. It is never stored
+// as an outcome: each caller returns before the claim, or leaves the claim unfinished (recordAct).
+func notSent(message string) *rpcError {
+	return &rpcError{Code: rpcInternal, Message: message, Data: map[string]string{"reason": "not_sent"}}
+}
+
+// inProgress is the answer to a waiting caller whose action is still running: nothing was decided yet.
+func inProgress() *rpcError {
+	return &rpcError{Code: rpcInternal, Message: "the action is still running", Data: map[string]string{"reason": "in_progress"}}
 }
 
 // actRefusal is a refusal that made no call: -32001 with a reason.

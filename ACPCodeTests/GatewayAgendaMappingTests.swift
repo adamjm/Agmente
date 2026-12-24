@@ -268,6 +268,57 @@ final class GatewayAgendaMappingTests: XCTestCase {
         XCTAssertEqual(sent?["clientId"]?.stringValue, clientId.uuidString)
     }
 
+    func testAddTaskReasonsSayWhetherNothingWasSentOrTheOutcomeIsUnknown() async {
+        let cases: [(reason: String?, expected: ProductivityError)] = [
+            ("not_sent", .notSent),
+            ("in_progress", .inProgress),
+        ]
+        for item in cases {
+            let caller = FakeWorkspaceCaller()
+            caller.on("_acpcode/productivity/act") { _ in
+                throw GatewayProductivityError.rpc(code: -32001, message: "GATEWAY TEXT", reason: item.reason)
+            }
+            do {
+                _ = try await makeService(caller).addTask(title: "x", clientId: UUID())
+                XCTFail("expected a failure for \(item.reason ?? "nil")")
+            } catch let error as ProductivityError {
+                XCTAssertEqual(error, item.expected, "\(item.reason ?? "nil")")
+            } catch {
+                XCTFail("wrong error \(error)")
+            }
+        }
+    }
+
+    func testANoReplyIsAFinalRefusalThatTellsThePersonToCheckTheirTasks() async {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/productivity/act") { _ in
+            throw GatewayProductivityError.rpc(code: -32603, message: "GATEWAY TEXT", reason: "no_reply")
+        }
+        do {
+            _ = try await makeService(caller).addTask(title: "x", clientId: UUID())
+            XCTFail("expected a refusal")
+        } catch let error as ProductivityError {
+            guard case .refused(let text) = error else { return XCTFail("wrong error \(error)") }
+            XCTAssertTrue(text.contains("Check your tasks"), text)
+            XCTAssertFalse(text.contains("GATEWAY TEXT"))
+        } catch {
+            XCTFail("wrong error \(error)")
+        }
+    }
+
+    func testAnUnreadableAddAnswerKeepsItsOutcomeUnknown() async {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/productivity/act") { _ in .object(["nothing": .string("here")]) }
+        do {
+            _ = try await makeService(caller).addTask(title: "x", clientId: UUID())
+            XCTFail("expected a failure")
+        } catch let error as ProductivityError {
+            XCTAssertEqual(error, .unconfirmed)
+        } catch {
+            XCTFail("wrong error \(error)")
+        }
+    }
+
     func testAddTaskRefusedWhenTheRuleIsOffKeepsAPlainReason() async {
         let caller = FakeWorkspaceCaller()
         caller.on("_acpcode/productivity/act") { _ in

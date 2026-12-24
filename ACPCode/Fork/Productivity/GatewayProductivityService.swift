@@ -292,12 +292,15 @@ final class GatewayProductivityService: ProductivityService {
             case "rule_off": throw ProductivityError.refused("\(verb) is turned off on your Mac.")
             case "no_mapping": throw ProductivityError.refused("Tasks are not set up on your Mac.")
             case "server_offline": throw ProductivityError.serverUnreachable
+            case "not_sent": throw ProductivityError.notSent
+            case "in_progress": throw ProductivityError.inProgress
             case "unknown_item": throw ProductivityError.notFound
             case "tool_error": throw ProductivityError.refused("The task service said it could not do this.")
             default: throw ProductivityError.refused(unconfirmed)
             }
         } catch GatewayProductivityError.invalidResponse {
-            throw ProductivityError.refused(unconfirmed)
+            // The call was made and its answer cannot be read, so the outcome is not known.
+            throw ProductivityError.unconfirmed
         } catch {
             return try await gateway { () async throws -> T in throw error }
         }

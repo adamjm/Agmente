@@ -75,10 +75,11 @@ final class ProductivityComposerModel: ObservableObject {
             taskAttempt = nil
             errorMessage = nil
             return task
-        } catch let error as ProductivityError {
-            errorMessage = error.message
         } catch {
-            errorMessage = "Something went wrong. Try again."
+            errorMessage = (error as? ProductivityError)?.message ?? "Something went wrong. Try again."
+            // A final refusal ends this client id: the next send of the same text gets a new one. Anything that may
+            // still reach the gateway keeps the id, so a retry cannot create the task twice.
+            if !productivityCanRetrySameId(error) { taskAttempt = nil }
         }
         return nil
     }

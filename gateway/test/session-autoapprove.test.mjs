@@ -61,6 +61,12 @@ test('created on in a project that is off: the first permission request is answe
     const sid = created.result.sessionId;
     const index = (await rpc(ws, '_acpcode/sessions/index', {})).result.sessions.find((s) => s.sessionId === sid);
     assert.equal(index.autoApprove, true, 'the stored value is on');
+    // sessions/create sends its own first prompt; wait for that turn to end, as the next test does.
+    for (let i = 0; i < 300; i++) {
+      const idx = (await rpc(ws, '_acpcode/sessions/index', {})).result.sessions.find((s) => s.sessionId === sid);
+      if (idx && idx.status !== 'running') break;
+      await sleep(20);
+    }
     const done = await rpc(ws, 'session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'run it [permission]' }] });
     assert.deepEqual(done.result, { stopReason: 'end_turn' });
     const row = query(gw.config.stateDir, 'SELECT answered_by FROM approvals WHERE session_id = ?', sid)[0];

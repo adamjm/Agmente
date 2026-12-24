@@ -22,6 +22,18 @@ func productivityIsConnectionError(_ error: Error) -> Bool {
     return productivity == .offline
 }
 
+/// Whether sending the same request again, with the same client id, is safe and may succeed later. True when the
+/// gateway did not make the call (offline, server offline, not sent, in progress) or the outcome is unknown
+/// (an answer that cannot be read, or any error that is not a refusal). The gateway treats a repeated id as one task,
+/// so a retry cannot add a second one. False for a final refusal: the same text then needs a new id.
+func productivityCanRetrySameId(_ error: Error) -> Bool {
+    guard let productivity = error as? ProductivityError else { return true }
+    switch productivity {
+    case .offline, .serverUnreachable, .notSent, .inProgress, .unconfirmed: return true
+    default: return false
+    }
+}
+
 @MainActor
 final class PendingTaskQueue: ObservableObject {
     struct FlushOutcome: Equatable {
@@ -29,6 +41,9 @@ final class PendingTaskQueue: ObservableObject {
         var refused = 0
         /// True when the gateway could not be reached and the flush stopped there.
         var offline = false
+        /// True when the pass stopped at an item that may be sent later (server offline, not sent, or in progress).
+        /// The items from that one on stay queued, in order, and wait for the next pass.
+        var waiting = false
     }
 
     @Published private(set) var items: [PendingTask]
@@ -90,8 +105,14 @@ final class PendingTaskQueue: ObservableObject {
                     outcome.offline = true
                     break
                 }
-                // No call was made: the item waits for the next pass.
-                if error as? ProductivityError == .serverUnreachable { continue }
+                // The item may still be sent later. Stop here so the items behind it keep their order.
+                // An unreadable answer is not waited for: the gateway gives the same answer to the same id, so it
+                // would hold back the items behind it for good, and after the gateway forgets the id a resend
+                // could add the task twice. It is marked instead, and the person checks their tasks.
+                if productivityCanRetrySameId(error), error as? ProductivityError != .unconfirmed {
+                    outcome.waiting = true
+                    break
+                }
                 let reason = (error as? ProductivityError)?.message ?? "Not sent."
                 if let index = items.firstIndex(where: { $0.id == id }) {
                     items[index].refusal = reason

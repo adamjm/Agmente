@@ -406,6 +406,9 @@ final class FlakyProductivityService: ProductivityService {
     var extraTasks: [ProdTask] = []
     private(set) var addCalls = 0
     private(set) var completeCalls = 0
+    /// Thrown by the next `addTask` calls, in order, before the sample is used. Each call is recorded in `addClientIds`.
+    var scriptedAddErrors: [Error] = []
+    private(set) var addClientIds: [UUID] = []
 
     init(now: Date) {
         base = SampleProductivityService(now: now)
@@ -431,6 +434,8 @@ final class FlakyProductivityService: ProductivityService {
     func addTask(title: String, clientId: UUID) async throws -> ProdTask {
         try check()
         addCalls += 1
+        addClientIds.append(clientId)
+        if !scriptedAddErrors.isEmpty { throw scriptedAddErrors.removeFirst() }
         if slowAdd { try await Task.sleep(nanoseconds: 20_000_000) }
         if failAddAsOffline { throw URLError(.networkConnectionLost) }
         if refuseAdd { throw ProductivityError.changed }

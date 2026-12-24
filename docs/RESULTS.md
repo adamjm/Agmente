@@ -2406,3 +2406,11 @@ Checks on the merged work:
 **Read-only servers** One search call each succeeded on 8 public servers, directly, not through the proxy. Tool rules apply only in the Productivity workspace: a Code session with such a server gets every tool (from reading `mcp_servers.go`, not run).
 
 Found, not fixed (app, from reading): the composer keeps the same `clientId` after a refused add; the queue marks an add refused even when the gateway never made the call.
+
+## 2026-12-24: fixes for the bugs found in wave 1
+
+- Project lock: the restart refusal came from a short-lived duplicate of the lock descriptor. `lockHome` now retries for up to 500 ms; an explicit unlock was tried and rejected, because it freed the lock while a surviving child still held it (F-21). T-21 restart, 6 in parallel: 63 of 90 failed before, 0 of 180 after.
+- `session-autoapprove` test now waits for the first turn: 13 of 60 failed before, 0 of 60 after.
+- `productivity/act` errors with no upstream call carry `data.reason` `not_sent` (or `in_progress`). The app keeps such adds queued, takes a new `clientId` after a final refusal, and marks an unreadable reply "couldn't confirm" instead of resending.
+- `scripts/check.sh`: All checks passed (454 of 454 wire tests). `ACPCodeTests`, iPhone 17: 1035 XCTest (1 skipped, 0 failures), 381 Swift Testing.
+- Not verified: whether `srt` passes the lock descriptor to the sandboxed agent. A resend more than 7 days after a lost reply could add a task twice.

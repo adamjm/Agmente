@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"acpcode/gateway/internal/config"
 	"acpcode/gateway/internal/store"
@@ -177,6 +178,15 @@ func (r hostRunner) start(p store.Project, home string) (*agentProcess, error) {
 	return proc, nil
 }
 
+// lockWait is how long lockHome waits for a held lock. The gateway forks for every command it runs
+// (git, ps), and until the fork execs, the child holds a duplicate of each descriptor, the lock of an
+// agent that just exited among them. That clears in milliseconds (105 ms at most seen, T-21 six in
+// parallel). A lock that stays held this long has a live holder.
+const lockWait = 500 * time.Millisecond
+
+// lockHome takes the project lock. It is freed by closing the file, never by LOCK_UN: an unlock
+// would also free it for a child of the agent that inherited the descriptor and still runs on the
+// task store (D-025, F-21).
 func lockHome(home, runner string) (*os.File, error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
@@ -185,14 +195,20 @@ func lockHome(home, runner string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+	for deadline := time.Now().Add(lockWait); ; time.Sleep(5 * time.Millisecond) {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			f.Close()
 			return nil, errProjectLocked
 		}
-		return nil, err
 	}
-	return f, nil
 }
 
 // podmanRunner runs the agent in a container named acpcode-<projectId>; Podman refuses a second

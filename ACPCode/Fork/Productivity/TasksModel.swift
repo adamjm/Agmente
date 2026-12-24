@@ -211,6 +211,10 @@ final class TasksModel: ObservableObject {
             } else if error as? ProductivityError == .serverUnreachable {
                 queue.enqueue(title: text, clientId: clientId)
                 actionMessage = "Your Mac couldn't reach that service. The task waits on this phone."
+            } else if productivityCanRetrySameId(error), let productivity = error as? ProductivityError {
+                // Not sent, still running, or not confirmed: the same id is sent again later, so it cannot be added twice.
+                queue.enqueue(title: text, clientId: clientId)
+                actionMessage = "\(productivity.message) The task waits on this phone."
             } else {
                 actionMessage = message(for: error)
             }

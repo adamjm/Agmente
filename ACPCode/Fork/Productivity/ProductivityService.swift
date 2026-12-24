@@ -70,6 +70,12 @@ enum ProductivityError: Error, Equatable {
     case unavailable
     /// The Mac answered but could not reach the service behind it. Nothing was sent, so it may be sent again.
     case serverUnreachable
+    /// The gateway did not make the call (`not_sent`). Nothing was sent, so the same request may be sent again.
+    case notSent
+    /// The gateway is still running the same request (`in_progress`). Send it again with the same id later.
+    case inProgress
+    /// The outcome is not known: the answer could not be read. Send it again with the same id, never a new one.
+    case unconfirmed
     /// The gateway refused the request for a reason it named. The text is plain words, never raw gateway output.
     case refused(String)
 
@@ -78,6 +84,9 @@ enum ProductivityError: Error, Equatable {
         case .unavailable: return "This is not available on your gateway yet."
         case .refused(let text): return text
         case .serverUnreachable: return "Your Mac couldn't reach that service. Nothing was sent."
+        case .notSent: return "Your Mac didn't send this. Nothing was sent."
+        case .inProgress: return "Your Mac is still working on this."
+        case .unconfirmed: return "Your Mac couldn't confirm this. Check your tasks before trying again."
         case .changed: return "This changed. Read it again."
         case .alreadyDecided: return "This was already decided. Nothing ran again."
         case .expired: return "Expired. Nothing was sent."
