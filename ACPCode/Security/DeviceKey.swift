@@ -199,9 +199,12 @@ struct DeviceApprovalPins: Equatable {
     var gatewayID: String
     var deviceID: String
 
-    /// The gateway id as the gateway prints it: lower case, no spaces around it.
+    /// The gateway id as the gateway prints it: lower case, no spaces around it. Text copied with it, such as
+    /// the whole line or the whole output of `enrol-device`, is left out when it holds exactly one gateway id.
     static func normalizedGatewayID(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let ids = Set(clean.split { !($0.isLetter || $0.isNumber) }.map(String.init).filter(GatewayDeviceSignature.isGatewayID))
+        return ids.count == 1 ? ids.first ?? clean : clean
     }
 
     private static func key(_ serverId: UUID) -> String { "acpcode.devicePins.\(serverId.uuidString)" }
