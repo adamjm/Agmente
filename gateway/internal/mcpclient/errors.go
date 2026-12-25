@@ -20,6 +20,7 @@ const (
 	KindTransport                    // the server could not be reached or started
 	KindHTTP                         // the HTTP server answered with a status that is not 2xx
 	KindClosed                       // the client is closed, or a stdio server died earlier
+	KindToolChanged                  // an agent's tool no longer matches the code that was imported and checked
 )
 
 // Error is a failure of the client. Code is set for KindServer (a JSON-RPC code) and KindHTTP (the
@@ -38,6 +39,7 @@ var (
 	ErrTooManyTools = &Error{Kind: KindTooManyTools}
 	ErrTransport    = &Error{Kind: KindTransport}
 	ErrClosed       = &Error{Kind: KindClosed}
+	ErrToolChanged  = &Error{Kind: KindToolChanged}
 )
 
 // Is matches on the kind, so an error with a code still matches its sentinel.
@@ -66,6 +68,8 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("the MCP server answered HTTP %d", e.Code)
 	case KindClosed:
 		return "the MCP connection is closed"
+	case KindToolChanged:
+		return "tool_changed"
 	}
 	return "MCP error"
 }

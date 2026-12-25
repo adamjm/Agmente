@@ -91,6 +91,9 @@ final class ACPCodeUITests: XCTestCase {
         XCTAssertTrue(nameField.waitForExistence(timeout: 8))
         replaceText(in: nameField, with: config.serverName)
 
+        // The protocol, local-only and agent type controls are under Advanced (PLAN 27.1).
+        let advancedGroup = app.buttons["Advanced"]
+        if advancedGroup.waitForExistence(timeout: 3), !app.switches["LocalOnlyToggle"].exists { advancedGroup.tap() }
         // Explicitly pick Codex mode.
         if app.buttons["ServerTypeCodex"].waitForExistence(timeout: 3) {
             app.buttons["ServerTypeCodex"].tap()

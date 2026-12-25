@@ -137,9 +137,11 @@ func TestRunNotesDeletedWithRoutine(t *testing.T) {
 // A database at schema 16 gains the note table and keeps its cached rows.
 func TestMigrateV17(t *testing.T) {
 	s, path := open(t)
+	dropReversible(t, s.db)
 	ctx := context.Background()
 	noteItem(t, s, "t1")
-	for _, q := range []string{`DROP TABLE run_notes`, `PRAGMA user_version = 16`} {
+	dropOwnerOff(t, s.db)
+	for _, q := range []string{`DROP TABLE device_key_nonces`, `DROP TABLE device_keys`, `DROP TABLE run_notes`, `PRAGMA user_version = 16`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}

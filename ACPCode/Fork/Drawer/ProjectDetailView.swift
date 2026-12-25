@@ -22,10 +22,13 @@ struct ProjectDetailView: View {
     var onDeleteSession: ((GatewaySession) -> Void)?
     /// The git chip and its sheet. Nil hides them.
     var git: GitStore?
+    /// True when the gateway lists `files2` (FR-86). Hides the Files row otherwise.
+    var supportsFiles: Bool = false
 
     @State private var showingNewSession = false
     /// The Upload File sheet for this project (D-115).
     @State private var showingUpload = false
+    @State private var showingFiles = false
 
     private var project: GatewayProject? {
         home.projects.first { $0.id == projectId }
@@ -64,6 +67,11 @@ struct ProjectDetailView: View {
             )
         }
         .modifier(OptionalGitSheet(store: git))
+        .sheet(isPresented: $showingFiles) {
+            if let source = home.uploadClient() {
+                FileBrowserSheet(projectId: projectId, title: project?.name ?? "Files", source: source)
+            }
+        }
         .sheet(isPresented: $showingUpload) {
             GatewayFileUploadSheet(
                 projectId: projectId,
@@ -84,11 +92,13 @@ struct ProjectDetailView: View {
                         .foregroundStyle(ForkColor.textSecondary)
                         .lineLimit(2)
                         .truncationMode(.middle)
-                    if let runnerName = GatewayRunnerRules.projectRunnerName(project, runners: runners) {
-                        Text(runnerName)
+                    if GatewayRunnerRules.projectRunnerName(project, runners: runners) != nil,
+                       let runner = runners.first(where: { $0.id == project.runner }) {
+                        RunnerIsolationLabel(runner: runner)
                             .font(.caption)
                             .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("projectDetailRunner")
+                        ProjectIsolationNote(runners: runners)
                     }
                     SidebarProjectHeader(
                         section: GatewayProjectSection(project: project, sessions: sessions),
@@ -109,6 +119,24 @@ struct ProjectDetailView: View {
                 .forkCardRow(.middle)
                 .disabled(!isConnected)
                 .accessibilityIdentifier("projectNewSessionButton")
+                if let reason = NewSessionHint.disabledReason(isConnected: isConnected) {
+                    Text(reason)
+                        .font(.footnote)
+                        .foregroundStyle(ForkColor.textSecondary)
+                        .accessibilityIdentifier("projectNewSessionDisabledReason")
+                }
+                if isConnected, BobSkillsRule.offersSkills(projectRunner: project.runner, runners: runners),
+                   let client = mcpClient() {
+                    NavigationLink {
+                        ProjectSkillsScreen(client: client, projectId: projectId)
+                    } label: {
+                        Label("Skills", systemImage: "sparkles")
+                            .font(.body.weight(.semibold))
+                            .forkHitTarget()
+                    }
+                    .forkCardRow(.middle)
+                    .accessibilityIdentifier("projectSkillsLink")
+                }
                 Button {
                     showingUpload = true
                 } label: {
@@ -116,9 +144,21 @@ struct ProjectDetailView: View {
                         .font(.body.weight(.semibold))
                         .forkHitTarget()
                 }
-                .forkCardRow(.last)
+                .forkCardRow(supportsFiles ? .middle : .last)
                 .disabled(!isConnected)
                 .accessibilityIdentifier("projectUploadButton")
+                if supportsFiles {
+                    Button {
+                        showingFiles = true
+                    } label: {
+                        Label("Files", systemImage: "folder")
+                            .font(.body.weight(.semibold))
+                            .forkHitTarget()
+                    }
+                    .forkCardRow(.last)
+                    .disabled(!isConnected)
+                    .accessibilityIdentifier("projectFilesButton")
+                }
             }
 
             Section {
@@ -133,7 +173,7 @@ struct ProjectDetailView: View {
                         onOpenSession(session.sessionId)
                     } label: {
                         SidebarSessionRow(
-                            title: session.title ?? "New Chat",
+                            title: session.title ?? SessionTitle.untitled,
                             status: ForkStatusKind(session.status),
                             unread: session.unread,
                             isHighlighted: session.status == .running,

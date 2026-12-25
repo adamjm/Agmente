@@ -11,12 +11,20 @@ const actB = "66666666-7777-4888-8999-aaaaaaaaaaaa"
 // TestMigrateV16: a schema 15 database opens, gains the act table, and keeps its data.
 func TestMigrateV16(t *testing.T) {
 	s, path := open(t)
+	dropReversible(t, s.db)
 	if _, err := s.db.Exec(`DROP TABLE IF EXISTS run_notes`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`DROP TABLE act_claims`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.Exec(`DROP TABLE device_key_nonces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE device_keys`); err != nil {
+		t.Fatal(err)
+	}
+	dropOwnerOff(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 15`); err != nil {
 		t.Fatal(err)
 	}
@@ -28,8 +36,8 @@ func TestMigrateV16(t *testing.T) {
 	}
 	defer again.Close()
 	var version, n int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
-		t.Fatalf("schema version = %d, %v; want 17", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 24 {
+		t.Fatalf("schema version = %d, %v; want 24", version, err)
 	}
 	if err := again.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'act_claims'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("act_claims table count = %d, %v", n, err)

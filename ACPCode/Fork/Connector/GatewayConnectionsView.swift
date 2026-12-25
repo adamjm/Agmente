@@ -233,7 +233,7 @@ private struct ApproveSheet: View {
                                 model.selectedSessionId = session.sessionId
                             } label: {
                                 HStack {
-                                    Text(session.title ?? "New Chat").foregroundStyle(.primary).lineLimit(1)
+                                    Text(session.title ?? SessionTitle.untitled).foregroundStyle(.primary).lineLimit(1)
                                     Spacer()
                                     if model.selectedSessionId == session.sessionId {
                                         Image(systemName: "checkmark").foregroundStyle(ForkColor.accent)

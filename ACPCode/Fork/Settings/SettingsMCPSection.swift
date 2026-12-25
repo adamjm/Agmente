@@ -12,15 +12,24 @@ struct SettingsMCPSection: View {
             hasSelection: model.selectedServerId != nil,
             isGateway: model.selectedServerViewModel?.isGatewayServer ?? false
         )
+        let supportsAdmin = model.selectedServerViewModel?.gatewayInfo?.supports("mcpAdmin") == true
         if mode != .hidden {
             VStack(alignment: .leading, spacing: 8) {
                 SettingsSectionLabel("MCP servers")
                 SettingsCard {
                     if mode == .servers, let serverId = model.selectedServerId {
-                        SettingsMCPServersLink(serverId: serverId)
-                            .id(serverId)
-                        Divider()
-                        SettingsGatewayMCPLink(clientProvider: { [weak model] in model?.selectedGatewayClient() })
+                        // The managed screen also holds the phone's own list, so one row is enough (FR-94).
+                        if !supportsAdmin {
+                            SettingsMCPServersLink(serverId: serverId)
+                                .id(serverId)
+                            Divider()
+                        }
+                        SettingsGatewayMCPLink(
+                            serverId: serverId,
+                            supportsAdmin: supportsAdmin,
+                            productivity: model.productivityService(),
+                            clientProvider: { [weak model] in model?.selectedGatewayClient() }
+                        )
                             .id(serverId)
                     } else {
                         SettingsRow(icon: "puzzlepiece.extension", title: "Select a connection first", titleColor: .secondary)
@@ -66,17 +75,30 @@ private struct SettingsMCPServersLink: View {
 private struct SettingsGatewayMCPLink: View {
     @StateObject private var catalog: GatewayMCPCatalogModel
 
-    init(clientProvider: @escaping () -> GatewayClient?) {
+    let serverId: UUID
+    let supportsAdmin: Bool
+    let productivity: (any ProductivityService)?
+    let clientProvider: () -> GatewayClient?
+
+    init(serverId: UUID, supportsAdmin: Bool, productivity: (any ProductivityService)?, clientProvider: @escaping () -> GatewayClient?) {
+        self.serverId = serverId
+        self.supportsAdmin = supportsAdmin
+        self.productivity = productivity
+        self.clientProvider = clientProvider
         _catalog = StateObject(wrappedValue: GatewayMCPCatalogModel(clientProvider: clientProvider))
     }
 
     var body: some View {
         NavigationLink {
-            GatewayMCPReadOnlyList(model: catalog)
+            if supportsAdmin {
+                GatewayMCPAdminView(serverId: serverId, clientProvider: clientProvider, productivity: productivity)
+            } else {
+                GatewayMCPReadOnlyList(model: catalog)
+            }
         } label: {
             SettingsRow(
                 icon: "server.rack",
-                title: "Gateway servers",
+                title: supportsAdmin ? "MCP servers" : "Gateway servers",
                 value: SettingsGatewayMCPCopy.countText(phase: catalog.phase, count: catalog.servers.count),
                 showsChevron: true
             )
@@ -84,7 +106,7 @@ private struct SettingsGatewayMCPLink: View {
         }
         .buttonStyle(.plain)
         .task { await catalog.load() }
-        .accessibilityIdentifier("settingsGatewayMCPServers")
+        .accessibilityIdentifier(supportsAdmin ? "settingsMCPServers" : "settingsGatewayMCPServers")
     }
 }
 

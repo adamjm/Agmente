@@ -8,7 +8,7 @@ import (
 
 // reviewed returns a tool whose schema the owner has reviewed.
 func reviewed(class Class, rule Rule) Tool {
-	return Tool{ServerID: "srv", Name: "t", Class: class, Rule: rule, SchemaHash: "h1", ReviewedHash: "h1"}
+	return Tool{ServerID: "srv", Name: "t", Class: class, Rule: rule, SchemaHash: "h1", ReviewedHash: "h1", Reversible: true}
 }
 
 func TestNewToolIsOff(t *testing.T) {
@@ -231,5 +231,61 @@ func TestSentinelErrorTextsAreCodes(t *testing.T) {
 		if strings.ContainsAny(err.Error(), " \n") {
 			t.Errorf("error %q is not a code", err.Error())
 		}
+	}
+}
+
+// irreversible returns a reviewed tool the owner has not marked reversible.
+func irreversible(class Class, rule Rule) Tool {
+	tool := reviewed(class, rule)
+	tool.Reversible = false
+	return tool
+}
+
+// TestIrreversibleNeverRuns: a tool the owner has not marked reversible is never Runs on any path:
+// its effective rule is asks, every mode holds or queues it, a routine cannot widen it back, and
+// the owner cannot save runs for it (FR-83, T-109).
+func TestIrreversibleNeverRuns(t *testing.T) {
+	for _, class := range []Class{ClassRead, ClassChange, ClassSend} {
+		tool := irreversible(class, RuleRuns)
+		if got := Effective(tool, ""); got != RuleAsks {
+			t.Errorf("%s irreversible runs: effective = %q, want asks", class, got)
+		}
+		if got := Effective(tool, RuleRuns); got == RuleRuns {
+			t.Errorf("%s irreversible: narrowed to runs is still runs", class)
+		}
+		if got := Decide(tool, ModeSession, ""); got != DecisionHoldForOwner {
+			t.Errorf("%s irreversible session decision = %q, want hold-for-owner", class, got)
+		}
+		if got := Decide(tool, ModeRun, ""); got != DecisionQueueAsProposal {
+			t.Errorf("%s irreversible run decision = %q, want queue-as-proposal", class, got)
+		}
+		want := ErrIrreversibleRuns
+		if class == ClassSend {
+			want = ErrSendCannotRun
+		}
+		if err := ValidateSet(tool, RuleRuns); !errors.Is(err, want) {
+			t.Errorf("%s irreversible set runs err = %v, want %v", class, err, want)
+		}
+		if err := ValidateNarrow(tool, RuleRuns); !errors.Is(err, ErrWidensRules) {
+			t.Errorf("%s irreversible narrow runs err = %v, want ErrWidensRules", class, err)
+		}
+	}
+	// A new tool is irreversible until the owner says otherwise, and the owner can still set asks.
+	if err := ValidateSet(irreversible(ClassRead, RuleOff), RuleAsks); err != nil {
+		t.Errorf("irreversible set asks err = %v, want nil", err)
+	}
+	// Reversible read tools keep their runs.
+	if got := Effective(reviewed(ClassRead, RuleRuns), ""); got != RuleRuns {
+		t.Errorf("reversible read runs effective = %q, want runs", got)
+	}
+	if err := ValidateSet(reviewed(ClassRead, RuleOff), RuleRuns); err != nil {
+		t.Errorf("reversible read set runs err = %v, want nil", err)
+	}
+}
+
+func TestIrreversibleRefusalText(t *testing.T) {
+	err := ValidateSet(irreversible(ClassChange, RuleOff), RuleRuns)
+	if err == nil || err.Error() != "irreversible_runs" {
+		t.Fatalf("error text = %v, want irreversible_runs", err)
 	}
 }

@@ -9,7 +9,7 @@ enum GatewayRoutineMapping {
         ProdRoutine(
             id: routine.id,
             name: routine.name,
-            scheduleText: scheduleText(days: routine.schedule.days, times: routine.schedule.times),
+            scheduleText: RoutineScheduleWords.summary(routine.schedule),
             days: Set(routine.schedule.days.filter { (1...7).contains($0) }),
             times: routine.schedule.times,
             isEnabled: routine.enabled,
@@ -26,9 +26,11 @@ enum GatewayRoutineMapping {
             runMinutes: routine.limits.runMinutes,
             maxActions: routine.limits.maxActions,
             modelText: "",
+            runner: routine.runner,
             narrow: routine.narrow.mapValues(prodRule),
             runs: routine.lastRuns.reversed().compactMap(prodRun),
-            timeZone: TimeZone(identifier: routine.timezone) ?? ProdFormat.timeZone
+            timeZone: TimeZone(identifier: routine.timezone) ?? ProdFormat.timeZone,
+            schedule: routine.schedule
         )
     }
 

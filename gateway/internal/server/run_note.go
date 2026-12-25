@@ -34,23 +34,45 @@ const (
 var noteToolDescription = "Attach a short note, as plain text, to one event or task that you read in this run. " +
 	"The owner sees it as your note. Give itemKind and itemId exactly as the events or tasks read returned them. " +
 	"If two servers returned the same id, also give server: the first part of the name of the tool that read it. " +
-	"Nothing is changed in the item."
+	"Nothing is changed in the item. " +
+	"With kind \"missing\", say what preparation is missing for that item. " +
+	"With kind \"proposal\", give proposalId (the id in your queued action's reply), a summary, and optionally " +
+	"sourceRef and tentative, each an item you read in this run. Nothing is run or changed by a note."
 
-// noteSchema is the tool's input schema: exactly the keys below, all strings. There is no server id:
-// the agent is never told one, so the gateway takes it from what the run read.
-var noteSchema = json.RawMessage(`{"type":"object","additionalProperties":false,` +
-	`"required":["itemKind","itemId","note"],"properties":{` +
+// noteSchema is the tool's input schema. The keys are all optional at the schema level: the gateway
+// checks which keys each kind needs. There is no server id in the schema: the agent is never told
+// one, so the gateway takes it from what the run read.
+var noteSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
+	`"kind":{"type":"string","enum":["note","missing","proposal"]},` +
 	`"itemKind":{"type":"string","enum":["event","task"]},` +
 	`"itemId":{"type":"string","minLength":1,"maxLength":1024},` +
 	`"server":{"type":"string","maxLength":100},` +
-	`"note":{"type":"string","minLength":1,"maxLength":200}}}`)
+	`"note":{"type":"string","minLength":1,"maxLength":200},` +
+	`"proposalId":{"type":"string","minLength":1,"maxLength":64},` +
+	`"summary":{"type":"string","minLength":1,"maxLength":200},` +
+	`"sourceRef":{"$ref":"#/$defs/itemRef"},"tentative":{"$ref":"#/$defs/itemRef"}},` +
+	`"$defs":{"itemRef":{"type":"object","additionalProperties":false,"required":["kind","itemId"],"properties":{` +
+	`"kind":{"type":"string","enum":["event","task"]},"itemId":{"type":"string","minLength":1,"maxLength":1024},` +
+	`"server":{"type":"string","maxLength":100}}}}}`)
 
 // gatewayNoteArgs is the checked argument object of gateway_note.
 type gatewayNoteArgs struct {
-	ItemKind string `json:"itemKind"`
-	ItemID   string `json:"itemId"`
-	Server   string `json:"server"`
-	Note     string `json:"note"`
+	Kind       string   `json:"kind"`
+	ItemKind   string   `json:"itemKind"`
+	ItemID     string   `json:"itemId"`
+	Server     string   `json:"server"`
+	Note       string   `json:"note"`
+	ProposalID string   `json:"proposalId"`
+	Summary    string   `json:"summary"`
+	SourceRef  *itemRef `json:"sourceRef"`
+	Tentative  *itemRef `json:"tentative"`
+}
+
+// itemRef names an item the run read: the same fields as an item note.
+type itemRef struct {
+	Kind   string `json:"kind"`
+	ItemID string `json:"itemId"`
+	Server string `json:"server"`
 }
 
 // runReads is what one run has read: the events and tasks in the results of its own calls of the
@@ -144,16 +166,20 @@ func (s *Server) recordReads(servers []proxy.Server, reads *runReads) {
 
 // Fixed refusal texts. They never repeat the arguments.
 var (
-	errNoteArgs    = errors.New("the note needs itemKind, itemId and note: nothing was stored")
-	errNoteText    = errors.New("the note must be 1 to 200 characters of plain text: nothing was stored")
-	errNoteItem    = errors.New("that item was not returned to this run: nothing was stored")
-	errNoteTwice   = errors.New("two servers returned that id, so give server too: nothing was stored")
-	errNoteFull    = errors.New("this run has reached its limit of notes: nothing was stored")
-	noteStoredText = "The note is stored and shown as your note. Nothing in the item has changed."
+	errNoteArgs     = errors.New("the note needs itemKind, itemId and note: nothing was stored")
+	errNoteText     = errors.New("the note must be 1 to 200 characters of plain text: nothing was stored")
+	errNoteItem     = errors.New("that item was not returned to this run: nothing was stored")
+	errNoteTwice    = errors.New("two servers returned that id, so give server too: nothing was stored")
+	errNoteFull     = errors.New("this run has reached its limit of notes: nothing was stored")
+	errNoteProposal = errors.New("that proposal is not one of this run's: nothing was stored")
+	errNoteClosed   = errors.New("that proposal is no longer pending: nothing was stored")
+	errNoteNoted    = errors.New("that proposal already has its note: nothing was stored")
+	noteStoredText  = "The note is stored and shown as your note. Nothing in the item has changed."
 )
 
 // noteCall stores one note for a run. It returns the text the agent is told, or a fixed refusal.
-// It never calls upstream.
+// It never calls upstream. The kind says what is noted: an ordinary note (the default), missing
+// preparation for an item, or the summary of a stored proposal.
 func (s *Server) noteCall(ctx context.Context, run runContext, raw json.RawMessage) (string, error) {
 	var a gatewayNoteArgs
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -162,7 +188,20 @@ func (s *Server) noteCall(ctx context.Context, run runContext, raw json.RawMessa
 		s.audit.Log("run_note_refused", audit.Fields{Reason: "args"})
 		return "", errNoteArgs
 	}
-	if a.ItemKind == "" || a.ItemID == "" || a.Note == "" {
+	switch a.Kind {
+	case "", "note", "missing":
+		return s.noteItem(ctx, run, a)
+	case "proposal":
+		return s.noteProposal(ctx, run, a)
+	default:
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "args"})
+		return "", errNoteArgs
+	}
+}
+
+// noteItem stores an ordinary note, or a missing-preparation note, on an item the run read.
+func (s *Server) noteItem(ctx context.Context, run runContext, a gatewayNoteArgs) (string, error) {
+	if a.ItemKind == "" || a.ItemID == "" || a.Note == "" || a.ProposalID != "" || a.Summary != "" || a.SourceRef != nil || a.Tentative != nil {
 		s.audit.Log("run_note_refused", audit.Fields{Reason: "args"})
 		return "", errNoteArgs
 	}
@@ -170,19 +209,17 @@ func (s *Server) noteCall(ctx context.Context, run runContext, raw json.RawMessa
 		s.audit.Log("run_note_refused", audit.Fields{Reason: "text"})
 		return "", errNoteText
 	}
-	// The design's rule: only an id returned to this run by its own reads.
-	servers := run.Reads.servers(a.ItemKind, a.ItemID, a.Server)
-	if len(servers) == 0 {
-		s.audit.Log("run_note_refused", audit.Fields{Reason: "item"})
-		return "", errNoteItem
+	serverID, rerr := s.readBy(run, a.ItemKind, a.ItemID, a.Server)
+	if rerr != nil {
+		return "", rerr
 	}
-	if len(servers) > 1 {
-		s.audit.Log("run_note_refused", audit.Fields{Reason: "ambiguous"})
-		return "", errNoteTwice
+	flag := ""
+	if a.Kind == "missing" {
+		flag = store.FlagMissing
 	}
 	stored, err := s.store.AddRunNote(ctx, store.RunNote{
-		RunID: run.RunID, RoutineID: run.RoutineID, ServerID: servers[0], ItemKind: a.ItemKind,
-		ItemID: a.ItemID, Note: a.Note, Created: time.Now().UTC().Format(time.RFC3339Nano),
+		RunID: run.RunID, RoutineID: run.RoutineID, ServerID: serverID, ItemKind: a.ItemKind,
+		ItemID: a.ItemID, Note: a.Note, Created: time.Now().UTC().Format(time.RFC3339Nano), Flag: flag,
 	}, maxRunNotes)
 	if err != nil {
 		s.audit.Log("store_error", audit.Fields{Reason: "run_note"})
@@ -192,8 +229,88 @@ func (s *Server) noteCall(ctx context.Context, run runContext, raw json.RawMessa
 		s.audit.Log("run_note_refused", audit.Fields{Reason: "full"})
 		return "", errNoteFull
 	}
+	s.noteChanged(changedItems) // Today, Upcoming and Tasks show the note under its item
 	s.audit.Log("run_note", audit.Fields{Reason: "stored"})
 	return noteStoredText, nil
+}
+
+// readBy returns the one server that returned the item to this run, or the refusal. It is the rule
+// for every note: only an id the run's own reads returned.
+func (s *Server) readBy(run runContext, kind, itemID, server string) (string, error) {
+	servers := run.Reads.servers(kind, itemID, server)
+	if len(servers) == 0 {
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "item"})
+		return "", errNoteItem
+	}
+	if len(servers) > 1 {
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "ambiguous"})
+		return "", errNoteTwice
+	}
+	return servers[0], nil
+}
+
+// noteProposal gives a pending proposal of this run its summary, and optionally the item it came
+// from and the item it is about. Each item must be one the run read. The stored references carry
+// the server the gateway found, never the one the agent wrote.
+func (s *Server) noteProposal(ctx context.Context, run runContext, a gatewayNoteArgs) (string, error) {
+	if a.ProposalID == "" || a.Summary == "" || a.ItemKind != "" || a.ItemID != "" || a.Note != "" || a.Server != "" {
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "args"})
+		return "", errNoteArgs
+	}
+	if !plainNote(a.Summary) {
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "text"})
+		return "", errNoteText
+	}
+	sourceRef, rerr := s.refJSON(run, a.SourceRef)
+	if rerr != nil {
+		return "", rerr
+	}
+	tentative, rerr := s.refJSON(run, a.Tentative)
+	if rerr != nil {
+		return "", rerr
+	}
+	err := s.store.AnnotateProposal(ctx, run.RunID, a.ProposalID, a.Summary, sourceRef, tentative, maxRunNotes)
+	switch {
+	case errors.Is(err, store.ErrNoProposal):
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "proposal"})
+		return "", errNoteProposal
+	case errors.Is(err, store.ErrNoteClosed):
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "closed"})
+		return "", errNoteClosed
+	case errors.Is(err, store.ErrAlreadyNoted):
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "noted"})
+		return "", errNoteNoted
+	case errors.Is(err, store.ErrNoteFull):
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "full"})
+		return "", errNoteFull
+	case err != nil:
+		s.audit.Log("store_error", audit.Fields{Reason: "proposal_note"})
+		return "", errors.New("the note could not be stored: nothing was stored")
+	}
+	s.noteChanged(changedProposals)
+	s.audit.Log("run_note", audit.Fields{Reason: "proposal"})
+	return noteStoredText, nil
+}
+
+// refJSON checks an item reference against the run's reads and returns the stored form, or "" when
+// the reference is absent.
+func (s *Server) refJSON(run runContext, ref *itemRef) (string, error) {
+	if ref == nil {
+		return "", nil
+	}
+	if (ref.Kind != "event" && ref.Kind != "task") || ref.ItemID == "" {
+		s.audit.Log("run_note_refused", audit.Fields{Reason: "args"})
+		return "", errNoteArgs
+	}
+	serverID, rerr := s.readBy(run, ref.Kind, ref.ItemID, ref.Server)
+	if rerr != nil {
+		return "", rerr
+	}
+	b, err := json.Marshal(map[string]string{"serverId": serverID, "kind": ref.Kind, "itemId": ref.ItemID})
+	if err != nil {
+		return "", errNoteArgs
+	}
+	return string(b), nil
 }
 
 // plainNote is 1 to maxNoteRunes characters of one line of plain text, not all spaces. It has no
@@ -255,6 +372,9 @@ func (s *Server) assistantNotes(ctx context.Context) (map[string]wireNote, error
 			return nil, err
 		}
 		for _, n := range notes {
+			if n.Flag != "" { // a missing-preparation note is not the item's note (schema 20)
+				continue
+			}
 			out[noteKey(n.ServerID, n.ItemKind, n.ItemID)] = wireNote{Text: n.Note, RunID: n.RunID, Created: n.Created, By: "assistant"}
 		}
 	}

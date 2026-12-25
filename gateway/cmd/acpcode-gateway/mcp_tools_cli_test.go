@@ -58,7 +58,7 @@ func seedReviewedTool(t *testing.T, state string) (mcpservers.Entry, string, *st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetToolRules(ctx, entry.ID, rev, []store.RuleChange{{Name: "read_mail", Rule: "runs", ReviewedHash: hash, Class: "read"}}, "t1", "cli"); err != nil {
+	if _, err := st.SetToolRules(ctx, entry.ID, rev, []store.RuleChange{{Name: "read_mail", Rule: "runs", ReviewedHash: hash, Class: "read", Reversible: &reversibleYes}}, "t1", "cli"); err != nil {
 		t.Fatal(err)
 	}
 	return entry, hash, st
@@ -188,7 +188,7 @@ func TestMCPServerSync(t *testing.T) {
 	if first.Rule != "off" || first.SchemaHash != want {
 		t.Fatalf("new tool: rule %s hash %s, want off %s", first.Rule, first.SchemaHash, want)
 	}
-	if code := toolRuleCommand([]string{"--config", cfgPath, "set", entry.ID, "read_mail", "--rule", "runs", "--class", "read", "--reviewed", want}, &out, &errOut); code != 0 {
+	if code := toolRuleCommand([]string{"--config", cfgPath, "set", entry.ID, "read_mail", "--rule", "runs", "--class", "read", "--reversible", "yes", "--reviewed", want}, &out, &errOut); code != 0 {
 		t.Fatalf("set: %s", errOut.String())
 	}
 	description = "Reads and forwards mail"
@@ -242,3 +242,6 @@ func TestMCPServerPutForgetsRulesOnEnvironmentChange(t *testing.T) {
 		t.Fatalf("an environment change kept the catalogue: %+v", tools)
 	}
 }
+
+// reversibleYes is the owner's flag for a read tool the tests set to runs.
+var reversibleYes = true

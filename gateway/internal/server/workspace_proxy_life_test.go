@@ -208,3 +208,31 @@ func TestWorkspaceAgentFilesPinOmp(t *testing.T) {
 		t.Fatal("an omp inside a project root must be refused")
 	}
 }
+
+// The held-writes mark is stored when the agent accepts the session, so a later load, also after the
+// token is gone, holds writes again.
+func TestAskWritesSurvivesAReload(t *testing.T) {
+	e := newWorkspaceEnv(t)
+	startTestProxy(t, e)
+	a := e.s.agentFor(e.id, "")
+	w := e.s.wsMCP
+	params := wsJSON(t, `{"_meta":{"acpcode/askWrites":true}}`)
+	a.mu.Lock()
+	e.s.workspaceMCPForRequest(a, "session/new", "", params)
+	key := a.wsKey
+	a.wsKey = ""
+	a.mu.Unlock()
+	if !w.proxy.AsksWrites(key) || !params.Get("_meta").Get(askWritesMetaKey).IsNull() {
+		t.Fatalf("the new session must hold writes and keep the key from the agent: %s", params.Marshal())
+	}
+	e.s.bindSession("planned", key)
+	w.revokeAgent(a) // an idle stop: nothing in memory is left
+	assertProxyOnly(t, e.s.workspaceLoadList(a, "planned"))
+	if !w.proxy.AsksWrites(w.keyFor("planned")) {
+		t.Fatal("the reload lost the mark")
+	}
+	assertProxyOnly(t, e.s.workspaceLoadList(a, "other"))
+	if w.proxy.AsksWrites(w.keyFor("other")) {
+		t.Fatal("an ordinary session must not hold reads and writes alike")
+	}
+}

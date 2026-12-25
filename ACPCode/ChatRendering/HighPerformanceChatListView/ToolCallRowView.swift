@@ -56,54 +56,14 @@ final class ToolOutputPreviewCache: @unchecked Sendable {
 
 final class ToolCallRowView: BaseRowView {
     private enum Style {
-        static let cardBackground = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 66.0 / 255.0, green: 48.0 / 255.0, blue: 42.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 247.0 / 255.0, green: 235.0 / 255.0, blue: 228.0 / 255.0, alpha: 1)
-        }
-        static let hammerColor = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 247.0 / 255.0, green: 163.0 / 255.0, blue: 109.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 224.0 / 255.0, green: 123.0 / 255.0, blue: 65.0 / 255.0, alpha: 1)
-        }
-        static let warningColor = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 255.0 / 255.0, green: 183.0 / 255.0, blue: 77.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 235.0 / 255.0, green: 145.0 / 255.0, blue: 29.0 / 255.0, alpha: 1)
-        }
-        static let detailColor = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 205.0 / 255.0, green: 190.0 / 255.0, blue: 183.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 127.0 / 255.0, green: 110.0 / 255.0, blue: 100.0 / 255.0, alpha: 1)
-        }
-        static let approveForeground = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 92.0 / 255.0, green: 214.0 / 255.0, blue: 129.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 38.0 / 255.0, green: 150.0 / 255.0, blue: 71.0 / 255.0, alpha: 1)
-        }
-        static let approveBackground = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 44.0 / 255.0, green: 82.0 / 255.0, blue: 55.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 210.0 / 255.0, green: 239.0 / 255.0, blue: 219.0 / 255.0, alpha: 1)
-        }
-        static let declineForeground = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 255.0 / 255.0, green: 109.0 / 255.0, blue: 107.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 198.0 / 255.0, green: 46.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
-        }
-        static let declineBackground = UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 92.0 / 255.0, green: 54.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 245.0 / 255.0, green: 221.0 / 255.0, blue: 220.0 / 255.0, alpha: 1)
-        }
+        static let cardBackground = ForkColor.uiColor(named: .toolCardBackground)
+        static let hammerColor = ForkColor.uiColor(named: .toolCardHammer)
+        static let warningColor = ForkColor.uiColor(.approval)
+        static let detailColor = ForkColor.uiColor(named: .toolCardDetail)
+        static let approveForeground = ForkColor.uiColor(.ok)
+        static let approveBackground = ForkColor.uiColor(.ok, fill: true)
+        static let declineForeground = ForkColor.uiColor(.error)
+        static let declineBackground = ForkColor.uiColor(.error, fill: true)
         static let unknownForeground = UIColor.systemGray
         static let unknownBackground = UIColor.systemGray5
         static let regularCornerRadius: CGFloat = 20
@@ -111,13 +71,13 @@ final class ToolCallRowView: BaseRowView {
         static let compactMultilineCornerRadius: CGFloat = 12
         static let regularInset: CGFloat = 16
         static let compactInset: CGFloat = 14
-        static let titleFont = UIFont.systemFont(ofSize: 16, weight: .semibold)
-        static let detailFont = UIFont.systemFont(ofSize: 14, weight: .regular)
-        static let buttonFont = UIFont.systemFont(ofSize: 14, weight: .semibold)
+        static let titleFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .semibold))
+        static let detailFont = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .regular))
+        static let buttonFont = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
         static let buttonIconPointSize: CGFloat = 17
         static let buttonRowHeight: CGFloat = 34
-        static let compactTitleFont = UIFont.systemFont(ofSize: 15, weight: .medium)
-        static let compactCommandTitleFont = UIFont.monospacedSystemFont(ofSize: 15, weight: .medium)
+        static let compactTitleFont = UIFontMetrics(forTextStyle: .callout).scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .medium))
+        static let compactCommandTitleFont = UIFontMetrics(forTextStyle: .callout).scaledFont(for: UIFont.monospacedSystemFont(ofSize: 15, weight: .medium))
         static let compactMultilineCommandTitleFont = UIFont.monospacedSystemFont(ofSize: 14, weight: .medium)
         static let compactSingleLineTopInset: CGFloat = 9
         static let compactSingleLineBottomInset: CGFloat = 7
@@ -139,11 +99,17 @@ final class ToolCallRowView: BaseRowView {
         let approvalCwd: String?
         let productivityApproval: ProductivityToolApproval?
         let isStreaming: Bool
+        /// File names in the title that open a file in the project (FR-86). Empty without a gateway file context.
+        let fileLinks: [ToolRowFileLink]
 
-        init(entry: ChatEntry) {
+        init(entry: ChatEntry, fileContext: ToolRowFileContext? = nil) {
             let tool = entry.segment?.toolCall
             let title = tool?.title ?? entry.text
             self.title = tool?.productivityApproval == nil ? title : ProposalReviewModel.visible(title)
+            self.fileLinks = fileContext.map { context in
+                ToolRowFilePaths.projectPaths(in: title, projectPath: context.projectPath)
+                    .map { ToolRowFileLink(name: ($0 as NSString).lastPathComponent, path: $0) }
+            } ?? []
             self.status = tool?.status
             self.kind = tool?.kind
             self.output = tool?.output
@@ -169,7 +135,7 @@ final class ToolCallRowView: BaseRowView {
         }
 
         var hasActions: Bool {
-            approvalRequestId != nil || !permissionOptions.isEmpty
+            approvalRequestId != nil || !permissionOptions.isEmpty || !fileLinks.isEmpty
         }
 
         var isCommandLike: Bool {
@@ -188,6 +154,7 @@ final class ToolCallRowView: BaseRowView {
 
     private var onACPPermission: ((ACP.ID, String) -> Void)?
     private var onJSONRPCPermission: ((JSONRPCID, String) -> Void)?
+    private var onOpenFile: ((String) -> Void)?
     private var onApprove: ((JSONRPCID, Bool?) -> Void)?
     private var onDecline: ((JSONRPCID) -> Void)?
 
@@ -310,13 +277,15 @@ final class ToolCallRowView: BaseRowView {
         onACPPermission: @escaping (ACP.ID, String) -> Void,
         onJSONRPCPermission: @escaping (JSONRPCID, String) -> Void,
         onApprove: @escaping (JSONRPCID, Bool?) -> Void,
-        onDecline: @escaping (JSONRPCID) -> Void
+        onDecline: @escaping (JSONRPCID) -> Void,
+        onOpenFile: ((String) -> Void)? = nil
     ) {
         self.payload = payload
         self.onACPPermission = onACPPermission
         self.onJSONRPCPermission = onJSONRPCPermission
         self.onApprove = onApprove
         self.onDecline = onDecline
+        self.onOpenFile = onOpenFile
 
         titleLabel.text = payload.title
 
@@ -570,6 +539,13 @@ final class ToolCallRowView: BaseRowView {
             rowCount += wrappedRowCount(buttonWidths: approvalWidths, availableWidth: contentWidth, spacing: rowSpacing)
         }
 
+        if !payload.fileLinks.isEmpty {
+            let linkWidths = payload.fileLinks.map { link in
+                measuredButtonWidth(title: link.name.truncatedLabel(maxChars: 24), symbolName: Self.fileLinkSymbol, availableWidth: contentWidth)
+            }
+            rowCount += wrappedRowCount(buttonWidths: linkWidths, availableWidth: contentWidth, spacing: rowSpacing)
+        }
+
         if !payload.permissionOptions.isEmpty {
             let optionWidths: [CGFloat] = payload.productivityApproval != nil
                 ? [measuredButtonWidth(title: Self.reviewButtonTitle, symbolName: Self.reviewButtonSymbol, availableWidth: contentWidth)]
@@ -634,7 +610,27 @@ final class ToolCallRowView: BaseRowView {
             for row in makeWrappedRows(buttons: [review], availableWidth: rowAvailableWidth) {
                 buttonStack.addArrangedSubview(row)
             }
-        } else if !payload.permissionOptions.isEmpty {
+        }
+
+        if !payload.fileLinks.isEmpty {
+            // FR-86: a file name in the title opens that file in the project's preview.
+            let linkButtons = payload.fileLinks.map { link in
+                makeButton(
+                    title: link.name.truncatedLabel(maxChars: 24),
+                    tint: Style.unknownForeground,
+                    backgroundColor: Style.unknownBackground,
+                    textColor: Style.unknownForeground,
+                    symbolName: Self.fileLinkSymbol
+                ) { [weak self] in
+                    self?.onOpenFile?(link.path)
+                }
+            }
+            for row in makeWrappedRows(buttons: linkButtons, availableWidth: rowAvailableWidth) {
+                buttonStack.addArrangedSubview(row)
+            }
+        }
+
+        if payload.productivityApproval == nil, !payload.permissionOptions.isEmpty {
             var optionButtons: [UIButton] = []
             for option in payload.permissionOptions {
                 let tint = foregroundColorForPermissionKind(option.kind)
@@ -661,6 +657,7 @@ final class ToolCallRowView: BaseRowView {
         }
     }
 
+    static let fileLinkSymbol = "doc.text"
     static let reviewButtonTitle = "Review and answer"
     static let reviewButtonSymbol = "doc.text.magnifyingglass"
 
@@ -975,14 +972,14 @@ final class ToolCallRowView: BaseRowView {
 
     private func colorForToolKind(_ kind: String?) -> UIColor {
         switch kind?.lowercased() {
-        case "read": return .systemBlue
-        case "edit": return .systemOrange
-        case "delete": return .systemRed
-        case "execute": return .systemPurple
-        case "search": return .systemGreen
-        case "think": return .systemIndigo
-        case "fetch": return .systemCyan
-        default: return .systemOrange
+        case "read": return ForkColor.uiColor(.running)
+        case "edit": return ForkColor.uiColor(.approval)
+        case "delete": return ForkColor.uiColor(.error)
+        case "execute": return ForkColor.uiColor(named: .violet)
+        case "search": return ForkColor.uiColor(.ok)
+        case "think": return ForkColor.uiColor(named: .indigo)
+        case "fetch": return ForkColor.uiColor(named: .cyan)
+        default: return ForkColor.uiColor(.approval)
         }
     }
 }

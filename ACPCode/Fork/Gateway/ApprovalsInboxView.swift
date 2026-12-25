@@ -33,66 +33,198 @@ struct ApprovalsBanner: View {
     }
 }
 
-/// Every open approval of the gateway, with the options the agent offered. Nothing is chosen for the
+/// One row of the approvals inbox (plan 27.2, item 7). A held call is a coding or a workspace approval; a proposal
+/// is a stored action of a routine run. The rules on who may answer where are unchanged: `ApprovalCard` decides,
+/// for each held call, between an inline answer and the review sheet (D-142).
+enum ApprovalInboxRow: Identifiable, Equatable {
+    case approval(GatewayApproval)
+    case proposal(ProdProposal)
+
+    var id: String {
+        switch self {
+        case .approval(let approval): return "approval-\(approval.approvalId)"
+        case .proposal(let proposal): return "proposal-\(proposal.id)"
+        }
+    }
+
+    var date: Date? {
+        switch self {
+        case .approval(let approval): return approval.sinceDate
+        // A proposal has no creation time on the phone, so it has no date and follows the dated approvals.
+        case .proposal: return nil
+        }
+    }
+}
+
+enum ApprovalInboxOrder {
+    /// Newest first. A row with no time goes last, in the order it came, so the order is stable.
+    static func newestFirst(_ rows: [ApprovalInboxRow]) -> [ApprovalInboxRow] {
+        let numbered = rows.enumerated().map { (order: $0.offset, row: $0.element) }
+        return numbered.sorted { lhs, rhs in
+            switch (lhs.row.date, rhs.row.date) {
+            case let (left?, right?):
+                if left != right { return left > right }
+                return lhs.order < rhs.order
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return lhs.order < rhs.order
+            }
+        }
+        .map(\.row)
+    }
+}
+
+/// The one approvals screen (plan 27.2, item 7): coding approvals, workspace approvals and the stored proposals of
+/// routine runs, newest first. The coding sheet and the workspace page both open it. Nothing is chosen for the
 /// person: each option is a button, and "Cancel request" tells the agent the request was cancelled.
 struct ApprovalsInboxView: View {
     @ObservedObject var inbox: ApprovalsInboxModel
     /// For the project and session names on each card.
     let projects: [GatewayProject]
     let sessions: [GatewaySession]
-    var excluding: Set<String> = []
-    let onClose: () -> Void
+    /// The workspace's stored proposals are read through this service. Nil shows held calls only.
+    var service: (any ProductivityService)? = nil
+    /// Set for a sheet, which gets its own navigation bar and a Done button. Nil for a page pushed in the app.
+    var onClose: (() -> Void)? = nil
 
-    private var shown: [GatewayApproval] { inbox.approvals.filter { !excluding.contains($0.projectId) } }
+    @State private var proposals: [ProdProposal] = []
+    @State private var phase: Phase = .loading
+    @State private var isOffline = false
+    @StateObject private var changes = ProposalInboxChanges()
+
+    private enum Phase: Equatable {
+        case loading
+        case loaded
+        case failed(String)
+    }
+
+    private var workspaceIds: Set<String> { Set(projects.filter(\.isProductivityWorkspace).map(\.id)) }
+
+    /// The held approvals that belong to the workspace. None while the Mac cannot be reached: nothing can be
+    /// answered then (6.4).
+    static func workspaceApprovals(_ approvals: [GatewayApproval], projects: [GatewayProject],
+                                   offline: Bool = false) -> [GatewayApproval] {
+        guard !offline else { return [] }
+        let workspace = Set(projects.filter(\.isProductivityWorkspace).map(\.id))
+        return approvals.filter { workspace.contains($0.projectId) }
+    }
+
+    private var rows: [ApprovalInboxRow] {
+        let held = inbox.approvals.filter { approval in
+            !workspaceIds.contains(approval.projectId) || !isOffline
+        }
+        return ApprovalInboxOrder.newestFirst(held.map { .approval($0) } + proposals.map { .proposal($0) })
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let notice = inbox.notice {
-                        Label(notice, systemImage: "info.circle")
-                            .font(.footnote)
-                            .foregroundStyle(ForkColor.textSecondary)
-                            .accessibilityIdentifier("approvalsNotice")
+        if let onClose {
+            NavigationStack {
+                list
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done", action: onClose) }
                     }
-                    if let message = inbox.errorMessage {
-                        Label(message, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundStyle(ForkColor.tone(.approval))
-                            .accessibilityIdentifier("approvalsError")
-                    }
-                    if shown.isEmpty {
-                        Text("No approvals waiting")
-                            .font(.subheadline)
-                            .foregroundStyle(ForkColor.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
-                            .accessibilityIdentifier("approvalsEmpty")
-                    }
-                    ForEach(shown) { approval in
-                        ApprovalCard(
-                            approval: approval,
-                            projectName: projects.first { $0.id == approval.projectId }?.name,
-                            projectKind: ApprovalProjectKind.of(projectId: approval.projectId, in: projects),
-                            sessionTitle: sessions.first { $0.sessionId == approval.sessionId }?.title,
-                            busy: inbox.answering.contains(approval.approvalId),
-                            onAnswer: { option in Task { await inbox.answer(approval, option: option) } },
-                            onCancel: { Task { await inbox.cancel(approval) } }
-                        )
+            }
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
+        List {
+            if let notice = inbox.notice {
+                Label(notice, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
+            }
+            if let message = inbox.errorMessage {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.tone(.approval))
+                    .forkPageRow()
+            }
+            switch phase {
+            case .loading:
+                ProgressView().frame(maxWidth: .infinity).forkPageRow()
+            case .failed(let text):
+                Label(text, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .accessibilityIdentifier("proposalInboxError")
+                    .forkPageRow()
+            case .loaded:
+                if rows.isEmpty {
+                    Text("Nothing is waiting for approval.")
+                        .foregroundStyle(ForkColor.textSecondary)
+                        .accessibilityIdentifier("proposalInboxEmpty")
+                        .forkPageRow()
+                }
+            }
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                switch row {
+                case .approval(let approval):
+                    ApprovalCard(
+                        approval: approval,
+                        projectName: projects.first { $0.id == approval.projectId }?.name,
+                        projectKind: ApprovalProjectKind.of(projectId: approval.projectId, in: projects),
+                        sessionTitle: sessions.first { $0.sessionId == approval.sessionId }?.title,
+                        busy: inbox.answering.contains(approval.approvalId),
+                        onAnswer: { option in Task { await inbox.answer(approval, option: option) } },
+                        onCancel: { Task { await inbox.cancel(approval) } }
+                    )
+                    .forkPageRow()
+                case .proposal(let proposal):
+                    if let service {
+                        NavigationLink {
+                            ProposalReviewView(service: service, proposalId: proposal.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: proposal.title)
+                                    .font(ForkType.rowTitle)
+                                ProposalPreviewLines(proposal: proposal)
+                                if let block = proposal.blockReason, block != GatewayProductivityService.argumentsMissingText {
+                                    Text("Cannot be approved here")
+                                        .font(.footnote)
+                                        .foregroundStyle(ForkColor.tone(.approval))
+                                }
+                            }
+                        }
+                        .forkCardRow(ForkCardPosition(index: index, count: rows.count))
                     }
                 }
-                .padding(16)
             }
-            .background(ForkColor.page)
-            .refreshable { await inbox.refresh() }
-            .navigationTitle("Approvals")
+        }
+        .forkCardList()
+        .background(ForkColor.page)
+        .navigationTitle("Approvals")
 #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.inline)
 #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done", action: onClose) }
-            }
-            .task { await inbox.refresh() }
+        .task(id: changes.count) { await refresh() }
+        .refreshable { await refresh() }
+    }
+
+    private func refresh() async {
+        async let stored: Void = load()
+        await inbox.refresh()
+        await stored
+    }
+
+    private func load() async {
+        guard let service else {
+            proposals = []
+            phase = .loaded
+            return
+        }
+        do {
+            // Rehearsal rows never wait for anyone; they belong to the rehearsal screen only.
+            proposals = try await service.pendingProposals()
+                .filter { $0.blockReason != GatewayProductivityService.rehearsalText }
+            phase = .loaded
+            isOffline = false
+        } catch {
+            isOffline = productivityIsConnectionError(error)
+            phase = .failed(ProdToolCopy.message(for: error))
         }
     }
 }
@@ -129,7 +261,7 @@ struct ApprovalCard: View {
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(ForkColor.border, lineWidth: 1))
                     .textSelection(.enabled)
             }
-            Text([projectName, sessionTitle ?? "New Chat"].compactMap { $0 }.joined(separator: " · "))
+            Text([projectName, sessionTitle ?? SessionTitle.untitled].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption)
                 .foregroundStyle(ForkColor.textSecondary)
                 .lineLimit(1)

@@ -1368,6 +1368,13 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Not verified:** any real mail, calendar or task server (PLAN 10.8). The mappings are tested on made-up data.
 - **Amends:** D-145.
 
+## D-156 A bottom tab bar switches between Code, Projects and Productivity
+- **Date:** 2026-12-24
+- **Status:** approved by the owner on 2026-12-24. Built 2026-12-24 (PLAN 16.1 to 16.4).
+- **Decision:** `docs/design/area-tab-bar-plan.md`. Connected to a gateway, the app has three tabs: Code, Projects and Productivity (Productivity only when the gateway has the workspace). On a narrow screen the bar sits under the composer; on a wide iPad it sits at the foot of the side column. Code and Projects keep their own screen; Productivity always opens on Today. The drawer stays; where the bar shows, its Code / Productivity segment and waiting bar are removed and the tabs carry the counts. No bar for plain ACP or Codex servers or on macOS. The bar is custom, under the one `NavigationStack`, not a `TabView`.
+- **Reason:** Switching areas takes two taps through the drawer and is not visible from a session.
+- **Amends:** D-152 and D-153 (drawer areas and the waiting bar), D-109 (the drawer as the only way between screens), D-154 (the wide layout's productivity area starts on Today, not Approvals).
+
 ## D-157 Act claims are stored, and run sessions age from their last activity
 - **Date:** 2026-12-24
 - **Status:** chosen while building; say so to change one.
@@ -1388,3 +1395,106 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   5. A project lock that looks held is retried for up to 500 ms. It is not explicitly unlocked, because a surviving child must keep it.
   6. Productivity pushes open Approvals (`actions_waiting`) or Routines (`run_failed`). There is no `today` push.
 - **Amends:** D-145, D-149.
+
+## D-159 The agent builder and the open items are folded into one build
+- **Date:** 2026-12-24
+- **Status:** the owner asked for the builder plan and the plan changes to be folded into the build. The values are the builder plan's own defaults; P-1 to P-9 were not approved entry by entry. Say so to change one.
+- **Decision:** P-1 to P-9 of `docs/design/agent-builder-plan.md` are taken as the direction. Q-B2: host steps and promote need the device signature. Q-B4: a cloud harness only with the per-agent acknowledgement. Q-B5: if Apple events cannot be limited to Mail, stop and ask. The plan's stops stay: 17.1, a failed probe cell in 17.5, and 18.7 before any host installer.
+- **Order:** (1) Phase 16. (2) 17.1 probes and the parts that do not depend on them (18.1a, 18.4). (3) The open items of phases 10 to 15 that need no owner or hardware. (4) 18.1 onward as 17.1 allows. Phase 7.2 to 7.9 is left out: each sub-phase needs its own approved plan.
+
+## D-160 An irreversible tool never runs unattended
+- **Date:** 2026-12-24
+- **Status:** built from the builder plan (D-159); the narrowing of D-155 was chosen while building, say so to change it.
+- **Decision:** Each tool has `reversible`, false until the owner says otherwise; a changed definition or class clears it. An irreversible tool is never Runs. A tap in the app (`productivity/act`) calls only a reversible tool that is not class `send`, because the tap approves a task and not the exact arguments. Schema 18 marks reviewed read tools reversible and turns other Runs rules into Asks.
+- **Effect:** after an upgrade, adding and completing tasks is refused until the owner marks those tools reversible.
+- **Amends:** D-140, D-145, D-155 item 2.
+
+## D-161 Device keys for signed approvals
+- **Date:** 2026-12-24
+- **Status:** built; nothing calls the check yet.
+- **Decision:** A device key (ECDSA P-256) is enrolled only on the host with `enrol-device`, for a full-scope token. A signature covers the gateway id, action, content hash, device, a single-use nonce and an expiry of at most 600 s. A key is never enrolled twice. The app must pin the gateway id shown at enrolment. A process running as the gateway user can still write the database, so the signature does not protect against it.
+- **Amends:** D-159 (Q-B2).
+
+## D-162 Planning sessions hold writes; assistant notes are labelled
+- **Date:** 2026-12-25
+- **Status:** chosen while building and reviewing; say so to change one.
+- **Decision:**
+  1. A session started by `productivity/plan` holds every tool call that is not class `read`, whatever its rule, because its prompt holds a task title from an upstream server. The mark is stored (schema 21) and survives a reload. `read` tools still run unprompted.
+  2. A proposal note reaches the phone prefixed `Assistant's note: ` and is shown apart from the arguments. An owner edit removes it.
+  3. A run note of kind `missing` flags its task or event (schema 20). Ids must be ones the run read.
+  4. `routine put` and the running gateway share a file lock on routine writes.
+- **Amends:** D-155, D-158 item 1 (proposal notes and `missing` are now built).
+
+## D-163 The phone may change the gateway's MCP server list, with a device signature
+- **Date:** 2026-12-25
+- **Status:** the owner's answer ("Yes the phone can add gateway MCP servers"); the details are from `docs/design/goals-build-plan.md` section 5.
+- **Decision:** `mcp/servers/put` and `delete` work from a full-scope socket when the change is signed by the device's enrolled key (D-161). `sandbox: "none"` stays host-only. A stored secret is kept on an edit only while the address or command is unchanged. The host command stays.
+- **Risk, accepted:** someone with the unlocked phone and the owner's face or passcode can add a server.
+- **Supersedes:** D-107 item 2 (host-only edits).
+
+## D-164 Productivity may use other harnesses, each after its own proof
+- **Date:** 2026-12-25
+- **Status:** the owner's answer ("Yes it should").
+- **Decision:** The workspace takes Claude Code beside omp, under `srt` only, and only with a current probe record in which every cell passed. Bob is not offered until a way to switch off its built-in tools is known.
+- **Amends:** D-138 (omp only).
+
+## D-165 The builder is an ordinary coding session plus an import
+- **Date:** 2026-12-25
+- **Status:** the owner's answer ("go simpler builder").
+- **Decision:** An agent is written as files in an "Agents" project by any harness, then checked and imported by the gateway as a new version that is off. Tool code needs the device signature, is copied read-only, and runs under `srt` with its tools Off. Phases 17 to 21 are paused; what is built (18.1a, 18.4) stays.
+- **Given up for now:** signed download and build steps, automatic tests on the exact harness, promotion records.
+- **Supersedes:** D-159 for the builder's shape and order. D-160 and D-161 stay.
+
+## D-166 Files and artifacts go over the socket; artifacts are found by time
+- **Date:** 2026-12-25
+- **Status:** chosen while planning; say so to change it.
+- **Decision:** `files/list`, `files/read` in chunks and `artifacts/list` use the phone's own connection, so no second public host is needed. A file of any type can be read, except secret ones, because it is never served as a page. An artifact is a file modified during one of the session's turns.
+- **Relates:** D-061 to D-063 stay for signed URLs.
+
+## D-167 Isolation is a setting of each runner
+- **Date:** 2026-12-25
+- **Status:** chosen while planning; say so to change it.
+- **Decision:** `runners.<id>.runner` may set its own kind. The shared block stays the default. The app shows the level and says that runners in one project share its files.
+- **Amends:** D-116 (one shared runner block).
+
+## D-168 Coding sessions reach gateway MCP servers through the proxy
+- **Date:** 2026-12-25
+- **Status:** chosen while planning; say so to change it.
+- **Decision:** Where the runner can reach the gateway's loopback, a coding session gets the proxy and not the entries. Off is hidden, Runs passes, Asks and unreviewed tools are held. Other runners keep the entries of D-107. Project auto-approve does not answer these held calls.
+- **Effect:** after an upgrade, tools of a gateway server in a coding session ask the owner until they are set to Runs.
+- **Amends:** D-107 item 5.
+
+## D-169 Four kinds of schedule
+- **Date:** 2026-12-25
+- **Status:** chosen while planning; say so to change it.
+- **Decision:** Weekly, interval (15 minutes to a day), monthly and once, all under the D-143 rules. A `once` routine turns itself off.
+- **Amends:** D-143.
+
+## D-170 Details settled while building phases 22 to 27
+- **Date:** 2026-12-25
+- **Status:** chosen while building; say so to change one.
+- **Decision:**
+  1. A held tool in a coding session is one that asks, or one nobody reviewed. A tool the owner set to Off is refused. Schema 23 records that the owner chose Off, because a new tool is stored as Off too.
+  2. If the proxy is configured but its port cannot be opened, a coding session on a loopback runner gets no gateway server. The entry and its secrets are never sent instead.
+  3. `mcp-server put` on the Mac now also keeps a stored secret that is left out, while the URL or command is unchanged.
+  4. Deleting a session marks it first, so a late event or a new turn cannot bring it back.
+  5. `pair` prints no code off a terminal without `--force`, because the code is the token.
+  6. Claude Code in the workspace gets no built-in tools and no settings files. It is proved with a scripted model and a control call; a silent agent fails.
+  7. A routine keeps one runner, not one per version. Changing it makes a new version that is off.
+- **Amends:** D-107, D-168, FR-55 (coding sessions).
+
+## D-171 Sandbox and proof rules from the security reviews
+- **Date:** 2026-12-25
+- **Status:** fixes for defects that two review rounds and a live `srt` 0.0.83 test found. Items 1 and 2 were in the code before this build.
+- **Decision:**
+  1. Under `srt` the gateway names `.git/hooks`, `.git/config`, `.git/commondir` (and `.git` itself where there is no repository) as never writable by an agent. srt's own globs stop a write but not a rename: an agent could move `.git` away and move a repository of its own into its place, so its hooks and config would run at the owner's next git command. An agent can therefore not make a repository; the gateway's git init can.
+  2. Extra git access is given only to worktrees the gateway made and recorded. Before, a `.git` file or a link inside it could open any folder for writing. A worktree the owner made by hand and registered no longer gets it.
+  3. A push is refused unless `.git` is the real folder or the recorded link, checked again just before the network step.
+  4. When any runner is isolated, git, snapshots and push for a project whose own runner is `host` use an isolated runner (the first `srt` one, else the first container one).
+  5. An MCP edit that changes the URL, command, arguments or a variable must send every kept secret again.
+  6. An imported agent tool's program is changed only by a new import. A change to its domains, entry or program sets its tools to Off again. Compiled files (`__pycache__`, `.pyc`, `.so`, `.node`) are refused.
+  7. A Claude Code agent in the workspace takes only a fixed list of methods, and the phone's `_meta` and `additionalDirectories` are dropped. Its proof covers the whole package folder and `CLAUDE_CODE_EXECUTABLE`; a running agent is checked again at most every 10 s, a start always.
+  8. Deny-list names are compared after Unicode folding, as the Mac's file system does.
+  9. An agent folder made from a routine is imported as that routine's next version. The owner's stricter tool rules and the routine's runner survive an import.
+- **Not covered:** a repository the agent makes in a subfolder, submodules, and any other file the owner runs from a project an agent can write.
+- **Amends:** D-122, D-125, D-163, D-165, D-164.

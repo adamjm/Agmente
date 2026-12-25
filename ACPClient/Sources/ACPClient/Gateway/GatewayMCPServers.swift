@@ -22,13 +22,35 @@ public struct GatewayMCPServer: Codable, Equatable, Hashable, Sendable, Identifi
     /// query or credentials, so this can hold more than the host. The phone shows only ``host``.
     public let url: String?
     public let defaultEnabled: Bool
+    /// `srt` (sandboxed) or `none` (runs on the Mac outside the sandbox, D-147). Nil from an older gateway.
+    public let sandbox: String?
+    /// The names of the header and environment variables. Never their values.
+    public let headerNames: [String]
+    public let envNames: [String]
+    /// How many arguments a program is started with. Never the arguments.
+    public let argCount: Int
+    /// The hosts a sandboxed server may reach.
+    public let allowedDomains: [String]
+    /// Who made the entry: `owner`, or `agent:<name>` (D-165).
+    public let source: String?
+    /// The owner's text on how to sign the server in. Not secret. An edit sends it back, or it would be lost.
+    public let signInHelp: String?
 
-    public init(id: String, name: String, transport: String, url: String? = nil, defaultEnabled: Bool = false) {
+    public init(id: String, name: String, transport: String, url: String? = nil, defaultEnabled: Bool = false,
+                sandbox: String? = nil, headerNames: [String] = [], envNames: [String] = [], argCount: Int = 0,
+                allowedDomains: [String] = [], source: String? = nil, signInHelp: String? = nil) {
         self.id = id
         self.name = name
         self.transport = transport
         self.url = url
         self.defaultEnabled = defaultEnabled
+        self.sandbox = sandbox
+        self.headerNames = headerNames
+        self.envNames = envNames
+        self.argCount = argCount
+        self.allowedDomains = allowedDomains
+        self.source = source
+        self.signInHelp = signInHelp
     }
 
     /// Reads one entry. Only the fields above are read, so a secret the gateway never sends has no field
@@ -40,7 +62,20 @@ public struct GatewayMCPServer: Codable, Equatable, Hashable, Sendable, Identifi
         transport = (try? container.decode(String.self, forKey: .transport)) ?? "unknown"
         url = try? container.decodeIfPresent(String.self, forKey: .url)
         defaultEnabled = (try? container.decode(Bool.self, forKey: .defaultEnabled)) ?? false
+        sandbox = try? container.decodeIfPresent(String.self, forKey: .sandbox)
+        headerNames = (try? container.decodeIfPresent([String].self, forKey: .headerNames)) ?? []
+        envNames = (try? container.decodeIfPresent([String].self, forKey: .envNames)) ?? []
+        argCount = (try? container.decodeIfPresent(Int.self, forKey: .argCount)) ?? 0
+        allowedDomains = (try? container.decodeIfPresent([String].self, forKey: .allowedDomains)) ?? []
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
+        signInHelp = try? container.decodeIfPresent(String.self, forKey: .signInHelp)
     }
+
+    /// True for a server that runs outside the sandbox. Only the Mac can set one up (D-147).
+    public var runsOutsideSandbox: Bool { sandbox == "none" }
+
+    /// True for a tool that came with an imported agent. Its program changes only with a new import (D-165).
+    public var madeByAgent: Bool { source?.hasPrefix("agent:") == true }
 
     /// The host of an http server's URL, for the row. Nil for a stdio server or a URL that does not parse.
     public var host: String? {

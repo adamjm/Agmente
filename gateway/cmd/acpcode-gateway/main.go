@@ -2,6 +2,7 @@
 //
 //	acpcode-gateway --config <file> [--dry-run]
 //	acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]
+//	acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]
 //	acpcode-gateway --config <file> revoke-token <device-id>
 //	acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]   (the gateway's MCP list, D-107)
 //	acpcode-gateway --config <file> mcp-server mapping put <id> < mapping.json | mapping delete <id>   (productivity mappings, D-145)
@@ -34,12 +35,15 @@ import (
 	"acpcode/gateway/internal/store"
 )
 
-const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> mcp-server mapping put <id> | mapping delete <id>\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n"
+const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> mcp-server mapping put <id> | mapping delete <id>\n       acpcode-gateway --config <file> routine put|list\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n       acpcode-gateway --config <file> enrol-device <device-id> < public-key.pem\n       acpcode-gateway --config <file> device-key list | revoke <device-id>\n"
 
 // pidFileName is the running gateway's process id, in the state directory. revoke-token signals it.
 const pidFileName = "gateway.pid"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "pair" {
+		os.Exit(pairCommand(os.Args[2:], os.Stdout, os.Stderr, isTerminal(os.Stdout)))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "new-token" {
 		os.Exit(newToken(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -51,6 +55,18 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "mcp-server" {
 		os.Exit(mcpServerCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "enrol-device" {
+		os.Exit(enrolDeviceCommand(os.Args[2], os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "device-key" {
+		os.Exit(deviceKeyCommand(os.Args[2], os.Args[4:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "routine" {
+		os.Exit(routineCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "harness" {
+		os.Exit(harnessCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "tool-rule" {
 		os.Exit(toolRuleCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
@@ -271,12 +287,11 @@ func newToken(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "--scope must be full, intent or connector (got %q)\n", scope)
 		return 2
 	}
-	raw := make([]byte, 32) // 256 bits
-	if _, err := rand.Read(raw); err != nil {
+	token, err := newTokenValue()
+	if err != nil {
 		fmt.Fprintf(stderr, "cannot read random bytes: %v\n", err)
 		return 1
 	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
 	entry, _ := json.Marshal(struct {
 		ID       string `json:"id"`
 		Identity string `json:"identity"`
@@ -287,6 +302,15 @@ func newToken(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "token: %s\n", token)
 	fmt.Fprintf(stdout, "config entry: %s\n", entry)
 	return 0
+}
+
+// newTokenValue returns a new bearer token: 256 random bits, base64url without padding.
+func newTokenValue() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // revokeTokenCommand adds a token id to the revoked-token list in the state directory, then signals
@@ -355,6 +379,7 @@ func runningGateway(stateDir string) (int, bool) {
 type runnerLine struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
+	Kind           string   `json:"kind"` // the runner's own block kind (D-167)
 	Command        string   `json:"command"`
 	EnvPassthrough []string `json:"envPassthrough"`
 	Image          string   `json:"image,omitempty"`
@@ -363,7 +388,7 @@ type runnerLine struct {
 func runnerLines(rs []config.AgentRunner) []runnerLine {
 	out := []runnerLine{}
 	for _, r := range rs {
-		out = append(out, runnerLine{ID: r.ID, Name: r.Name, Command: strings.Join(r.Command, " "), EnvPassthrough: append([]string{}, r.EnvPassthrough...), Image: r.Image})
+		out = append(out, runnerLine{ID: r.ID, Name: r.Name, Kind: r.Runner.Kind, Command: strings.Join(r.Command, " "), EnvPassthrough: append([]string{}, r.EnvPassthrough...), Image: r.Image})
 	}
 	return out
 }

@@ -8,7 +8,7 @@ import (
 
 // A tool the owner reviewed as it is now: the reviewed hash equals the schema hash.
 func reviewedTool(name, class, rule string) store.Tool {
-	return store.Tool{Name: name, Class: class, Rule: rule, SchemaHash: "h-" + name, ReviewedHash: "h-" + name}
+	return store.Tool{Name: name, Class: class, Rule: rule, SchemaHash: "h-" + name, ReviewedHash: "h-" + name, Reversible: true}
 }
 
 func TestCountRulesUsesEffectiveRule(t *testing.T) {
@@ -40,7 +40,7 @@ func TestToReviewCountsNewAndChangedTools(t *testing.T) {
 
 func TestBuildRuleChangesRefusals(t *testing.T) {
 	tools := map[string]store.Tool{
-		"read_mail": {Name: "read_mail", Class: "read", SchemaHash: "h1"},
+		"read_mail": {Name: "read_mail", Class: "read", SchemaHash: "h1", Reversible: true},
 		"send_mail": {Name: "send_mail", Class: "send", SchemaHash: "h2"},
 	}
 	cases := []struct {
@@ -77,7 +77,7 @@ func TestBuildRuleChangesRefusals(t *testing.T) {
 
 func TestBuildRuleChangesRequiresTheHashTheOwnerSaw(t *testing.T) {
 	tools := map[string]store.Tool{
-		"read_mail": {Name: "read_mail", Class: "read", SchemaHash: "h1"},
+		"read_mail": {Name: "read_mail", Class: "read", SchemaHash: "h1", Reversible: true},
 		"send_mail": {Name: "send_mail", Class: "send", SchemaHash: "h2"},
 	}
 	changes, rerr := buildRuleChanges(tools, []ruleInput{
@@ -98,6 +98,22 @@ func TestBuildRuleChangesRequiresTheHashTheOwnerSaw(t *testing.T) {
 	}
 }
 
+func TestBuildRuleChangesReversible(t *testing.T) {
+	tools := map[string]store.Tool{
+		"new":  {Name: "new", Class: "change", SchemaHash: "h1"},
+		"read": {Name: "read", Class: "read", SchemaHash: "h1", ReviewedHash: "h1", Reversible: true},
+	}
+	yes := true
+	_, rerr := buildRuleChanges(tools, []ruleInput{{Name: "new", Rule: "off", Reversible: &yes}})
+	if rerr == nil || rerr.Data.(map[string]string)["reason"] != "review_required" {
+		t.Errorf("reversible on for an unreviewed tool: %+v", rerr)
+	}
+	_, rerr = buildRuleChanges(tools, []ruleInput{{Name: "read", Rule: "runs", Class: "change", ReviewedHash: "h1", hasReviewed: true}})
+	if rerr == nil || rerr.Data.(map[string]string)["reason"] != "irreversible_runs" {
+		t.Errorf("a class change keeps the flag: %+v", rerr)
+	}
+}
+
 func TestBuildRuleChangesRejectsEmptyName(t *testing.T) {
 	if _, rerr := buildRuleChanges(map[string]store.Tool{}, []ruleInput{{Name: "", Rule: "off"}}); rerr == nil || rerr.Code != rpcInvalidParams {
 		t.Fatalf("empty tool name: %+v", rerr)
@@ -105,7 +121,7 @@ func TestBuildRuleChangesRejectsEmptyName(t *testing.T) {
 }
 
 func TestNoRuleIsSavedForAnUnseenDefinition(t *testing.T) {
-	tools := map[string]store.Tool{"read_mail": {Name: "read_mail", Class: "read", SchemaHash: "h2", ReviewedHash: "h1"}}
+	tools := map[string]store.Tool{"read_mail": {Name: "read_mail", Class: "read", SchemaHash: "h2", ReviewedHash: "h1", Reversible: true}}
 	for _, rule := range []string{"runs", "asks"} {
 		_, rerr := buildRuleChanges(tools, []ruleInput{{Name: "read_mail", Rule: rule}})
 		if rerr == nil || rerr.Data.(map[string]string)["reason"] != "review_required" {

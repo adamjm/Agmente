@@ -211,12 +211,10 @@ struct TasksView: View {
 
     private func proposalRow(_ proposal: ProdProposal) -> some View {
         VStack(alignment: .leading, spacing: ForkSpacing.s4) {
-            ProdPill(text: "Needs approval", glyph: "exclamationmark.circle", tone: .approval)
+            ForkBadge(text: "Needs approval", glyph: "exclamationmark.circle", tone: .approval)
             Text(verbatim: proposal.title)
                 .font(ForkType.rowTitle)
-            Text(verbatim: proposal.summary)
-                .font(ForkType.rowMeta)
-                .foregroundStyle(ForkColor.textSecondary)
+            ProposalPreviewLines(proposal: proposal)
         }
         .accessibilityElement(children: .combine)
     }

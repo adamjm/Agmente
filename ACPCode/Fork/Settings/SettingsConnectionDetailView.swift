@@ -1,4 +1,5 @@
 import SwiftUI
+import ACPClient
 
 /// One connection in Settings: use it, edit it, delete it, and read its facts.
 /// It never shows a token, a passphrase or a key. A client certificate appears only as stored or not.
@@ -106,6 +107,25 @@ struct SettingsConnectionDetailView: View {
                         showsDivider: true
                     )
                     SettingsRow(icon: "cpu", title: "Agent", value: facts.agent ?? "Not known until connected")
+                }
+            }
+
+            // Each runner of the gateway and how far it is cut off from the computer (D-167).
+            let runners = model.gatewayInfos[serverId]?.runners ?? []
+            if !runners.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsSectionLabel("Agents")
+                    SettingsCard {
+                        ForEach(Array(runners.enumerated()), id: \.offset) { index, runner in
+                            SettingsRow(
+                                icon: "shield",
+                                title: runner.name,
+                                value: GatewayIsolationLevel(wire: runner.isolation)?.label ?? "Not stated",
+                                showsDivider: index < runners.count - 1
+                            )
+                        }
+                    }
+                    ProjectIsolationNote(runners: runners)
                 }
             }
         }

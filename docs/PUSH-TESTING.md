@@ -95,7 +95,7 @@ An approval says what is being approved, and the iPhone alert is shown on a pair
 
 ### E.4 Productivity pushes (D-149)
 
-Two events carry no session id and no content. `actions_waiting` ("N actions need approval") opens Approvals. `run_failed` ("Routine didn't run") opens Routines. A tap only navigates. After a cold launch the app waits for the gateway to answer, up to 30 s. Not tested on a device.
+Three events carry no session id and no content. `actions_waiting` ("N actions need approval") opens Approvals. `run_failed` ("Routine didn't run") and `run_missed` ("A routine missed its time") open Routines. A tap only navigates. After a cold launch the app waits for the gateway to answer, up to 30 s. Not tested on a device.
 
 ## Part F. Things that fail quietly
 

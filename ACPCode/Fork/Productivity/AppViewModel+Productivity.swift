@@ -13,7 +13,7 @@ extension AppViewModel {
     /// Approvals made from these screens are refused once the app moves to another connection.
     @MainActor
     func productivityService() -> GatewayProductivityService? {
-        guard selectedGatewayHasProductivity,
+        guard selectedGatewayHasProductivity, selectedGatewayIsLive,
               let serverId = selectedServerId,
               let server = selectedServerViewModel,
               let acp = server.currentACPService else { return nil }
@@ -48,7 +48,8 @@ extension AppViewModel {
     @MainActor
     func agendaScreens() -> (service: any ProductivityService, key: String)? {
         guard selectedGatewayHasProductivity, let serverId = selectedServerId else { return nil }
-        let connection = connectionState == .connected ? selectedServerViewModel?.currentACPService : nil
+        let isUp = connectionState == .connected && selectedGatewayIsLive
+        let connection = isUp ? selectedServerViewModel?.currentACPService : nil
         let key = Self.agendaKey(serverId: serverId, connection: connection)
         if connection != nil, let live = productivityService() { return (live, key) }
         return (OfflineProductivityService(scope: serverId.uuidString), key)

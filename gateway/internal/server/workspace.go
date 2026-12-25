@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/config"
+	"acpcode/gateway/internal/harness"
 	"acpcode/gateway/internal/jsonv"
 	"acpcode/gateway/internal/store"
 )
@@ -145,14 +147,15 @@ func (s *Server) projectIsWorkspace(ctx context.Context, projectID string) (bool
 	return p != nil && p.Kind == store.KindProductivity, nil
 }
 
-// workspaceRunnerAllowed reports whether a runner may run in the workspace: only the two configured
-// omp runners, and only when the block is on and the shared runner is srt (D-138).
+// workspaceRunnerAllowed reports whether a runner may run in the workspace: the configured omp
+// runners and the productivity.runners list (D-164), each under srt with local binding. The block
+// must be on (D-138). Whether its harness is proved is checked separately (harness_gate.go).
 func (s *Server) workspaceRunnerAllowed(runner string) bool {
 	pc := s.cfg.Productivity
-	if pc == nil || s.cfg.Runner.Kind != "srt" {
+	if pc == nil || runner == "" || s.cfg.RunnerOf(runner).Kind != "srt" || !s.cfg.RunnerOf(runner).AllowLocalBinding {
 		return false
 	}
-	return runner != "" && (runner == pc.Runner || runner == pc.ShellRunner)
+	return runner == pc.Runner || runner == pc.ShellRunner || slices.Contains(pc.Runners, runner)
 }
 
 // workspaceStartRefusal is the refusal for starting an agent of a workspace project with a runner. It
@@ -171,9 +174,10 @@ func (s *Server) workspaceStartRefusal(ctx context.Context, projectID, runner st
 	}
 	if !s.workspaceRunnerAllowed(runner) {
 		s.audit.Log("workspace_refused", audit.Fields{Project: projectID, Reason: "runner"})
-		return invalidParams("the productivity workspace runs only its omp runners")
+		return invalidParams("the productivity workspace runs only its configured runners")
 	}
-	return nil
+	harness.Refresh() // a start never trusts a cached look at the harness package
+	return s.workspaceHarnessRefusal(ctx, projectID, runner)
 }
 
 // workspaceGate refuses a request for the workspace before it reaches an agent, the phone's own rules
@@ -196,7 +200,15 @@ func (s *Server) workspaceGate(ctx context.Context, who audit.Who, a *projectAge
 		return refuse("scope", forbidden(method))
 	}
 	if !s.workspaceRunnerAllowed(a.runnerName()) {
-		return refuse("runner", invalidParams("the productivity workspace runs only its omp runners"))
+		return refuse("runner", invalidParams("the productivity workspace runs only its configured runners"))
+	}
+	// Claude Code takes its options with each session request, so only the methods the gateway sets
+	// them on, or that need none, reach it (FR-103).
+	if s.harnessOfRunner(a.runnerName()) == harness.Claude && !workspaceMethods[method] {
+		return refuse("method", forbidden(method))
+	}
+	if rerr := s.workspaceHarnessRefusal(ctx, a.id, a.runnerName()); rerr != nil {
+		return refuse(reasonHarnessNotProved, rerr)
 	}
 	// Phone MCP entries are refused until the gateway proxy is the only server (FR-53). An empty list
 	// is no entry, so it passes.
@@ -209,6 +221,7 @@ func (s *Server) workspaceGate(ctx context.Context, who audit.Who, a *projectAge
 	if v := metaAutoApprove(params); !v.IsNull() {
 		return refuse("auto_approve", forbidden(method))
 	}
+	stripHarnessParams(params) // the phone's _meta never configures the harness
 	return nil
 }
 

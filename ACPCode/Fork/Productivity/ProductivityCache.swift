@@ -120,11 +120,19 @@ final class ProductivityCache {
     /// Deletes a removed server's files. `SessionStorage.deleteServer` calls this.
     static func forgetServer(_ id: UUID, directory: URL = defaultDirectory()) {
         ProductivityCache(directory: directory).delete(serverId: id.uuidString)
+        GatewayInfoCache.forgetServer(id, directory: directory)
     }
 
     /// The queue file of the server a screen was made for, or nil when the name is not usable.
     static func defaultQueueURL(serverId: String) -> URL? {
         try? ProductivityCache(directory: defaultDirectory()).queueURL(serverId: serverId)
+    }
+
+    /// Removes only the copy of answers, for a server that now points somewhere else. Later saves work, and
+    /// tasks still waiting to be sent are kept.
+    func removeCopy(serverId: String) {
+        guard let url = try? fileURL(serverId: serverId) else { return }
+        try? fileManager.removeItem(at: url)
     }
 
     /// Removes the copy and the pending tasks of a server.
@@ -206,9 +214,11 @@ private struct TaskRecord: Codable {
     var section: String
     var flags: [String]
     var assistantNote: NoteRecord?
+    var missingPreparation: NoteRecord?
 
     init(_ task: ProdTask) {
         assistantNote = task.assistantNote.map(NoteRecord.init)
+        missingPreparation = task.missingPreparation.map(NoteRecord.init)
         id = task.id
         title = task.title
         note = task.note
@@ -222,7 +232,8 @@ private struct TaskRecord: Codable {
     var model: ProdTask {
         ProdTask(id: id, title: title, note: note, due: due, origin: origin, doneAt: doneAt,
                  section: ProdTask.Section(rawValue: section) ?? .later,
-                 flags: flags.compactMap(ProdFlag.init(rawValue:)), assistantNote: assistantNote?.model)
+                 flags: flags.compactMap(ProdFlag.init(rawValue:)), assistantNote: assistantNote?.model,
+                 missingPreparation: missingPreparation?.model)
     }
 }
 
@@ -251,9 +262,11 @@ private struct EventRecord: Codable {
     var isTentative: Bool
     var proposalId: String?
     var assistantNote: NoteRecord?
+    var missingPreparation: NoteRecord?
 
     init(_ event: ProdEvent) {
         assistantNote = event.assistantNote.map(NoteRecord.init)
+        missingPreparation = event.missingPreparation.map(NoteRecord.init)
         id = event.id
         title = event.title
         start = event.start
@@ -269,7 +282,8 @@ private struct EventRecord: Codable {
     var model: ProdEvent {
         ProdEvent(id: id, title: title, start: start, end: end, detail: detail, people: people,
                   isAllDay: isAllDay, flags: flags.compactMap(ProdFlag.init(rawValue:)),
-                  isTentative: isTentative, proposalId: proposalId, assistantNote: assistantNote?.model)
+                  isTentative: isTentative, proposalId: proposalId, assistantNote: assistantNote?.model,
+                 missingPreparation: missingPreparation?.model)
     }
 }
 

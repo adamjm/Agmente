@@ -104,4 +104,19 @@ final class ProductivityAssistantNoteTests: XCTestCase {
         XCTAssertEqual(loaded.today?.events.first?.assistantNote?.created,
                        event.assistantNote?.created)
     }
+
+    func testOfflineCopyKeepsTheMissingPreparationNotes() throws {
+        let cache = ProductivityCache(directory: directory)
+        let missing = ProdAssistantNote(text: "Needs a call time", created: nil)
+        let task = ProdTask(id: "t1", title: "Vendor call", flags: [.missingPreparation], missingPreparation: missing)
+        let event = ProdEvent(id: "e1", title: "Vendor call", start: Date(), end: Date(), detail: "", missingPreparation: missing)
+        let content = ProductivityCacheContent(savedAt: Date(), lastAnswered: Date(),
+                                               upcoming: [ProdDay(date: Date(), events: [event], due: [task], routines: [])],
+                                               tasks: [task])
+        try cache.save(content, serverId: serverId)
+
+        let loaded = try XCTUnwrap(cache.load(serverId: serverId))
+        XCTAssertEqual(loaded.tasks.first?.missingPreparation, missing)
+        XCTAssertEqual(loaded.upcoming.first?.events.first?.missingPreparation, missing)
+    }
 }

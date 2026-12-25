@@ -24,14 +24,15 @@ extension GatewayProductivityService {
                 id: routine.id,
                 currentVersion: routine.version,
                 name: routine.name,
-                schedule: GatewayRoutineSchedule(days: routine.days.sorted(), times: routine.times),
+                schedule: routine.scheduleToSave,
                 serverIds: routine.serverIds,
                 narrow: GatewayRoutineMapping.wireNarrow(routine.narrow),
                 limits: GatewayRoutineLimits(
                     expiryHours: routine.expiryHours,
                     runMinutes: routine.runMinutes,
                     maxActions: routine.maxActions
-                )
+                ),
+                runner: routine.runner
             )
         }
         return GatewayRoutineMapping.prodRoutine(saved)
@@ -169,7 +170,8 @@ extension GatewayProductivityService {
                 skill: skill
             ))
         }
-        return ProdRoutineFiles(versions: versions)
+        let skills = detail.skills.map { ProdRoutineFiles.Skill(name: $0.name, content: $0.content) }
+        return ProdRoutineFiles(versions: versions, skills: skills)
     }
 
     /// Saves both file texts as the next version. The gateway pauses the routine, and the caller shows that.

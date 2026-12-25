@@ -87,7 +87,7 @@ func reviewed(t *testing.T, tool mcpclient.Tool, class toolrules.Class, rule too
 	if err != nil {
 		t.Fatal(err)
 	}
-	return toolrules.Tool{Class: class, Rule: rule, ReviewedHash: h}
+	return toolrules.Tool{Class: class, Rule: rule, ReviewedHash: h, Reversible: true}
 }
 
 type harness struct {
@@ -204,7 +204,7 @@ func setup(t *testing.T) (*harness, *fakeUp, *fakeCat, string) {
 	cat.set("m1", "send_mail", reviewed(t, send, toolrules.ClassSend, toolrules.RuleRuns))
 	cat.set("m1", "list_off", reviewed(t, off, toolrules.ClassRead, toolrules.RuleOff))
 	// The owner reviewed an older schema for list_drift.
-	cat.set("m1", "list_drift", toolrules.Tool{Class: toolrules.ClassRead, Rule: toolrules.RuleRuns, ReviewedHash: "0000"})
+	cat.set("m1", "list_drift", toolrules.Tool{Class: toolrules.ClassRead, Rule: toolrules.RuleRuns, ReviewedHash: "0000", Reversible: true})
 	h := newHarness(t, cat, 0)
 	token := h.p.Mint("s1", []Server{{ID: "m1", Name: "mail", Upstream: up}})
 	return h, up, cat, token

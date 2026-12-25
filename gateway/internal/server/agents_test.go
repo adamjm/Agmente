@@ -123,6 +123,9 @@ func newAgentsRig(t *testing.T, maxAgents int) *agentsRig {
 	s := New(cfg, audit.New(&syncBuffer{}), db)
 	fake := &fakeRunner{log: filepath.Join(dir, "agent.log")}
 	s.runner = fake
+	for id := range s.runners { // every runner id gets the fake (one implementation per id, D-167)
+		s.runners[id] = fake
+	}
 	t.Cleanup(s.Shutdown)
 	return &agentsRig{t: t, s: s, db: db, fake: fake, project: project}
 }

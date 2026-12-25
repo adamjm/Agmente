@@ -45,7 +45,7 @@ enum GatewayDeleteCopy {
     static let title = "Delete session"
     static let question = "Delete this session?"
     static let button = "Delete Session"
-    static let untitled = "New Chat"
+    static let untitled = SessionTitle.untitled
     static let message = "The session and its chat history are removed from the gateway and from this phone, and Bob is asked to delete it too. This cannot be undone."
     static let running = "This session is running. Stop it first, then delete it."
     static let oldGateway = "This gateway cannot delete sessions yet. Update the gateway."

@@ -53,7 +53,7 @@ test('other runners, phone MCP entries and auto-approve are refused; no request 
     const sent = h.calls().filter((c) => c.method === 'session/new').map((c) => c.params.mcpServers);
     assert.equal(sent.length, 1);
     assert.deepEqual(sent[0].map((s) => [s.name, s.type]), [['gw', 'http']]);
-    assert.match(sent[0][0].url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    assert.match(sent[0][0].url, /^http:\/\/localhost:\d+\/mcp$/, "the agent must be given localhost (D-122)");
   } finally {
     await h.stop();
   }

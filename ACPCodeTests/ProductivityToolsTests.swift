@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import ACPClient
 @testable import ACPCode
 
 /// The sample service, with the calls the screens make recorded, and switches to make a save fail or the gateway offline.
@@ -10,6 +11,8 @@ final class ToolsTestService: ProductivityService {
     var saveError: ProductivityError?
     /// Makes every Notes tool Runs in what `servers()` returns, to check that unreviewed tools still show Off.
     var forceRunsOnNotes = false
+    /// When set, every tool reports the reversible flag, and the ones named here are reversible.
+    var reportingReversible: Set<String>?
     private(set) var savedCalls: [(serverId: String, tools: [ProdTool])] = []
     private(set) var startCalls: [(serverIds: [String], shell: Bool)] = []
     /// Runs while `servers()` is on its way, as a person's tap would.
@@ -45,6 +48,18 @@ final class ToolsTestService: ProductivityService {
                     var runs = tool
                     runs.rule = .runs
                     return runs
+                }
+                return copy
+            }
+        }
+        if let reporting = reportingReversible {
+            list = list.map { server in
+                var copy = server
+                copy.tools = server.tools.map { tool in
+                    var marked = tool
+                    marked.reportsReversible = true
+                    marked.reversible = reporting.contains(tool.name)
+                    return marked
                 }
                 return copy
             }
@@ -258,6 +273,27 @@ struct ProductivityToolsTests {
         #expect(model.shellOn)
         await model.start(onStart: { _ in })
         #expect(service.startCalls.last?.shell == true)
+    }
+
+    /// Shell commands come only from the switch the person confirmed, never from the agent menu (D-138).
+    @Test func theAgentMenuNeverOffersTheRunnerWithShell() {
+        let model = NewAssistantSessionModel(service: ToolsTestService())
+        model.setRunnerChoices([
+            GatewayRunner(id: "omp-shell", name: "omp with shell", productivity: true),
+            GatewayRunner(id: "omp", name: "omp", productivity: true),
+            GatewayRunner(id: "claude", name: "Claude Code", productivity: true),
+        ])
+        model.setWorkspaceRunners(standard: "omp", shell: "omp-shell")
+        #expect(model.runnerChoices.map(\.id) == ["omp", "claude"])
+        #expect(model.runnerId == "omp")
+
+        model.requestShell(true)
+        model.confirmShell()
+        #expect(model.shellOn)
+        model.chooseRunner("claude")
+        #expect(model.shellOn == false)
+        model.requestShell(true)
+        #expect(model.shellConfirmationPending == false)
     }
 
     @Test func offlineGatewayBlocksStart() async {

@@ -269,8 +269,8 @@ final class ProductivityOfflineTests: XCTestCase {
         let held = [GatewayApproval(approvalId: "a", sessionId: "s", projectId: "work", toolCall: .object([:]),
                                     options: [], since: "")]
 
-        XCTAssertEqual(ProposalInboxView.workspaceApprovals(held, projects: projects).count, 1)
-        XCTAssertTrue(ProposalInboxView.workspaceApprovals(held, projects: projects, offline: true).isEmpty)
+        XCTAssertEqual(ApprovalsInboxView.workspaceApprovals(held, projects: projects).count, 1)
+        XCTAssertTrue(ApprovalsInboxView.workspaceApprovals(held, projects: projects, offline: true).isEmpty)
     }
 
     // MARK: - A sent task is read back

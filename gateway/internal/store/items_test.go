@@ -76,6 +76,7 @@ func TestReplaceItemsAndSources(t *testing.T) {
 // TestMigrateV15: a schema 14 database opens, gains the item tables, and keeps its data.
 func TestMigrateV15(t *testing.T) {
 	s, path := open(t)
+	dropReversible(t, s.db)
 	ctx := context.Background()
 	if _, err := s.db.Exec(`DROP TABLE IF EXISTS run_notes`); err != nil {
 		t.Fatal(err)
@@ -89,6 +90,13 @@ func TestMigrateV15(t *testing.T) {
 	if _, err := s.db.Exec(`DROP TABLE items`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.Exec(`DROP TABLE device_key_nonces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE device_keys`); err != nil {
+		t.Fatal(err)
+	}
+	dropOwnerOff(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 14`); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +108,8 @@ func TestMigrateV15(t *testing.T) {
 	}
 	defer again.Close()
 	var version, n int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
-		t.Fatalf("schema version = %d, %v; want 17", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 24 {
+		t.Fatalf("schema version = %d, %v; want 24", version, err)
 	}
 	for _, name := range []string{"items", "item_sources"} {
 		if err := again.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil || n != 1 {
@@ -110,5 +118,14 @@ func TestMigrateV15(t *testing.T) {
 	}
 	if err := again.ReplaceItems(ctx, itemsSource("0123456789abcdef0123456789abcdef", "event", "2026-12-24T07:00:00Z", true), nil); err != nil {
 		t.Fatalf("the migrated tables must accept a refresh: %v", err)
+	}
+}
+
+// dropReversible takes schema 18's tool_catalog.reversible column off, for a test that rebuilds a
+// database from before it. Without this a rebuilt schema would add the column twice.
+func dropReversible(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if _, err := db.Exec(`ALTER TABLE tool_catalog DROP COLUMN reversible`); err != nil {
+		t.Fatal(err)
 	}
 }

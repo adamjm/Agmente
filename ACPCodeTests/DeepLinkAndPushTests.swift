@@ -174,6 +174,8 @@ final class NotificationTapTests: XCTestCase {
                        .link(DeepLink.productivity(.approvals).url))
         XCTAssertEqual(NotificationTap.from(userInfo: ["event": "run_failed"]),
                        .link(DeepLink.productivity(.routines).url))
+        XCTAssertEqual(NotificationTap.from(userInfo: ["event": "run_missed"]),
+                       .link(DeepLink.productivity(.routines).url))
         XCTAssertEqual(NotificationTap.from(userInfo: ["event": "turn_ended", "sessionId": "s1"]), .session("s1"))
         XCTAssertNil(NotificationTap.from(userInfo: ["event": "turn_ended"]))
         XCTAssertNil(NotificationTap.from(userInfo: ["sessionId": "a/b"]))
@@ -184,13 +186,6 @@ final class NotificationTapTests: XCTestCase {
         inbox.deliver(.session("s1"))
         XCTAssertEqual(inbox.take(), .session("s1"))
         XCTAssertNil(inbox.take())
-    }
-
-    func testAnAreaSwitchKeepsAPageALinkOpened() {
-        XCTAssertFalse(AreaRules.clearsMainArea(switchingTo: .productivity, showing: .approvals))
-        XCTAssertTrue(AreaRules.clearsMainArea(switchingTo: .productivity, showing: nil))
-        XCTAssertTrue(AreaRules.clearsMainArea(switchingTo: .code, showing: .routines))
-        XCTAssertFalse(AreaRules.clearsMainArea(switchingTo: .code, showing: nil))
     }
 }
 

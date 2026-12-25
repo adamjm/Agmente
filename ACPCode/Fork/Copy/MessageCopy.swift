@@ -49,7 +49,7 @@ final class MessageCopyController: NSObject, UIContextMenuInteractionDelegate {
     private let textProvider: (() -> String?)?
     private let pasteboard: MessagePasteboard
     private let feedback: () -> Void
-    private weak var accessibilityView: UIView?
+    private weak var accessibilityView: NSObject?
 
     init(
         pasteboard: MessagePasteboard = UIPasteboard.general,
@@ -74,7 +74,7 @@ final class MessageCopyController: NSObject, UIContextMenuInteractionDelegate {
     }
 
     /// Exposes "Copy message" to VoiceOver on `view`. Call once per row, in init.
-    func attachAccessibility(to view: UIView) {
+    func attachAccessibility(to view: NSObject) {
         accessibilityView = view
         refreshAccessibility()
     }

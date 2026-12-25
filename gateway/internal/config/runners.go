@@ -26,6 +26,10 @@ type AgentRunner struct {
 	// resolved at load: the runner's own list when it has one, else the shared runner block's (D-126).
 	AllowedDomains []string
 	AllowRead      []string
+	// Runner is the block this runner runs under (D-167): its own "runner" object merged with the
+	// shared block when the kind is the same, else the shared block itself. Its kind sets the
+	// isolation the app shows.
+	Runner Runner
 }
 
 // agentIDPattern is the rule for a runner id. It goes in URLs-free protocol fields and in container
@@ -52,6 +56,8 @@ type agentSpec struct {
 	imageRaw *jsonv.Value
 	// hasDomains and hasRead say the runner set its own srt lists; otherwise it takes the shared ones.
 	hasDomains, hasRead bool
+	// runnerRaw is the runner's own "runner" object (D-167), nil when it has none.
+	runnerRaw *jsonv.Value
 }
 
 // agentParse is the agent part of the config: the runners in config order, the default id, and
@@ -139,6 +145,13 @@ func parseAgents(raw *jsonv.Value, add func(string, ...any)) agentParse {
 		if av := entry.Get("allowRead"); !av.IsNull() {
 			sp.hasRead = true
 			sp.AllowRead = parseSRTAllowRead(av, what, add)
+		}
+		if rv := entry.Get("runner"); !rv.IsNull() {
+			if rv.Kind != jsonv.Object {
+				add("%s.runner must be an object", what)
+			} else {
+				sp.runnerRaw = rv
+			}
 		}
 		out.specs = append(out.specs, sp)
 	}

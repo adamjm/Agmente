@@ -60,6 +60,17 @@ enum ForkColor {
         }
     }
 
+    static func named(_ colour: ForkNamedColour) -> Color {
+        Color(uiColor: uiColor(named: colour))
+    }
+
+    /// UIKit colour for a named (non-status) token, resolved per trait collection.
+    static func uiColor(named colour: ForkNamedColour) -> UIColor {
+        UIColor { traits in
+            rgbColor(ForkNamedColour.hex(colour, appearance(for: traits)), alpha: 1)
+        }
+    }
+
     static func appearance(for traits: UITraitCollection) -> ForkAppearance {
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high

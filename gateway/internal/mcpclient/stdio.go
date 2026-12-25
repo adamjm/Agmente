@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strconv"
 	"sync"
@@ -47,6 +48,12 @@ func (s *stdioTransport) start(ctx context.Context) error {
 		s.isDead = true
 		if p.Kill != nil {
 			p.Kill() // a process that started but cannot be used must not be left running
+		}
+		// A refusal the owner must see (a tool whose code changed) keeps its reason; any other start
+		// failure stays the fixed transport error.
+		var refused *Error
+		if errors.As(err, &refused) && refused.Kind == KindToolChanged {
+			return refused
 		}
 		return ErrTransport
 	}

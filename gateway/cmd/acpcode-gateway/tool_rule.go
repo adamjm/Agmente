@@ -1,7 +1,7 @@
 package main
 
 // `acpcode-gateway --config <file> tool-rule list [server-id]` and `tool-rule set <server-id> <tool>
-// --rule runs|asks|off [--class read|change|send] [--reviewed <schema-hash>]` (FR-55, FR-57, D-140).
+// --rule runs|asks|off [--class read|change|send] [--reversible yes|no] [--reviewed <schema-hash>]` (FR-55, FR-57, D-140).
 // The Mac admin sets each tool's rule here. A new or changed tool is Off until a rule other than off
 // is set with the schema hash the admin reviewed: the hash shown by `list`. The store does not mark a
 // tool reviewed when a rule is set, so this command requires the hash to be given (the store refuses
@@ -24,7 +24,7 @@ import (
 )
 
 const toolRuleUsage = "Usage: acpcode-gateway --config <file> tool-rule list [server-id]\n" +
-	"       acpcode-gateway --config <file> tool-rule set <server-id> <tool> --rule runs|asks|off [--class read|change|send] [--reviewed <schema-hash>]\n"
+	"       acpcode-gateway --config <file> tool-rule set <server-id> <tool> --rule runs|asks|off [--class read|change|send] [--reversible yes|no] [--reviewed <schema-hash>]\n"
 
 func toolRuleCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tool-rule", flag.ContinueOnError)
@@ -106,7 +106,7 @@ func listRules(cfg *config.Config, lib *mcpservers.Library, only string, stdout,
 			} else if t.ReviewedHash != "" {
 				reviewed = "changed since review"
 			}
-			fmt.Fprintf(stdout, "  %q class=%s rule=%s %s schema=%s\n", t.Name, t.Class, t.Rule, reviewed, t.SchemaHash)
+			fmt.Fprintf(stdout, "  %q class=%s rule=%s reversible=%t %s schema=%s\n", t.Name, t.Class, t.Rule, t.Reversible, reviewed, t.SchemaHash)
 		}
 	}
 	return 0
@@ -119,6 +119,7 @@ func setRule(cfg *config.Config, lib *mcpservers.Library, serverID, tool string,
 	fs.SetOutput(io.Discard)
 	rule := fs.String("rule", "", "runs, asks or off")
 	class := fs.String("class", "", "read, change or send (optional)")
+	reversible := fs.String("reversible", "", "yes or no: whether the owner can undo a call to this tool (optional; a tool is no until set)")
 	reviewed := fs.String("reviewed", "", "the tool's schema hash, as shown by tool-rule list")
 	if err := fs.Parse(flags); err != nil || fs.NArg() != 0 {
 		fmt.Fprint(stderr, toolRuleUsage)
@@ -159,14 +160,30 @@ func setRule(cfg *config.Config, lib *mcpservers.Library, serverID, tool string,
 		fmt.Fprintln(stderr, "cannot read the tool rules")
 		return 1
 	}
+	if *rule == store.RuleRuns && *reversible == "no" {
+		fmt.Fprintln(stderr, "a tool that cannot be undone cannot be set to runs")
+		return 2
+	}
 	change := store.RuleChange{Name: tool, Rule: *rule, ReviewedHash: strings.TrimSpace(*reviewed), Class: *class}
+	switch *reversible {
+	case "yes":
+		yes := true
+		change.Reversible = &yes
+	case "no":
+		no := false
+		change.Reversible = &no
+	case "":
+	default:
+		fmt.Fprintln(stderr, "--reversible must be yes or no")
+		return 2
+	}
 	next, err := st.SetToolRules(ctx, serverID, rev, []store.RuleChange{change}, time.Now().UTC().Format(time.RFC3339), "cli")
 	if err != nil {
 		fmt.Fprintln(stderr, ruleError(err))
 		return 1
 	}
 	// Names and settings only.
-	audit.New(stderr).Log("tool_rule_set", audit.Fields{Reason: fmt.Sprintf("id=%s tool=%q rule=%s class=%q revision=%d", serverID, tool, *rule, *class, next)})
+	audit.New(stderr).Log("tool_rule_set", audit.Fields{Reason: fmt.Sprintf("id=%s tool=%q rule=%s class=%q reversible=%q revision=%d", serverID, tool, *rule, *class, *reversible, next)})
 	fmt.Fprintf(stdout, "%q rule=%s (revision %d)\n", tool, *rule, next)
 	return 0
 }

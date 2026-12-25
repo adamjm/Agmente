@@ -164,7 +164,8 @@ func (f *agendaFixture) serve(id string, tools []mcpclient.Tool, rules map[strin
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		ch := store.RuleChange{Name: in.Name, Rule: rc[0], Class: rc[1], ReviewedHash: in.SchemaHash}
+		reversible := true
+		ch := store.RuleChange{Name: in.Name, Rule: rc[0], Class: rc[1], ReviewedHash: in.SchemaHash, Reversible: &reversible}
 		if _, err := f.st.SetToolRules(ctx, id, rev, []store.RuleChange{ch}, at, "test"); err != nil {
 			f.t.Fatal(err)
 		}

@@ -10,6 +10,7 @@ struct ProductivityUpcomingTests {
     private let calendar = Calendar.current
 
     private func loadedModel() async -> UpcomingModel {
+        ProdFormat.adopt(.current) // another test may have left a gateway zone, where "tomorrow" is another day
         let model = UpcomingModel(service: SampleProductivityService(now: Date()))
         await model.load()
         return model

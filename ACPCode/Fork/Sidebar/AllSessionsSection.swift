@@ -35,7 +35,6 @@ struct AllSessionsSection: View {
                 }
             }
         }
-        .accessibilityIdentifier("allSessionsSection")
     }
 }
 
@@ -56,10 +55,7 @@ private struct AllSessionRowLabel: View {
                     .truncationMode(.tail)
                 HStack(spacing: 6) {
                     // The connection's colour, so the session can be matched to its connection (D-113).
-                    Circle()
-                        .fill(ServerColour.color(index: row.colourIndex))
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
+                    ServerIconTile(colour: ServerColour.color(index: row.colourIndex), size: 14)
                     Text(row.connectionName)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -70,10 +66,8 @@ private struct AllSessionRowLabel: View {
 
             Spacer(minLength: 8)
 
-            // Green while the session's connection is open, grey when it is not.
-            Circle()
-                .fill(row.isConnected ? ServerColour.connectedDot : ServerColour.offlineDot)
-                .frame(width: 9, height: 9)
+            // Connection status only: green while the session's connection is open, grey when it is not.
+            ConnectionDot(state: row.isConnected ? .connected : .offline)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, SidebarStyle.rowHorizontalPadding)

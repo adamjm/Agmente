@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is stored in PRAGMA user_version.
-const SchemaVersion = 17
+const SchemaVersion = 24
 
 var schemaV1 = []string{
 	`CREATE TABLE projects (
@@ -123,6 +123,42 @@ var schemaV11 = []string{
 // this version reads as inherit.
 var schemaV12 = []string{
 	`ALTER TABLE sessions ADD COLUMN auto_approve INTEGER`,
+}
+
+// schemaV18 adds the owner's reversible flag to each tool (FR-83, T-109, D-160). A tool is not
+// reversible until the owner says so, so an existing change or send tool that was Runs becomes Asks.
+// Read tools reviewed as they are now are reversible: they change nothing, so a working read-only
+// setup keeps its Runs.
+var schemaV18 = []string{
+	`ALTER TABLE tool_catalog ADD COLUMN reversible INTEGER NOT NULL DEFAULT 0`,
+	`UPDATE tool_catalog SET reversible = 1 WHERE class = 'read' AND reviewed_hash = schema_hash`,
+	`UPDATE tool_catalog SET rule = 'asks' WHERE rule = 'runs' AND reversible = 0`,
+}
+
+// schemaV23 records that the owner set a tool to off (D-168). Until now an off tool with no reviewed
+// hash was either new or set off, and the two could not be told apart. A coding session holds a tool
+// nobody has reviewed and refuses one the owner turned off. Rows that are off and carry a reviewed hash
+// were set off by the owner, so they are marked; the others stay unmarked and are held, which is the
+// safe side.
+var schemaV23 = []string{
+	`ALTER TABLE tool_catalog ADD COLUMN owner_off INTEGER NOT NULL DEFAULT 0`,
+	`UPDATE tool_catalog SET owner_off = 1 WHERE rule = 'off' AND reviewed_hash IS NOT NULL`,
+}
+
+// schemaV22 adds two partial indexes on the event log (docs/design/goals-build-plan.md, phase 23).
+// The sessions index counts a session's turn_ended events for each row, and the tail subscribe
+// finds turn_started events; without these, both read every event of the session. Each index holds
+// only its own kind, so it is small. CREATE INDEX reads the table once: on a log of 500,000 events
+// this is a few seconds, inside the migration's transaction (T-120 measures it).
+var schemaV22 = []string{
+	`CREATE INDEX IF NOT EXISTS events_turn_ended ON events(session_id, seq) WHERE kind = 'turn_ended'`,
+	`CREATE INDEX IF NOT EXISTS events_turn_started ON events(session_id, seq) WHERE kind = 'turn_started'`,
+}
+
+// schemaV21 records the sessions whose writes are always held for the owner (_acpcode/productivity/plan):
+// the mark must outlive an idle stop and a restart, or a reload would give the session its Runs tools.
+var schemaV21 = []string{
+	`CREATE TABLE IF NOT EXISTS ask_sessions (session_id TEXT PRIMARY KEY) WITHOUT ROWID`,
 }
 
 // schemaV13 adds the productivity area's storage (docs/design/productivity-area-plan.md, 4.1 and
@@ -316,7 +352,7 @@ func (s *Store) migrate() error {
 	steps := []struct {
 		version int
 		stmts   []string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}}
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}, {18, schemaV18}, {19, schemaV19}, {20, schemaV20}, {21, schemaV21}, {22, schemaV22}, {23, schemaV23}, {24, schemaV24}}
 	for _, step := range steps {
 		if version >= step.version {
 			continue
@@ -726,6 +762,7 @@ func deleteSessionRows(ctx context.Context, tx *sql.Tx, sessionID string) error 
 		`DELETE FROM snapshots WHERE session_id = ?`,
 		`DELETE FROM session_usage WHERE session_id = ?`,
 		`DELETE FROM session_mcp WHERE session_id = ?`,
+		`DELETE FROM ask_sessions WHERE session_id = ?`,
 		`DELETE FROM sessions WHERE session_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, sessionID); err != nil {
@@ -1005,6 +1042,36 @@ func (s *Store) PushTokens(ctx context.Context, identity string) ([]PushToken, e
 			return nil, err
 		}
 		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// SessionActivity is one recorded session with the time of its last use: the later of its record
+// and its last event (the same rule as the sessions index). Used by the event retention sweep.
+type SessionActivity struct {
+	SessionID string
+	ProjectID string
+	Kind      string // the project's kind, "" for a code project
+	Activity  string // RFC 3339, "" when unknown
+}
+
+// SessionActivities lists every recorded session with its last activity and project kind.
+func (s *Store) SessionActivities(ctx context.Context) ([]SessionActivity, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.session_id, s.project_id, COALESCE(p.kind, ''),
+		       MAX(s.last_activity, COALESCE((SELECT ts FROM events e WHERE e.session_id = s.session_id ORDER BY seq DESC LIMIT 1), ''))
+		FROM sessions s LEFT JOIN projects p ON p.id = s.project_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionActivity
+	for rows.Next() {
+		var a SessionActivity
+		if err := rows.Scan(&a.SessionID, &a.ProjectID, &a.Kind, &a.Activity); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
 	}
 	return out, rows.Err()
 }

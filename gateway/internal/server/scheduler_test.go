@@ -309,7 +309,7 @@ func TestRunAsksAreStoredAndNotSentUpstream(t *testing.T) {
 	}}
 	cat := staticCatalogue{tools: map[string]toolrules.Tool{
 		"send_mail": {Name: "send_mail", Class: toolrules.ClassChange, Rule: toolrules.RuleAsks, ReviewedHash: schemaHashOf(t, up.tools[0])},
-		"read_note": {Name: "read_note", Class: toolrules.ClassRead, Rule: toolrules.RuleRuns, ReviewedHash: schemaHashOf(t, up.tools[1])},
+		"read_note": {Name: "read_note", Class: toolrules.ClassRead, Rule: toolrules.RuleRuns, ReviewedHash: schemaHashOf(t, up.tools[1]), Reversible: true},
 	}}
 	p := proxy.New(cat, proxy.Options{Queue: runQueue{s: f.s}})
 	url, err := p.Start("127.0.0.1:0")

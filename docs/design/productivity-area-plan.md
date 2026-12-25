@@ -669,6 +669,8 @@ For a held call (live session) the same view is used with `approvals/answer`, wi
 
 **Purpose.** Choose the area; Code stays as it is.
 
+**Change (D-156, not built):** a tab bar replaces this segment on iPhone and iPad. See `area-tab-bar-plan.md`.
+
 **On it.** Segment "Code / Productivity" at the top; Projects (count), New session, sessions with status pills; a bar "3 waiting in Productivity"; "Tools and settings".
 
 The wireframe shows no server chip and no other connections. Keep them (`ServerTopChip`, D-113 list): the segment goes under the chip. The segment shows only when the selected server lists `productivity`. Code lists exclude projects with `kind: "productivity"` and their sessions.

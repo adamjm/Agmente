@@ -17,8 +17,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -29,6 +31,7 @@ import (
 const (
 	listFile    = "mcp-servers.json"
 	secretsFile = "mcp-secrets.json"
+	lockFile    = "mcp-servers.lock"
 
 	MaxEntries    = 32   // entries in the list
 	maxName       = 64   // bytes
@@ -72,6 +75,12 @@ type Entry struct {
 	SignInHelp string `json:"signInHelp,omitempty"`
 	// Sandbox is "srt" or "none" (D-147). Read it with SandboxMode, never directly.
 	Sandbox string `json:"sandbox,omitempty"`
+	// Source says who made the entry: empty for the owner, "agent:<name>" for an agent's tool (D-165).
+	// Only the gateway sets it; an admin entry cannot.
+	Source string `json:"source,omitempty"`
+	// ToolDir is the read-only folder of an agent's tool (D-165), absolute, under the state folder's
+	// agent-tools. Only the gateway sets it, and the start check reads it.
+	ToolDir string `json:"toolDir,omitempty"`
 }
 
 // SandboxMode returns "none" only for an entry that says exactly "none". Every other value, and an
@@ -111,17 +120,27 @@ type Input struct {
 	AllowedDomains []string `json:"allowedDomains"`
 	SignInHelp     string   `json:"signInHelp"`
 	Sandbox        string   `json:"sandbox"` // "" or "srt" (sandboxed), or "none" (stdio only, D-147)
+
+	// Source and ToolDir are set by the gateway's builder import (D-165) and never read from a request.
+	Source  string `json:"-"`
+	ToolDir string `json:"-"`
 }
 
 // Listed is an entry as a phone may see it: no command, no argument, no header or environment value.
 // A URL that carries a query or credentials is shown as its scheme and host only.
 type Listed struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Transport      string `json:"transport"`
-	URL            string `json:"url,omitempty"`
-	DefaultEnabled bool   `json:"defaultEnabled"`
-	SignInHelp     string `json:"signInHelp,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Transport      string   `json:"transport"`
+	URL            string   `json:"url,omitempty"`
+	DefaultEnabled bool     `json:"defaultEnabled"`
+	SignInHelp     string   `json:"signInHelp,omitempty"`
+	Sandbox        string   `json:"sandbox"`
+	HeaderNames    []string `json:"headerNames,omitempty"`
+	EnvNames       []string `json:"envNames,omitempty"`
+	ArgCount       int      `json:"argCount"`
+	AllowedDomains []string `json:"allowedDomains,omitempty"`
+	Source         string   `json:"source"`
 }
 
 // Full is an entry with its secrets, for the gateway to send to an agent.
@@ -204,9 +223,13 @@ func (l *Library) List() ([]Listed, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Listed, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, Redact(e))
+	full, _, err := l.Resolve(entryIDs(entries))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Listed, 0, len(full))
+	for _, f := range full {
+		out = append(out, Describe(f))
 	}
 	return out, nil
 }
@@ -251,17 +274,106 @@ func (l *Library) Resolve(ids []string) (found []Full, missing []string, err err
 }
 
 // Put adds an entry, or replaces the one with in.ID. It validates the input first, and it refuses a
-// list that would hold more than MaxEntries entries or two entries with one name.
+// list that would hold more than MaxEntries entries or two entries with one name. It holds the list's
+// lock for the change.
 func (l *Library) Put(in Input) (Entry, error) {
-	if err := validate(in); err != nil {
-		return Entry{}, err
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	list, secrets, err := l.read()
+	t, unlock, err := l.Begin()
 	if err != nil {
 		return Entry{}, err
 	}
+	defer unlock()
+	return t.Put(in)
+}
+
+// Delete removes an entry and its secret values. It reports whether the id was in the list.
+func (l *Library) Delete(id string) (bool, error) {
+	t, unlock, err := l.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	return t.Delete(id)
+}
+
+// Begin takes the list for one change. The in-process mutex and an exclusive lock on a file in the
+// state folder are held until the returned function runs, so the gateway and the host command
+// (another process) cannot interleave a read-modify-write. Read the list and write it only through
+// the Txn.
+func (l *Library) Begin() (*Txn, func(), error) {
+	mu.Lock()
+	err := os.MkdirAll(l.dir, 0o700)
+	var f *os.File
+	if err == nil {
+		f, err = os.OpenFile(filepath.Join(l.dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	}
+	if err == nil {
+		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			f.Close()
+		}
+	}
+	if err != nil {
+		mu.Unlock()
+		return nil, nil, errors.New("cannot lock the MCP server list")
+	}
+	var once sync.Once
+	unlock := func() { // safe to call twice: a caller may release early and defer the call
+		once.Do(func() {
+			f.Close() // closing releases the lock
+			mu.Unlock()
+		})
+	}
+	list, secrets, err := l.read()
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return &Txn{l: l, list: list, secrets: secrets}, unlock, nil
+}
+
+// Txn is the list as it was when Begin took it. Its methods do not lock.
+type Txn struct {
+	l       *Library
+	list    listDoc
+	secrets secretsDoc
+}
+
+// List returns a copy of the entries as the transaction began them, and as its own writes changed them.
+func (t *Txn) List() []Entry { return append([]Entry{}, t.list.Servers...) }
+
+// Full returns one entry with its secrets, if the list holds it.
+func (t *Txn) Full(id string) (Full, bool) {
+	for _, e := range t.list.Servers {
+		if e.ID == id {
+			return Full{Entry: e, Secrets: t.secrets.Servers[id]}, true
+		}
+	}
+	return Full{}, false
+}
+
+// changesProgram reports whether an edit changes what an agent's tool runs or is told. Only its
+// name, allowed domains and default may change: anything else is imported as a new version.
+func changesProgram(old Entry, sec Secrets, in Input) bool {
+	return in.Transport != old.Transport || in.Command != old.Command || in.URL != old.URL ||
+		(Entry{Sandbox: in.Sandbox}).SandboxMode() != old.SandboxMode() || in.SignInHelp != old.SignInHelp ||
+		!slices.Equal(in.Args, sec.Args) || !slices.Equal(in.Env, sec.Env) || len(in.Headers) != 0
+}
+
+// CheckAgentTool refuses an owner's edit (no ToolDir: not a builder import) that changes what an
+// imported agent tool runs. ApplyMCPPut asks before it forgets anything; Put asks again.
+func (t *Txn) CheckAgentTool(in Input) error {
+	old, ok := t.Full(in.ID)
+	if ok && in.ID != "" && in.ToolDir == "" && strings.HasPrefix(old.Entry.Source, "agent:") && changesProgram(old.Entry, old.Secrets, in) {
+		return ErrAgentTool
+	}
+	return nil
+}
+
+// Put adds an entry, or replaces the one with in.ID, and writes the list.
+func (t *Txn) Put(in Input) (Entry, error) {
+	if err := validate(in); err != nil {
+		return Entry{}, err
+	}
+	list, secrets := t.list, t.secrets
 	entry := Entry{ID: in.ID, Name: in.Name, Transport: in.Transport, DefaultEnabled: in.DefaultEnabled, CreatedAt: time.Now().UTC().Truncate(time.Second),
 		SignInHelp: in.SignInHelp, Sandbox: in.Sandbox}
 	if in.Transport == "http" {
@@ -280,7 +392,16 @@ func (l *Library) Put(in Input) (Entry, error) {
 		if at < 0 {
 			return Entry{}, ErrNotFound
 		}
-		entry.CreatedAt = list.Servers[at].CreatedAt
+		if err := t.CheckAgentTool(in); err != nil {
+			return Entry{}, err
+		}
+		old := list.Servers[at]
+		entry.CreatedAt = old.CreatedAt
+		entry.Source = list.Servers[at].Source // the owner's edit keeps who made the entry
+		entry.ToolDir = list.Servers[at].ToolDir
+		if in.ToolDir != "" {
+			entry.ToolDir = in.ToolDir // a builder import moves its tool to a new hash folder
+		}
 	} else {
 		if len(list.Servers) >= MaxEntries {
 			return Entry{}, fmt.Errorf("%w: the list holds at most %d servers", ErrInvalid, MaxEntries)
@@ -290,6 +411,8 @@ func (l *Library) Put(in Input) (Entry, error) {
 			return Entry{}, err
 		}
 		entry.ID = id
+		entry.Source = in.Source
+		entry.ToolDir = in.ToolDir
 	}
 	for i, e := range list.Servers {
 		if i != at && e.Name == in.Name {
@@ -312,21 +435,18 @@ func (l *Library) Put(in Input) (Entry, error) {
 	} else {
 		list.Servers = append(list.Servers, entry)
 	}
-	if err := l.write(list, secrets); err != nil {
+	if err := t.l.write(list, secrets); err != nil {
 		return Entry{}, err
 	}
+	t.list, t.secrets = list, secrets
 	return entry, nil
 }
 
-// Delete removes an entry and its secret values. It reports whether the id was in the list.
-func (l *Library) Delete(id string) (bool, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	list, secrets, err := l.read()
-	if err != nil {
-		return false, err
-	}
-	kept := list.Servers[:0]
+// Delete removes an entry and its secret values, and writes the list. It reports whether the id was
+// in the list.
+func (t *Txn) Delete(id string) (bool, error) {
+	list, secrets := t.list, t.secrets
+	kept := make([]Entry, 0, len(list.Servers))
 	found := false
 	for _, e := range list.Servers {
 		if e.ID == id {
@@ -340,12 +460,41 @@ func (l *Library) Delete(id string) (bool, error) {
 	}
 	list.Servers = kept
 	delete(secrets.Servers, id)
-	return true, l.write(list, secrets)
+	if err := t.l.write(list, secrets); err != nil {
+		return false, err
+	}
+	t.list, t.secrets = list, secrets
+	return true, nil
 }
 
-// Redact returns the phone's view of an entry.
-func Redact(e Entry) Listed {
-	return Listed{ID: e.ID, Name: e.Name, Transport: e.Transport, URL: redactURL(e.URL), DefaultEnabled: e.DefaultEnabled, SignInHelp: e.SignInHelp}
+// Redact returns the phone's view of an entry that has no secrets to show (a freshly written entry).
+func Redact(e Entry) Listed { return Describe(Full{Entry: e}) }
+
+// Describe returns the phone's view of an entry: what it runs and reaches, by name and count only.
+// A header or variable shows its name, never its value; a command is never shown.
+func Describe(f Full) Listed {
+	e := f.Entry
+	source := "owner"
+	if e.Source != "" {
+		source = e.Source
+	}
+	out := Listed{ID: e.ID, Name: e.Name, Transport: e.Transport, URL: redactURL(e.URL), DefaultEnabled: e.DefaultEnabled,
+		SignInHelp: e.SignInHelp, Sandbox: e.SandboxMode(), ArgCount: len(f.Secrets.Args), AllowedDomains: e.AllowedDomains, Source: source}
+	for _, h := range f.Secrets.Headers {
+		out.HeaderNames = append(out.HeaderNames, h.Name)
+	}
+	for _, v := range f.Secrets.Env {
+		out.EnvNames = append(out.EnvNames, v.Name)
+	}
+	return out
+}
+
+func entryIDs(entries []Entry) []string {
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		ids = append(ids, e.ID)
+	}
+	return ids
 }
 
 // redactURL keeps a URL as it is when it has no query and no credentials. Otherwise it keeps the

@@ -57,6 +57,42 @@ func TestActRuleOffIsRefusedWithoutACall(t *testing.T) {
 	}
 }
 
+func TestActIrreversibleOrSendIsRefusedWithoutACall(t *testing.T) {
+	for name, c := range map[string]struct {
+		class      string
+		reversible bool
+	}{"irreversible": {"change", false}, "send": {"send", true}} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgendaFixture(t)
+			m := agendaMapping()
+			up := f.serve(agendaServer, []mcpclient.Tool{tool("list_events"), tool("complete_task")},
+				map[string][2]string{"complete_task": {"asks", c.class}}, &m)
+			f.seedCache(t)
+			ctx := context.Background()
+			rev, err := f.st.SourceRevision(ctx, agendaServer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := f.st.ListTools(ctx, agendaServer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash := findTool(list, "complete_task").SchemaHash
+			if _, err := f.st.SetToolRules(ctx, agendaServer, rev, []store.RuleChange{{Name: "complete_task", Rule: "asks", ReviewedHash: hash, Reversible: &c.reversible}}, "t", "test"); err != nil {
+				t.Fatal(err)
+			}
+			can, err := f.s.canWrite(ctx, f.maps, "task_done")
+			if err != nil || can[agendaServer] {
+				t.Fatalf("canWrite = %v, %v; want false", can, err)
+			}
+			_, rerr := f.s.agendaAct(ctx, audit.Who{Identity: "owner"}, actParams(t, `{"action":"task_done","serverId":"`+agendaServer+`","itemId":"t1","clientId":"`+clientA+`"}`))
+			if rerr == nil || actErr(rerr) != "irreversible" || len(up.calls) != 0 {
+				t.Fatalf("act = %+v, calls %v; want irreversible and no call", rerr, up.calls)
+			}
+		})
+	}
+}
+
 func TestActWithoutMappingIsNoMapping(t *testing.T) {
 	f := newAgendaFixture(t)
 	f.serve(agendaServer, []mcpclient.Tool{tool("list_events")}, nil, nil)

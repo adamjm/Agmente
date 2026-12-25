@@ -36,6 +36,10 @@ struct ChatEntryActionHandlers {
     var onTurnDiff: ((UUID) -> Void)?
     /// Opens the sandboxed HTML preview for a fenced html block or an HTML resource (PLAN 5.4).
     var onPreviewHTML: ((String) -> Void)?
+    /// The project a tool row's file names belong to, on a gateway with `files2` (FR-86). Nil otherwise.
+    var fileContext: ToolRowFileContext?
+    /// Opens a project file named in a tool row (its path inside the project).
+    var onOpenFile: ((String) -> Void)?
 
     static let none = ChatEntryActionHandlers()
 }

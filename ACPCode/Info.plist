@@ -28,6 +28,8 @@
         <string>ACP Code needs access to your photo library to attach images to messages.</string>
         <key>NSLocalNetworkUsageDescription</key>
         <string>ACP Code needs access to your local network to reach ACP agents running on your computer.</string>
+        <key>NSCameraUsageDescription</key>
+        <string>ACP Code uses the camera only to read the pairing code that your computer shows.</string>
         <key>NSFaceIDUsageDescription</key>
         <string>ACP Code uses Face ID to confirm you before it saves a skill, a tool rule or a routine change.</string>
 </dict>

@@ -68,7 +68,8 @@ struct ContextUsageChip: View {
             } label: {
                 Text(ContextUsageFormat.chipText(feed.shown))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(.quaternary))

@@ -88,6 +88,7 @@ final class ProductivityComposerModel: ObservableObject {
 /// The composer field with its two actions. Text from the field is sent as typed; nothing is rendered as Markdown.
 struct ProductivityComposer: View {
     @StateObject private var model: ProductivityComposerModel
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     private let prompt: String
     private let onStarted: ((ProductivityComposerModel.StartedSession) -> Void)?
     private let onTaskAdded: () -> Void
@@ -142,11 +143,16 @@ struct ProductivityComposer: View {
             }
             .padding(.leading, ForkSpacing.s16)
             .padding(.trailing, ForkSpacing.s16)
-            .padding(.vertical, ForkSpacing.s12)
+            .padding(.vertical, composerInnerPadding)
             .background(Capsule().fill(ForkColor.card))
             .overlay(Capsule().strokeBorder(ForkColor.border, lineWidth: 1))
         }
         .padding(.horizontal, ForkSpacing.s16)
-        .padding(.vertical, ForkSpacing.s8)
+        .padding(.vertical, verticalSizeClass == .compact ? ForkSpacing.s4 : ForkSpacing.s8)
+    }
+
+    /// Smaller at compact height, so the composer stays a short row (plan 27.2, item 9).
+    private var composerInnerPadding: CGFloat {
+        verticalSizeClass == .compact ? ForkSpacing.s8 : ForkSpacing.s12
     }
 }

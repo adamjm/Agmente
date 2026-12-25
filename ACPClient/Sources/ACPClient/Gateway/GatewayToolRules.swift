@@ -117,10 +117,16 @@ public struct GatewayRuleTool: Equatable, Hashable, Sendable {
     public let isChanged: Bool
     /// Never reviewed.
     public let isNew: Bool
+    /// The owner has marked the tool as one whose effects can be undone. False when the gateway does not say.
+    public let reversible: Bool
+    /// True when the gateway sent the `reversible` field. An older gateway does not, and the app then neither
+    /// blocks Runs for the tool nor sends the field.
+    public let reportsReversible: Bool
 
     public init(
         name: String, title: String, description: String = "", inputSchema: String = "", schemaHash: String = "",
-        toolClass: GatewayToolClass, rule: GatewayToolRule, isReviewed: Bool, isChanged: Bool, isNew: Bool
+        toolClass: GatewayToolClass, rule: GatewayToolRule, isReviewed: Bool, isChanged: Bool, isNew: Bool,
+        reversible: Bool = false, reportsReversible: Bool = false
     ) {
         self.name = name
         self.title = title
@@ -132,6 +138,8 @@ public struct GatewayRuleTool: Equatable, Hashable, Sendable {
         self.isReviewed = isReviewed
         self.isChanged = isChanged
         self.isNew = isNew
+        self.reversible = reversible
+        self.reportsReversible = reportsReversible
     }
 }
 
@@ -154,12 +162,18 @@ public struct GatewayRuleChange: Equatable, Sendable {
     /// The `schemaHash` the owner was shown. Required for `runs` and `asks` (`setRules` refuses without it); optional
     /// for `off`. Sent only when set.
     public let reviewedHash: String?
+    /// The reversible flag to save. Sent only when set. Turning it on (`true`) needs `reviewedHash`, as a rule does.
+    public let reversible: Bool?
 
-    public init(name: String, rule: GatewayToolRule, toolClass: GatewayToolClass? = nil, reviewedHash: String? = nil) {
+    public init(
+        name: String, rule: GatewayToolRule, toolClass: GatewayToolClass? = nil, reviewedHash: String? = nil,
+        reversible: Bool? = nil
+    ) {
         self.name = name
         self.rule = rule
         self.toolClass = toolClass
         self.reviewedHash = reviewedHash
+        self.reversible = reversible
     }
 }
 
@@ -183,13 +197,17 @@ extension GatewayWorkspace {
     /// A `runs` or `asks` change without `reviewedHash` is refused here (`reviewRequired`) and nothing is sent.
     /// Other refusals come back as `GatewayProductivityError` (`staleRevision`, `sendCannotRun`, `changed`, ...).
     public func setRules(serverId: String, revision: Int, tools: [GatewayRuleChange]) async throws -> Int {
-        if tools.contains(where: { $0.rule != .off && $0.reviewedHash == nil }) {
+        let needsReview = tools.contains { change in
+            (change.rule != .off || change.reversible == true) && change.reviewedHash == nil
+        }
+        if needsReview {
             throw GatewayProductivityError.reviewRequired
         }
         let list: [ACP.Value] = tools.map { change in
             var item: [String: ACP.Value] = ["name": .string(change.name), "rule": .string(change.rule.wire)]
             if let toolClass = change.toolClass { item["class"] = .string(toolClass.wire) }
             if let reviewedHash = change.reviewedHash { item["reviewedHash"] = .string(reviewedHash) }
+            if let reversible = change.reversible { item["reversible"] = .bool(reversible) }
             return .object(item)
         }
         let params: ACP.Value = .object([
@@ -235,6 +253,8 @@ private func parseRuleTool(_ value: ACP.Value) throws -> GatewayRuleTool {
         rule: GatewayToolRule(wire: value["rule"]?.stringValue ?? ""),
         isReviewed: value["reviewed"]?.boolValue ?? false,
         isChanged: value["changed"]?.boolValue ?? false,
-        isNew: value["new"]?.boolValue ?? false
+        isNew: value["new"]?.boolValue ?? false,
+        reversible: value["reversible"]?.boolValue ?? false,
+        reportsReversible: value["reversible"]?.boolValue != nil
     )
 }

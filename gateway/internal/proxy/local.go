@@ -45,7 +45,7 @@ func (p *Proxy) MintLocal(sessionKey string, tool LocalTool, handler LocalHandle
 	if len(tool.InputSchema) == 0 {
 		tool.InputSchema = json.RawMessage(`{"type":"object","properties":{}}`)
 	}
-	return p.mint(sessionKey, nil, "unknown", nil, &localTool{tool: tool, handler: handler}), nil
+	return p.mint(sessionKey, nil, "unknown", nil, &localTool{tool: tool, handler: handler}, false), nil
 }
 
 func checkLocalTool(tool LocalTool) error {

@@ -44,6 +44,13 @@ func TestMigrateV13(t *testing.T) {
 	}
 	dropV13(t, s.db)
 	dropItems(t, s.db)
+	if _, err := s.db.Exec(`DROP TABLE device_key_nonces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE device_keys`); err != nil {
+		t.Fatal(err)
+	}
+	dropOwnerOff(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 12`); err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +62,8 @@ func TestMigrateV13(t *testing.T) {
 	}
 	defer again.Close()
 	var version int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
-		t.Fatalf("schema version = %d, %v; want 17", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 24 {
+		t.Fatalf("schema version = %d, %v; want 24", version, err)
 	}
 	p, err := again.ProjectByID(ctx, "aaaaaaaaaaaa")
 	if err != nil || p == nil || p.Kind != "" || p.Runner != "bob" {
@@ -202,7 +209,7 @@ func TestSetToolRulesRevisionAndAllOrNothing(t *testing.T) {
 		t.Fatalf("a refused batch changed a rule: %+v", tl[0])
 	}
 
-	rev, err := s.SetToolRules(ctx, "calendar", 0, []RuleChange{{Name: "a", Rule: RuleRuns, ReviewedHash: "ha"}}, now(), "owner")
+	rev, err := s.SetToolRules(ctx, "calendar", 0, []RuleChange{{Name: "a", Rule: RuleRuns, ReviewedHash: "ha", Reversible: boolPtr(true)}}, now(), "owner")
 	if err != nil || rev != 1 {
 		t.Fatalf("set: revision %d, %v; want 1", rev, err)
 	}
@@ -431,7 +438,7 @@ func TestToolRulesNeverLooserThanToolrules(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE tool_catalog SET schema_hash = ''`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "x", Rule: RuleRuns}}, now(), "cli"); !errors.Is(err, ErrNotReviewed) {
+	if _, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "x", Rule: RuleRuns, Reversible: boolPtr(true)}}, now(), "cli"); !errors.Is(err, ErrNotReviewed) {
 		t.Fatalf("empty hash: %v; want ErrNotReviewed", err)
 	}
 	if _, err := s.db.Exec(`UPDATE tool_catalog SET schema_hash = 'h', class = 'Send'`); err != nil {
@@ -464,7 +471,7 @@ func TestForgetServer(t *testing.T) {
 	if _, err := s.UpsertTools(ctx, "mail", in, now(), "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "a", Rule: RuleRuns, ReviewedHash: "h"}}, now(), "cli"); err != nil {
+	if _, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "a", Rule: RuleRuns, ReviewedHash: "h", Reversible: boolPtr(true)}}, now(), "cli"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ForgetServer(ctx, "mail"); err != nil {
@@ -509,7 +516,8 @@ func TestRoutineEditPauses(t *testing.T) {
 func TestMigrateV13IsAtomic(t *testing.T) {
 	s, path := open(t)
 	dropV13(t, s.db)
-	for _, q := range []string{`CREATE TABLE routine_runs (x)`, `PRAGMA user_version = 12`} {
+	dropOwnerOff(t, s.db)
+	for _, q := range []string{`DROP TABLE device_key_nonces`, `DROP TABLE device_keys`, `CREATE TABLE routine_runs (x)`, `PRAGMA user_version = 12`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -540,4 +548,153 @@ func TestMigrateV13IsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	again.Close()
+}
+
+// TestReversibleNeedsReviewAndIsClearedByClassChange: the flag is turned on only for the reviewed
+// definition, and a class change without it clears it (FR-83).
+func TestReversibleNeedsReviewAndIsClearedByClassChange(t *testing.T) {
+	s, _ := open(t)
+	defer s.Close()
+	ctx := context.Background()
+	if _, err := s.UpsertTools(ctx, "mail", []ToolInput{{Name: "a", SchemaHash: "h1"}}, now(), "cli"); err != nil {
+		t.Fatal(err)
+	}
+	for _, hash := range []string{"", "h0"} {
+		_, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "a", Rule: RuleOff, ReviewedHash: hash, Reversible: boolPtr(true)}}, now(), "owner")
+		if !errors.Is(err, ErrNotReviewed) {
+			t.Fatalf("reversible on with hash %q: %v; want ErrNotReviewed", hash, err)
+		}
+	}
+	if _, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "a", Rule: RuleRuns, Class: ClassRead, ReviewedHash: "h1", Reversible: boolPtr(true)}}, now(), "owner"); err != nil {
+		t.Fatal(err)
+	}
+	// read to change with no flag: runs is refused, and asks clears the flag.
+	_, err := s.SetToolRules(ctx, "mail", 1, []RuleChange{{Name: "a", Rule: RuleRuns, Class: ClassChange, ReviewedHash: "h1"}}, now(), "owner")
+	if !errors.Is(err, ErrIrreversible) {
+		t.Fatalf("class change with runs: %v; want ErrIrreversible", err)
+	}
+	if _, err := s.SetToolRules(ctx, "mail", 1, []RuleChange{{Name: "a", Rule: RuleAsks, Class: ClassChange, ReviewedHash: "h1"}}, now(), "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if tl := findStoreTool(t, s, "mail", "a"); tl.Reversible {
+		t.Fatalf("after a class change: %+v; want irreversible", tl)
+	}
+}
+
+// TestIrreversibleNeverRuns: a tool the owner has not marked reversible cannot be saved as runs, a
+// schema change makes it irreversible again and turns a stored runs into asks, and the migration
+// keeps read tools runs and turns other runs into asks (FR-83, T-109, D-160).
+func TestIrreversibleNeverRuns(t *testing.T) {
+	s, path := open(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTools(ctx, "mail", []ToolInput{
+		{Name: "read_mail", SchemaHash: "r1"}, {Name: "move_mail", SchemaHash: "m1"},
+	}, now(), "cli"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range mustTools(t, s, "mail") {
+		if tl.Reversible {
+			t.Fatalf("new tool %s is reversible; want irreversible until the owner says so", tl.Name)
+		}
+	}
+	// Runs on an irreversible tool is refused, with nothing written.
+	if _, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "read_mail", Rule: RuleRuns, ReviewedHash: "r1"}}, now(), "cli"); !errors.Is(err, ErrRuleRefused) {
+		t.Fatalf("irreversible runs: %v; want ErrRuleRefused", err)
+	}
+	// The owner marks it reversible and sets runs in one batch: accepted.
+	rev, err := s.SetToolRules(ctx, "mail", 0, []RuleChange{{Name: "read_mail", Rule: RuleRuns, ReviewedHash: "r1", Reversible: boolPtr(true)}}, now(), "owner")
+	if err != nil || rev != 1 {
+		t.Fatalf("reversible runs: revision %d, %v", rev, err)
+	}
+	// Turning reversible off while runs is stored is refused; off with asks is accepted.
+	if _, err := s.SetToolRules(ctx, "mail", 1, []RuleChange{{Name: "read_mail", Rule: RuleRuns, ReviewedHash: "r1", Reversible: boolPtr(false)}}, now(), "owner"); !errors.Is(err, ErrRuleRefused) {
+		t.Fatalf("reversible off with runs: %v; want ErrRuleRefused", err)
+	}
+	if _, err := s.SetToolRules(ctx, "mail", 1, []RuleChange{{Name: "read_mail", Rule: RuleAsks, ReviewedHash: "r1", Reversible: boolPtr(false)}}, now(), "owner"); err != nil {
+		t.Fatalf("irreversible asks: %v", err)
+	}
+	if tl := findStoreTool(t, s, "mail", "read_mail"); tl.Reversible || tl.Rule != RuleAsks {
+		t.Fatalf("read_mail = %+v; want irreversible asks", tl)
+	}
+	// A schema change makes the tool irreversible again and turns runs into asks.
+	if _, err := s.SetToolRules(ctx, "mail", 2, []RuleChange{{Name: "move_mail", Rule: RuleRuns, ReviewedHash: "m1", Reversible: boolPtr(true)}}, now(), "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertTools(ctx, "mail", []ToolInput{{Name: "move_mail", SchemaHash: "m2"}}, now(), "cli"); err != nil {
+		t.Fatal(err)
+	}
+	if tl := findStoreTool(t, s, "mail", "move_mail"); tl.Reversible || tl.Rule != RuleAsks {
+		t.Fatalf("changed move_mail = %+v; want irreversible asks", tl)
+	}
+	s.Close()
+
+	// A schema 17 database: a read tool with runs stays runs, a change tool with runs becomes asks.
+	old, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`ALTER TABLE tool_catalog DROP COLUMN reversible`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`UPDATE tool_catalog SET rule = 'runs', class = 'read', reviewed_hash = schema_hash WHERE tool_name = 'read_mail'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`UPDATE tool_catalog SET rule = 'runs', class = 'change' WHERE tool_name = 'move_mail'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`DROP TABLE device_key_nonces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`DROP TABLE gateway_identity`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`DROP TABLE device_keys`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`ALTER TABLE run_notes DROP COLUMN flag`); err != nil {
+		t.Fatal(err)
+	}
+	dropOwnerOff(t, old.db)
+	if _, err := old.db.Exec(`PRAGMA user_version = 17`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`INSERT INTO tool_catalog (server_id, tool_name, title, description, input_schema, schema_hash, class, rule, reviewed_hash, first_seen, updated, updated_by)
+		VALUES ('mail', 'moved', '', '', '', 'new', 'read', 'runs', 'old', '', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	again, err := Open(path)
+	if err != nil {
+		t.Fatalf("schema 17 must open: %v", err)
+	}
+	defer again.Close()
+	if tl := findStoreTool(t, again, "mail", "read_mail"); !tl.Reversible || tl.Rule != RuleRuns {
+		t.Fatalf("migrated read tool = %+v; want reversible runs", tl)
+	}
+	if tl := findStoreTool(t, again, "mail", "moved"); tl.Reversible || tl.Rule != RuleAsks {
+		t.Fatalf("migrated read tool changed since review = %+v; want irreversible asks", tl)
+	}
+	if tl := findStoreTool(t, again, "mail", "move_mail"); tl.Reversible || tl.Rule != RuleAsks {
+		t.Fatalf("migrated change tool with runs = %+v; want irreversible asks", tl)
+	}
+}
+
+func mustTools(t *testing.T, s *Store, server string) []Tool {
+	t.Helper()
+	list, err := s.ListTools(context.Background(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func findStoreTool(t *testing.T, s *Store, server, name string) Tool {
+	t.Helper()
+	for _, tl := range mustTools(t, s, server) {
+		if tl.Name == name {
+			return tl
+		}
+	}
+	t.Fatalf("no tool %s on %s", name, server)
+	return Tool{}
 }

@@ -6,6 +6,8 @@ struct RoutineWeekView<Banners: View>: View {
     let open: (String) -> Void
     let newRoutine: () -> Void
     let openSession: ((String) -> Void)?
+    /// The file source for "Files from this run". Nil hides the section.
+    var fileSource: ProjectFileSourceProvider? = nil
     @ViewBuilder let banners: () -> Banners
 
     @State private var selected: String?
@@ -189,6 +191,10 @@ struct RoutineWeekView<Banners: View>: View {
                     ProdIconRow(glyph: RunMarks.glyph(run.mark), tone: RunMarks.tone(run.mark),
                                 title: word(run.mark), detail: duration(run))
                         .padding(.vertical, ForkSpacing.s8)
+                    if let fileSource, let source = fileSource() {
+                        Divider()
+                        RunFilesButton(runId: run.id, source: source)
+                    }
                     if let sessionId = run.sessionId, let openSession {
                         Divider()
                         Button { openSession(sessionId) } label: {

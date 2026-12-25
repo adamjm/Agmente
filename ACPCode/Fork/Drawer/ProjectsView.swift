@@ -147,6 +147,7 @@ struct ProjectsView: View {
                 Text("New project")
                     .font(.body.weight(.semibold))
             }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1) // a floating button: larger covers the list
             .foregroundStyle(.white)
             .padding(.leading, 18)
             .padding(.trailing, 20)
@@ -170,25 +171,31 @@ struct ProjectRowLabel: View {
     let agent: GatewayAgentState?
     /// The runner's name, shown only when the gateway lists two or more runners and the project has one.
     var runnerName: String? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // Very large text: no folder icon, and the details go under each other.
+        let details = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
         HStack(spacing: 12) {
-            Image(systemName: "folder")
-                .font(.body)
-                .foregroundStyle(ForkColor.textSecondary)
-                .frame(width: SidebarStyle.rowIconWidth)
-                .accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: "folder")
+                    .font(.body)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .frame(width: SidebarStyle.rowIconWidth)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(project.name)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 Text(project.path)
                     .font(.caption)
                     .foregroundStyle(ForkColor.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 8) {
+                details {
                     Text(ProjectsLogic.sessionCountLabel(sessionCount))
                         .font(.caption)
                         .foregroundStyle(ForkColor.textSecondary)

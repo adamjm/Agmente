@@ -57,7 +57,8 @@ enum GatewayAgendaMapping {
             people: value.people,
             isAllDay: value.allDay,
             flags: value.flags.compactMap(flag),
-            assistantNote: note(value.assistantNote)
+            assistantNote: note(value.assistantNote),
+            missingPreparation: note(value.missingPreparation)
         )
     }
 
@@ -92,8 +93,19 @@ enum GatewayAgendaMapping {
             flags: value.flags.compactMap(flag),
             canComplete: value.canComplete,
             doneTimeUnknown: value.done && sent == nil,
-            assistantNote: note(value.assistantNote)
+            assistantNote: note(value.assistantNote),
+            missingPreparation: note(value.missingPreparation)
         )
+    }
+
+    /// "Worth planning now" in the gateway's order. An entry whose due value cannot be read keeps no date.
+    static func planning(_ values: [GatewayPlanningItem], zone: TimeZone) -> [ProdPlanItem] {
+        values.map { value in
+            let due = value.due.flatMap { when($0, allDay: !$0.contains("T"), zone: zone) }
+            let reason: ProdPlanItem.Reason = value.reason == .missingPreparation ? .missingPreparation : .noTimeSetAside
+            return ProdPlanItem(serverId: value.serverId, itemId: value.itemId, title: value.title, due: due,
+                                reason: reason, note: note(value.assistantNote))
+        }
     }
 
     /// One line per kind that did not answer. The words name the kind; the server's name and the gateway's error text

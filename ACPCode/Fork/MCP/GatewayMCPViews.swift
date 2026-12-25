@@ -3,7 +3,13 @@ import ACPClient
 
 /// The words the MCP screens show. Nothing here names a command, an argument, a header or a secret.
 enum GatewayMCPCopy {
-    static let footer = "Applies to this session only. Changing it later needs a new session."
+    /// The footer of a new session's MCP section. The tool-rule line depends on the chosen runner (plan 27.2, item 8).
+    static func footer(runnerHasProxy: Bool) -> String {
+        "Applies to this session only. Changing it later needs a new session. "
+            + NewSessionCopy.mcpReviewLine(runnerHasProxy: runnerHasProxy)
+    }
+    /// What a coding session does with a server's tools, in words (goals build plan, Phase 24).
+    static let askFirst = "A new tool starts as not reviewed. Open its server to set what it may do."
     static let footerFailed = "MCP servers could not be loaded. The session will start without them."
     static let footerSession = "The change applies from your next message in this session."
     static let turnOpen = "Wait for the current answer to finish, then try again."
@@ -92,6 +98,8 @@ struct GatewayMCPBulkActions: View {
 /// The caller shows it only when `model.showsSection` is true.
 struct GatewayMCPSessionSection: View {
     @ObservedObject var model: GatewayMCPCatalogModel
+    /// True when the chosen runner reaches its servers through the gateway proxy (D-168).
+    var runnerHasProxy = false
     @State private var expanded = false
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 64
 
@@ -167,7 +175,7 @@ struct GatewayMCPSessionSection: View {
     private var footer: String {
         switch model.phase {
         case .failed: return GatewayMCPCopy.footerFailed
-        case .loaded: return GatewayMCPCopy.footer
+        case .loaded: return GatewayMCPCopy.footer(runnerHasProxy: runnerHasProxy)
         default: return ""
         }
     }

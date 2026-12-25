@@ -24,6 +24,8 @@ public enum GatewayProductivityError: Error, Equatable, Sendable {
     case reviewRequired
     /// `changed`: the tool changed since the owner read it, or the reviewed hash is not the current one.
     case changed
+    /// `irreversible_runs`: a tool that cannot be undone was set to Runs. Only a reversible tool can run unattended.
+    case irreversibleRuns
     case unknownTool
     case unknownServer
     case unknownProposal
@@ -35,6 +37,10 @@ public enum GatewayProductivityError: Error, Equatable, Sendable {
     case expired
     /// Any other JSON-RPC refusal, with its code, message and `data.reason` when the gateway sent one.
     case rpc(code: Int, message: String, reason: String?)
+    /// `-32001` `too_soon`: planning was asked for again within a minute. Nothing was started.
+    case tooSoon
+    /// `-32015`: the session was made, but its prompt was not accepted. `sessionId` is the session to open.
+    case promptNotSent(sessionId: String)
     /// The connection is closed.
     case disconnected
     /// The answer was not in the documented shape.
@@ -45,11 +51,15 @@ public enum GatewayProductivityError: Error, Equatable, Sendable {
         let reason = data?["reason"]?.stringValue
         if code == -32601 { return .notAvailable }
         if code == -32003 { return .notFullScope }
+        if code == -32015, let sessionId = data?["sessionId"]?.stringValue, !sessionId.isEmpty {
+            return .promptNotSent(sessionId: sessionId)
+        }
         switch reason {
         case "stale_revision": return .staleRevision(current: data?["revision"]?.intValue)
         case "send_cannot_run": return .sendCannotRun
         case "changed": return .changed
         case "review_required": return .reviewRequired
+        case "irreversible_runs": return .irreversibleRuns
         case "unknown_tool": return .unknownTool
         case "unknown_server": return .unknownServer
         case "unknown_proposal": return .unknownProposal
@@ -69,12 +79,15 @@ public enum GatewayProductivityError: Error, Equatable, Sendable {
         case .sendCannotRun: return "A tool that sends can only ask, never run."
         case .changed: return "The tool changed since it was read. Review it again."
         case .reviewRequired: return "Review the tool before it can run or ask."
+        case .irreversibleRuns: return "Only a tool that can be undone can run without asking. Mark it as reversible first."
         case .unknownTool: return "That tool is no longer on the server."
         case .unknownServer: return "That MCP server is no longer on the gateway."
         case .unknownProposal: return "That proposal no longer exists."
         case .invalidArguments: return "The arguments do not match the tool."
         case .alreadyDecided: return "This proposal was already decided."
         case .expired: return "This proposal has expired."
+        case .tooSoon: return "Planning was asked for too recently. Try again in a minute."
+        case .promptNotSent: return "The session opened, but its prompt was not sent. Nothing was planned."
         case .rpc(_, let message, _): return message
         case .disconnected: return "Not connected"
         case .invalidResponse(let what): return "Unexpected answer from the gateway (\(what))"
@@ -105,6 +118,22 @@ public struct GatewayWorkspace: Sendable {
             case .unsupportedMessage:
                 throw GatewayProductivityError.invalidResponse("unsupported message")
             }
+        }
+    }
+}
+
+extension GatewayWorkspace {
+    /// `_acpcode/productivity/plan {serverId, itemId}`: starts a workspace session that plans time for one task.
+    /// Returns the new session's id. `-32015` carries the id of the session that was made without its prompt.
+    public func planTask(serverId: String, itemId: String) async throws -> String {
+        do {
+            let result = try await call("_acpcode/productivity/plan", .object([
+                "serverId": .string(serverId),
+                "itemId": .string(itemId),
+            ]))
+            return try requireString(result, "sessionId", what: "plan")
+        } catch GatewayProductivityError.rpc(_, _, let reason) where reason == "too_soon" {
+            throw GatewayProductivityError.tooSoon
         }
     }
 }

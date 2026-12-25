@@ -643,7 +643,7 @@ extension HighPerformanceChatListView {
             }
 
         case .toolCall:
-            let payload = ToolCallRowView.Payload(entry: entry)
+            let payload = ToolCallRowView.Payload(entry: entry, fileContext: actionHandlers.fileContext)
             height = ToolCallRowView.estimatedHeight(for: payload, width: width)
 
         case .fileChanges:
@@ -706,7 +706,7 @@ extension HighPerformanceChatListView {
             )
 
         case let row as ToolCallRowView:
-            let payload = ToolCallRowView.Payload(entry: entry)
+            let payload = ToolCallRowView.Payload(entry: entry, fileContext: actionHandlers.fileContext)
             row.configure(
                 payload: payload,
                 onACPPermission: { [weak self] requestId, optionId in
@@ -720,6 +720,9 @@ extension HighPerformanceChatListView {
                 },
                 onDecline: { [weak self] requestId in
                     self?.actionHandlers.onDeclineRequest?(requestId)
+                },
+                onOpenFile: { [weak self] path in
+                    self?.actionHandlers.onOpenFile?(path)
                 }
             )
 

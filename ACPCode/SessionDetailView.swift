@@ -29,11 +29,17 @@ struct SessionDetailView: View {
     @State private var expandedThoughts: Set<UUID> = []
     @State private var fileChangesReviewPayload: FileChangesReviewPayload?
     @State private var htmlPreviewPayload: AgentHTMLPreviewPayload?
+    /// Files on a gateway with `files2` (FR-86, FR-87): the project's file browser, the session's created files,
+    /// and the file a tool row asked to open.
+    @State private var showingProjectFiles = false
+    @State private var showingCreatedFiles = false
+    @State private var filePreview: FileOpenTarget?
     @State private var showUndoUnavailableAlert = false
     @State private var transcriptState = ChatTranscriptState()
     @State private var scrollViewHeight: CGFloat = 0
     @State private var isAtBottom = true
     @State private var composerStackHeight: CGFloat = 0
+    @State private var showingBuilderReview = false
     @State private var runningStripHeight: CGFloat = 0
     @State private var scrollToBottomAction: (() -> Void)?
     @State private var scrollPosition: UUID?
@@ -57,6 +63,31 @@ struct SessionDetailView: View {
         guard let session = model.gatewayHome.sessions.first(where: { $0.sessionId == id }) else { return nil }
         let project = model.gatewayHome.projects.first { $0.id == session.projectId }
         return GatewaySessionRunnerRules.sessionLabel(session, project: project, runners: model.selectedGatewayInfo?.runners ?? [])
+    }
+
+    /// True for a session in the builder's own project, which builds agents (plan 25.2). Its bar offers the review.
+    /// The project is the one the builder prepared on this server, not any project with the same name (fix 5).
+    private var isAgentsSession: Bool {
+        guard serverViewModel.isGatewayServer, BuilderAvailability.shared.offered else { return false }
+        guard let serverId = model.selectedServerId, let builderProject = BuilderProjectMemory.projectId(serverId: serverId) else {
+            return false
+        }
+        guard let session = model.gatewayHome.sessions.first(where: { $0.sessionId == serverViewModel.sessionId }) else { return false }
+        return session.projectId == builderProject
+    }
+
+    /// The project of this gateway session, for its file names and Files menu (FR-86). Nil unless the gateway
+    /// lists `files2`, so an older gateway shows nothing new.
+    private var gatewayFileContext: ToolRowFileContext? {
+        guard serverViewModel.isGatewayServer, model.selectedGatewayInfo?.supports("files2") == true else { return nil }
+        guard let session = model.gatewayHome.sessions.first(where: { $0.sessionId == serverViewModel.sessionId }),
+              let project = model.gatewayHome.projects.first(where: { $0.id == session.projectId }) else { return nil }
+        return ToolRowFileContext(projectId: project.id, projectPath: project.path)
+    }
+
+    private var gatewayProjectName: String {
+        guard let context = gatewayFileContext else { return "Files" }
+        return model.gatewayHome.projects.first(where: { $0.id == context.projectId })?.name ?? "Files"
     }
 
     /// The badge when this session's effective auto-approve is on: its own setting, else its project's switch.
@@ -100,8 +131,8 @@ struct SessionDetailView: View {
                         .labelStyle(.titleAndIcon)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.18)))
-                        .foregroundStyle(Color.orange)
+                        .background(Capsule().fill(ForkColor.toneFill(.approval)))
+                        .foregroundStyle(ForkColor.tone(.approval))
                         .accessibilityLabel("Auto-approve is on for this session")
                         .accessibilityIdentifier("gatewayAutoApprove.\(serverViewModel.sessionId)")
                 }
@@ -111,6 +142,17 @@ struct SessionDetailView: View {
                 transcriptContent
                     .readableColumn()
                     .frame(maxHeight: .infinity)
+                    .safeAreaInset(edge: .top) {
+                        if serverViewModel.gatewayHasEarlierHistory(serverViewModel.sessionId) {
+                            // Older turns of a session opened with a tail (goals plan 23.5, part D).
+                            Button("Load earlier messages") {
+                                serverViewModel.loadEarlierGatewayHistory(serverViewModel.sessionId)
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .accessibilityIdentifier("loadEarlierMessages")
+                        }
+                    }
                     .safeAreaInset(edge: .bottom) {
                         // Measured so the scroll-to-bottom arrow can clear it (zero height when empty).
                         VStack(spacing: 0) {
@@ -132,6 +174,10 @@ struct SessionDetailView: View {
                 // Composer and context chip are measured together: the chip sits below the composer,
                 // so the scroll-to-bottom arrow must clear both.
                 VStack(spacing: 12) {
+                    if isAgentsSession {
+                        BuilderImportBar { showingBuilderReview = true }
+                            .readableColumn()
+                    }
                     composer
                         .readableColumn()
                         .padding(.horizontal, 12)
@@ -165,13 +211,13 @@ struct SessionDetailView: View {
                 Button(action: scrollTranscriptToBottom) {
                     if #available(iOS 26, macOS 26, *) {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .padding(12)
                             .glassEffect(.regular.interactive(), in: .circle)
                     } else {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .padding(10)
                             .background(.ultraThinMaterial, in: Circle())
@@ -186,6 +232,9 @@ struct SessionDetailView: View {
                 .zIndex(2)
             }
         }
+        .sheet(isPresented: $showingBuilderReview) {
+            BuilderSessionReviewSheet(serverId: serverViewModel.id, sessionId: serverViewModel.sessionId) { showingBuilderReview = false }
+        }
         .sheet(isPresented: $showingWorkingDirectoryPicker) {
             WorkingDirectoryPickerSheet(model: model, isPresented: $showingWorkingDirectoryPicker)
                 .presentationDetents([.medium])
@@ -194,6 +243,17 @@ struct SessionDetailView: View {
             FileChangesReviewSheet(items: payload.items)
         }
         .agentHTMLPreviewSheet($htmlPreviewPayload)
+        .filePreviewSheet($filePreview, source: model.selectedGatewayClient())
+        .sheet(isPresented: $showingProjectFiles) {
+            if let context = gatewayFileContext, let source = model.selectedGatewayClient() {
+                FileBrowserSheet(projectId: context.projectId, title: gatewayProjectName, source: source)
+            }
+        }
+        .sheet(isPresented: $showingCreatedFiles) {
+            if let source = model.selectedGatewayClient() {
+                ArtifactsSheet(scope: .session(serverViewModel.sessionId), title: "Created in this session", source: source)
+            }
+        }
         .gitSessionToolbar(store: model.gitStore, sessionId: serverViewModel.sessionId,
                            enabled: serverViewModel.isGatewayServer && model.gitStore.supportsGit)
         .toolbar {
@@ -220,26 +280,40 @@ struct SessionDetailView: View {
                     Menu {
                         if serverViewModel.isGatewayServer {
                             // D-128: this session's auto-approve. "On" asks first; the gateway applies it to the next request.
-                            Button {
+                            Menu {
                                 let sessionId = serverViewModel.sessionId
-                                Task { await model.gatewayHome.setSessionAutoApprove(sessionId: sessionId, enabled: nil) }
+                                let current = model.gatewayHome.sessions.first { $0.sessionId == sessionId }?.autoApprove
+                                ForEach(GatewayAutoApproveChoice.allCases, id: \.self) { choice in
+                                    Toggle(choice.title, isOn: Binding(
+                                        get: { choice.value == current },
+                                        set: { _ in
+                                            if choice.needsConfirmation {
+                                                autoApproveConfirmSessionId = sessionId
+                                            } else {
+                                                Task { await model.gatewayHome.setSessionAutoApprove(sessionId: sessionId, enabled: choice.value) }
+                                            }
+                                        }
+                                    ))
+                                    .accessibilityIdentifier("gatewayAutoApprove.\(choice)")
+                                }
                             } label: {
-                                Label("Use project setting", systemImage: "arrow.uturn.backward")
+                                Label("Auto-approve", systemImage: "checkmark.shield")
                             }
-                            .accessibilityIdentifier("gatewayAutoApprove.inherit")
+                            .accessibilityIdentifier("gatewayAutoApprove.menu")
+                        }
+                        if gatewayFileContext != nil {
                             Button {
-                                autoApproveConfirmSessionId = serverViewModel.sessionId
+                                showingProjectFiles = true
                             } label: {
-                                Label("Turn on auto-approve for this session", systemImage: "checkmark.shield")
+                                Label("Files", systemImage: "folder")
                             }
-                            .accessibilityIdentifier("gatewayAutoApprove.on")
+                            .accessibilityIdentifier("sessionFilesMenuItem")
                             Button {
-                                let sessionId = serverViewModel.sessionId
-                                Task { await model.gatewayHome.setSessionAutoApprove(sessionId: sessionId, enabled: false) }
+                                showingCreatedFiles = true
                             } label: {
-                                Label("Turn off auto-approve for this session", systemImage: "shield")
+                                Label("Created in this session", systemImage: "doc.badge.plus")
                             }
-                            .accessibilityIdentifier("gatewayAutoApprove.off")
+                            .accessibilityIdentifier("sessionCreatedFilesMenuItem")
                         }
                         if serverViewModel.isGatewayServer {
                             // D-106: stops the running turn. If it does not end, the root view offers the agent stop.
@@ -493,6 +567,11 @@ private extension SessionDetailView {
                 },
                 onPreviewHTML: { html in
                     htmlPreviewPayload = AgentHTMLPreviewPayload(html: html)
+                },
+                fileContext: gatewayFileContext,
+                onOpenFile: { path in
+                    guard let context = gatewayFileContext else { return }
+                    filePreview = FileOpenTarget(projectId: context.projectId, path: path)
                 }
             ),
             onAtBottomChanged: { value in
@@ -636,6 +715,8 @@ private extension SessionDetailView {
                         cancel: cancelACPPrompt
                     )
                 }
+                // The controls sit in fixed circles, so their symbols stop growing before they spill out.
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
             .padding(.horizontal, 12)
             .padding(.top, 10)
@@ -736,7 +817,7 @@ private extension SessionDetailView {
                 }
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18))
+                    .font(.title3)
                     .foregroundStyle(ForkColor.textSecondary)
                     .forkHitTarget()
                     .accessibilityLabel("Clear selected command")
@@ -777,6 +858,7 @@ private extension SessionDetailView {
                 .forkHitTarget()
                 .accessibilityLabel("Attach image")
         }
+        .forkHitTarget()
         .buttonStyle(.plain)
         .disabled(!canAttach)
         .photosPicker(
@@ -815,10 +897,11 @@ private extension SessionDetailView {
                             }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 18))
+                                .font(.title3)
                                 .foregroundStyle(.white, Color(.systemGray))
                                 .background(Circle().fill(ForkColor.card).padding(2))
                                 .accessibilityLabel("Remove image")
+                                .forkHitTarget()
                         }
                         .offset(x: 6, y: -6)
                     }
@@ -958,7 +1041,9 @@ private extension SessionDetailView {
         guard model.gitStore.supportsGit, serverViewModel.isGatewayServer, !serverViewModel.sessionId.isEmpty,
               let turn = GitTurnIndex.turn(forMessageId: message.id, in: sessionViewModel.chatMessages) else { return nil }
         let sessionId = serverViewModel.sessionId
-        return { model.gitStore.requestTurnDiff(sessionId: sessionId, turn: turn) }
+        // The gateway counts from the first turn of its log; a tail load starts later (goals plan 23.5, part D).
+        let gatewayTurn = serverViewModel.gatewayTurn(turn, sessionId: sessionId)
+        return { model.gitStore.requestTurnDiff(sessionId: sessionId, turn: gatewayTurn) }
     }
 
     func displaySegments(for message: ChatMessage) -> [AssistantSegment] {
@@ -1062,11 +1147,11 @@ private extension SessionDetailView {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Image(systemName: isAwaitingPermission ? "shield.lefthalf.filled" : iconName)
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(isAwaitingPermission ? .orange : iconColor)
+                    .font(.body.weight(.regular))
+                    .foregroundStyle(isAwaitingPermission ? ForkColor.tone(.approval) : iconColor)
 
                 Text(displayContent)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
 
@@ -1075,20 +1160,20 @@ private extension SessionDetailView {
                 // Show status indicator
                 if isAwaitingPermission {
                     Image(systemName: "exclamationmark.shield.fill")
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(.orange)
+                        .font(.title3.weight(.regular))
+                        .foregroundStyle(ForkColor.tone(.approval))
                 } else if isStreaming && (status == nil || status == "in_progress" || status == "pending") {
                     ProgressView()
                         .progressViewStyle(.circular)
                         .scaleEffect(0.6)
                 } else if status == "completed" {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 17, weight: .regular))
-                        .foregroundStyle(.green)
+                        .font(.body.weight(.regular))
+                        .foregroundStyle(ForkColor.tone(.ok))
                 } else if status == "failed" {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 17, weight: .regular))
-                        .foregroundStyle(.red)
+                        .font(.body.weight(.regular))
+                        .foregroundStyle(ForkColor.tone(.error))
                 }
             }
 
@@ -1096,7 +1181,7 @@ private extension SessionDetailView {
             if isAwaitingPermission, segment.toolCall?.productivityApproval != nil {
                 Text("Review this action in the Approvals list.")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ForkColor.tone(.approval))
             } else if isAwaitingPermission, let options = permissionOptions, let requestId = permissionRequestId {
                 permissionOptionsView(options: options, requestId: requestId)
             }
@@ -1105,7 +1190,7 @@ private extension SessionDetailView {
             if let output, !output.isEmpty {
                 let displayOutput = output.truncatedToolOutput(maxLines: 6, maxChars: 1_200)
                 Text(displayOutput)
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.subheadline.weight(.regular))
                     .foregroundStyle(ForkColor.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
@@ -1114,19 +1199,19 @@ private extension SessionDetailView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(isAwaitingPermission ? Color.orange.opacity(0.1) : iconColor.opacity(0.1))
+        .background(isAwaitingPermission ? ForkColor.toneFill(.approval) : iconColor.opacity(0.1))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(isAwaitingPermission ? Color.orange.opacity(0.5) : iconColor.opacity(0.3), lineWidth: isAwaitingPermission ? 2 : 1)
+                .stroke(isAwaitingPermission ? ForkColor.tone(.approval).opacity(0.5) : iconColor.opacity(0.3), lineWidth: isAwaitingPermission ? 2 : 1)
         )
     }
 
     func permissionOptionsView(options: [ACPPermissionOption], requestId: ACP.ID) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Permission required")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.orange)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(ForkColor.tone(.approval))
                 .padding(.top, 4)
             
             HStack(spacing: 8) {
@@ -1136,9 +1221,9 @@ private extension SessionDetailView {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: iconForPermissionKind(option.kind))
-                                .font(.system(size: 17, weight: .regular))
+                                .font(.body.weight(.regular))
                             Text(option.name.truncatedLabel(maxChars: 24))
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -1148,6 +1233,7 @@ private extension SessionDetailView {
                         .foregroundStyle(foregroundForPermissionKind(option.kind))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
+                    .forkHitTarget()
                     .buttonStyle(.plain)
                 }
             }
@@ -1168,40 +1254,20 @@ private extension SessionDetailView {
     func backgroundForPermissionKind(_ kind: ACPPermissionOptionKind) -> Color {
         switch kind {
         case .allowOnce, .allowAlways:
-            return Color(uiColor: UIColor { traitCollection in
-                if traitCollection.userInterfaceStyle == .dark {
-                    return UIColor(red: 44.0 / 255.0, green: 82.0 / 255.0, blue: 55.0 / 255.0, alpha: 1)
-                }
-                return UIColor(red: 210.0 / 255.0, green: 239.0 / 255.0, blue: 219.0 / 255.0, alpha: 1)
-            })
+            return ForkColor.toneFill(.ok)
         case .rejectOnce, .rejectAlways:
-            return Color(uiColor: UIColor { traitCollection in
-                if traitCollection.userInterfaceStyle == .dark {
-                    return UIColor(red: 92.0 / 255.0, green: 54.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
-                }
-                return UIColor(red: 245.0 / 255.0, green: 221.0 / 255.0, blue: 220.0 / 255.0, alpha: 1)
-            })
+            return ForkColor.toneFill(.error)
         case .unknown:
-            return Color.gray.opacity(0.15)
+            return ForkColor.toneFill(.neutral)
         }
     }
 
     func foregroundForPermissionKind(_ kind: ACPPermissionOptionKind) -> Color {
         switch kind {
         case .allowOnce, .allowAlways:
-            return Color(uiColor: UIColor { traitCollection in
-                if traitCollection.userInterfaceStyle == .dark {
-                    return UIColor(red: 92.0 / 255.0, green: 214.0 / 255.0, blue: 129.0 / 255.0, alpha: 1)
-                }
-                return UIColor(red: 38.0 / 255.0, green: 150.0 / 255.0, blue: 71.0 / 255.0, alpha: 1)
-            })
+            return ForkColor.tone(.ok)
         case .rejectOnce, .rejectAlways:
-            return Color(uiColor: UIColor { traitCollection in
-                if traitCollection.userInterfaceStyle == .dark {
-                    return UIColor(red: 255.0 / 255.0, green: 109.0 / 255.0, blue: 107.0 / 255.0, alpha: 1)
-                }
-                return UIColor(red: 198.0 / 255.0, green: 46.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
-            })
+            return ForkColor.tone(.error)
         case .unknown:
             return .primary
         }
@@ -1306,8 +1372,8 @@ private extension SessionDetailView {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background((option.currentValue.boolValue ?? false) ? Color.green.opacity(0.15) : ForkColor.sidebarSelected)
-                .foregroundStyle((option.currentValue.boolValue ?? false) ? Color.green : Color.primary)
+                .background((option.currentValue.boolValue ?? false) ? ForkColor.toneFill(.ok) : ForkColor.sidebarSelected)
+                .foregroundStyle((option.currentValue.boolValue ?? false) ? ForkColor.tone(.ok) : Color.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
@@ -1336,21 +1402,21 @@ private extension SessionDetailView {
     }
 
     func colorForMode(_ modeId: String?) -> Color {
-        guard let modeId = modeId?.lowercased() else { return .blue }
+        guard let modeId = modeId?.lowercased() else { return ForkColor.tone(.running) }
         
         switch modeId {
         case "plan", "architect":
-            return .purple
+            return ForkColor.named(.violet)
         case "code", "auto-edit":
-            return .orange
+            return ForkColor.tone(.approval)
         case "ask", "chat":
-            return .blue
+            return ForkColor.tone(.running)
         case "yolo", "auto":
-            return .red
+            return ForkColor.tone(.error)
         case "debug":
-            return .green
+            return ForkColor.tone(.ok)
         default:
-            return .blue
+            return ForkColor.tone(.running)
         }
     }
 
@@ -1380,6 +1446,7 @@ private extension SessionDetailView {
                     }
                 }
             }
+            .forkHitTarget()
             .buttonStyle(.borderless)
 
             if isExpanded {
@@ -1419,13 +1486,13 @@ private extension SessionDetailView {
     func colorForToolKind(_ kind: String?) -> Color {
         switch kind {
         case "read": return ForkColor.accent
-        case "edit": return .orange
-        case "delete": return .red
-        case "execute": return .purple
-        case "search": return .green
-        case "think": return .indigo
-        case "fetch": return .cyan
-        default: return .orange
+        case "edit": return ForkColor.tone(.approval)
+        case "delete": return ForkColor.tone(.error)
+        case "execute": return ForkColor.named(.violet)
+        case "search": return ForkColor.tone(.ok)
+        case "think": return ForkColor.named(.indigo)
+        case "fetch": return ForkColor.named(.cyan)
+        default: return ForkColor.tone(.approval)
         }
     }
 
@@ -1560,7 +1627,7 @@ struct WorkingDirectoryPickerSheet: View {
                         } label: {
                             HStack {
                                 Image(systemName: "folder.badge.gearshape")
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(ForkColor.tone(.approval))
                                 Text(model.workingDirectory.isEmpty ? "Not set" : model.workingDirectory)
                                     .foregroundStyle(model.workingDirectory.isEmpty ? ForkColor.textSecondary : .primary)
                                     .lineLimit(2)
@@ -1576,7 +1643,7 @@ struct WorkingDirectoryPickerSheet: View {
                     } else {
                         HStack {
                             Image(systemName: "folder.badge.gearshape")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(ForkColor.tone(.approval))
                             Text(model.workingDirectory.isEmpty ? "Not set" : model.workingDirectory)
                                 .foregroundStyle(model.workingDirectory.isEmpty ? ForkColor.textSecondary : .primary)
                                 .lineLimit(2)

@@ -1,7 +1,7 @@
 import SwiftUI
 import ACPClient
 
-private let healthyGreen = Color(.sRGB, red: 73/255, green: 210/255, blue: 123/255, opacity: 1)
+private let healthyGreen = ForkColor.tone(.ok)
 
 struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -24,6 +24,21 @@ struct ContentView: View {
     @State private var pendingProductivityLink: DeepLink.ProductivityLink?
     /// Which half of the app the drawer shows, and the productivity counts (D-152).
     @StateObject private var areaModel = ProductivityAreaModel()
+    /// The bottom tab bar (D-156): the selected tab and the main-area path each tab left.
+    @State private var tabs = AreaTabModel<NavigationDestination>()
+    /// The tab this device had last, applied once the gateway is known. A person's navigation cancels it.
+    @State private var storedTab: AreaTab? = AreaTabs.stored(in: .standard)
+    /// Workspace sessions seen on this server. The lists empty on a reconnect; this does not.
+    @State private var workspaceSessionIds: Set<String> = []
+    /// The placeholder of a session being created, until it gets its real id.
+    @State private var placeholderSessionId: String?
+    /// The software keyboard is up: the tab bar is hidden (T-85).
+    @State private var keyboardShown = false
+    /// The New session sheet is owned here, so the Code root in the main area can open it too.
+    @State private var showingNewSessionSheet = false
+    /// The builder start waiting for the New Session sheet (plan 25.2). Cleared when the sheet closes.
+    @State private var builderRequest: BuilderHandoff.Request?
+    @State private var customWorkingDirectory = ""
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -34,6 +49,11 @@ struct ContentView: View {
     /// sends a prompt, answers an approval or changes a setting.
     private func handleDeepLink(_ url: URL) {
         pendingProductivityLink = nil // the newest link wins
+        storedTab = nil
+        if DeepLink.isPairingCodeLink(url) {
+            deepLinkNotice = DeepLink.pairingLinkNotice
+            return
+        }
         switch model.resolveDeepLink(url) {
         case .open(let sessionId):
             openLinkedSession(sessionId)
@@ -68,6 +88,7 @@ struct ContentView: View {
         switch NotificationTapInbox.shared.take() {
         case .session(let sessionId):
             pendingProductivityLink = nil
+            storedTab = nil
             openLinkedSession(sessionId)
         case .link(let url):
             handleDeepLink(url)
@@ -79,10 +100,11 @@ struct ContentView: View {
 
     /// Shows a productivity page (Approvals or Routines) in the productivity area. Navigation only (D-041).
     private func openLinkedProductivityPage(_ page: ProductivityPage) {
-        areaModel.area = .productivity
 #if os(macOS)
+        areaModel.area = .productivity
         splitSelection = .productivity(page)
 #else
+        selectTab(.productivity)
         navigationPath = [.productivity(page)]
         drawerOpen = false
 #endif
@@ -98,6 +120,7 @@ struct ContentView: View {
             default: return false
             }
         }
+        selectTab(owningTab(forSession: sessionId))
         navigationPath = preserved + [.session(sessionId)]
         drawerOpen = false
 #endif
@@ -122,12 +145,9 @@ struct ContentView: View {
         // D-109: the session list is a drawer over the main area, which shows the open session or the Projects view.
         SlideOverDrawer(isOpen: $drawerOpen, isPinned: $sidebarPinned) {
             mainStack
-                .onChange(of: areaModel.area) { _, area in
-                    // Beside a fixed column, switching area also changes what the main area shows.
-                    guard sidebarPinned else { return }
-                    var page: ProductivityPage?
-                    if case .productivity(let shown) = navigationPath.first { page = shown }
-                    if AreaRules.clearsMainArea(switchingTo: area, showing: page) { navigationPath = [] }
+                .onChange(of: currentTab) { _, tab in
+                    // The selected tab decides the drawer's content (D-156).
+                    areaModel.area = tab == .productivity ? .productivity : .code
                 }
         } drawer: {
             NavigationStack {
@@ -146,14 +166,43 @@ struct ContentView: View {
         .sheet(item: $serverToEdit, content: editServerSheet)
         .background(ElicitationSheetHost(inbox: model.gatewayElicitations)) // FR-44, PLAN 6C.3
         .sheet(isPresented: $showingSettings, content: settingsSheet)
+        .safeAreaInset(edge: .top) {
+            // FR-92 / connection refused: the person fixes the token, then connects again (D-165 follow-up).
+            if ConnectionRefusalCopy.shows(model.connectionState) {
+                ConnectionRefusalBanner(onRetry: { model.connect() }, onEdit: { showingSettings = true })
+            }
+        }
         .sheet(isPresented: $showingMCPServers) {
             if let serverId = model.selectedServerId {
                 GatewayMCPServersSheet(serverId: serverId)
             }
         }
+#if os(iOS)
+        .modifier(KeyboardShownTracker(shown: $keyboardShown))
+#endif
+        .sheet(isPresented: $showingNewSessionSheet, onDismiss: { builderRequest = nil }) {
+            newSessionSheetContent
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BuilderHandoff.openRoutine)) { _ in
+            // From an agent's coding session: the Routines screen takes the routine when it appears.
+            if selectedProductivityPage != .routines { openFromDrawer(.productivity(.routines)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BuilderHandoff.openSession)) { _ in
+            // The builder made an agent folder. The first scene to take the request opens the sheet, once, and only
+            // when the request was made on the server now selected.
+            guard let request = BuilderHandoff.takeOpenRequest(), request.serverId == model.selectedServerId else { return }
+            builderRequest = request
+            Task {
+                await gatewayHome.refresh()
+                gatewayHome.select(projectId: request.projectId)
+                showingNewSessionSheet = true
+            }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             startupLog("scenePhase changed to \(String(describing: newPhase))")
             ApprovalLiveActivityCoordinator.shared.setForeground(newPhase == .active)
+            // Automatic reconnection runs only in the foreground (goals plan 23.5, part E).
+            ACPClientManager.isAppActive = newPhase == .active
             if newPhase == .active {
                 model.resumeConnectionIfNeeded()
             } else {
@@ -171,6 +220,20 @@ struct ContentView: View {
             if oldServerId != newServerId {
                 previousServerId = oldServerId
                 pendingProductivityLink = nil // it was about the other server
+                tabs.reset()
+                AreaTabs.store(.code, in: .standard)
+                storedTab = nil
+                workspaceSessionIds = []
+                placeholderSessionId = nil
+#if !os(macOS)
+                // Screens of the other server's projects do not carry over.
+                navigationPath.removeAll { destination in
+                    switch destination {
+                    case .projectDetail, .productivity: return true
+                    default: return false
+                    }
+                }
+#endif
             }
         }
         .onChange(of: model.serverSessionId) { oldValue, newValue in
@@ -204,21 +267,7 @@ struct ContentView: View {
                 }
             }
 
-            let preserved = navigationPath.filter { destination in
-                switch destination {
-                case .developerLogs, .folderSessions: return true
-                default: return false
-                }
-            }
-
-            if newValue.isEmpty {
-                navigationPath = preserved
-            } else {
-                if navigationPath.last != .session(newValue) {
-                    navigationPath = preserved + [.session(newValue)]
-                }
-                drawerOpen = false // D-109: a session shown by the app closes the drawer
-            }
+            showSessionChange(from: oldValue, to: newValue)
 #endif
         }
         .onAppear {
@@ -234,19 +283,16 @@ struct ContentView: View {
             // Auto-navigate to last session on app launch (previousServerId is nil initially)
             let sessionId = model.serverSessionId
             if !sessionId.isEmpty {
-                let preserved = navigationPath.filter { destination in
-                    switch destination {
-                    case .developerLogs, .folderSessions: return true
-                    default: return false
-                    }
-                }
-                navigationPath = preserved + [.session(sessionId)]
-                drawerOpen = false
+                openLinkedSession(sessionId)
             }
             // After the restore above, so a tap that launched the app is not overwritten by it.
             openTappedNotification()
 #endif
         }
+#if !os(macOS)
+        .onChange(of: visibleTabs, initial: true) { _, _ in restoreStoredTab() }
+        .onChange(of: liveWorkspaceSessionIds, initial: true) { _, ids in fileWorkspaceSessions(ids) }
+#endif
         .onChange(of: model.selectedProductivityReadiness) { _, readiness in
             finishPendingProductivityLink(readiness)
         }
@@ -302,6 +348,186 @@ struct ContentView: View {
 }
 
 private extension ContentView {
+    var gatewayHome: GatewayHomeModel { model.gatewayHome }
+    var isGatewayHome: Bool { model.selectedServerIsGatewayHome }
+    var productivityAvailable: Bool { isGatewayHome && model.selectedGatewayHasProductivity }
+    var workspaceIds: Set<String> { AreaRules.workspaceIds(gatewayHome.projects) }
+    /// A gateway server shows the three tabs (or two without the workspace); any other server shows none.
+    var visibleTabs: [AreaTab] { isGatewayHome ? AreaTabs.visible(hasProductivity: productivityAvailable) : [.code] }
+    var currentTab: AreaTab { tabs.effective(visible: visibleTabs) }
+    /// The tab bar is how this server's areas are switched. Never on macOS, where the drawer segment stays.
+    var usesTabBar: Bool {
+#if os(macOS)
+        return false
+#else
+        return isGatewayHome
+#endif
+    }
+
+    /// The bar is hidden while the keyboard is up (T-85).
+    var tabBarShown: Bool { usesTabBar && !keyboardShown }
+
+    var liveWorkspaceSessionIds: Set<String> {
+        let workspace = workspaceIds
+        return Set(gatewayHome.sessions.filter { workspace.contains($0.projectId) }.map(\.sessionId))
+    }
+
+    func isWorkspaceSession(_ sessionId: String) -> Bool {
+        workspaceSessionIds.contains(sessionId) || liveWorkspaceSessionIds.contains(sessionId)
+    }
+
+    func owningTab(forSession sessionId: String) -> AreaTab {
+        AreaTabs.owner(isWorkspaceSession: isWorkspaceSession(sessionId))
+    }
+
+    /// Selects a tab. The main area then shows the path that tab left (D-156).
+    func selectTab(_ tab: AreaTab) {
+        navigationPath = tabs.select(tab, current: navigationPath, visible: visibleTabs)
+        if usesTabBar { AreaTabs.store(tabs.selected, in: .standard) }
+    }
+
+#if !os(macOS)
+    /// The person's tap on the bar.
+    func tapTab(_ tab: AreaTab) {
+        storedTab = nil
+        pendingProductivityLink = nil // the person chose: a late answer must not move them
+        selectTab(tab)
+    }
+
+    /// Cold launch: the tab this device had last. The session restored meanwhile stays with Code.
+    func restoreStoredTab() {
+        guard isGatewayHome, let tab = storedTab else { return }
+        storedTab = nil
+        guard tab != currentTab, visibleTabs.contains(tab) else { return }
+        selectTab(tab)
+        drawerOpen = false
+    }
+
+    /// The lists say which sessions are workspace sessions: one restored under Code moves to Productivity.
+    func fileWorkspaceSessions(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        workspaceSessionIds.formUnion(ids)
+        tabs.refile(
+            current: navigationPath,
+            isProductivity: { destination in
+                if case .session(let id) = destination { return ids.contains(id) }
+                return false
+            },
+            visible: visibleTabs
+        )
+    }
+
+    /// The app's active session changed (D-109, D-156). The person is never moved to another tab.
+    private func showSessionChange(from oldValue: String, to newValue: String) {
+        let old: NavigationDestination? = oldValue.isEmpty ? nil : .session(oldValue)
+        let new: NavigationDestination? = newValue.isEmpty ? nil : .session(newValue)
+        let isPlaceholder = !newValue.isEmpty && model.serverIsPendingSession
+        // The placeholder left the list: this change is its real id, not a switch to another session.
+        if let placeholder = placeholderSessionId, placeholder == oldValue, !isPlaceholder,
+           !model.serverSessionSummaries.contains(where: { $0.id == placeholder }), let old, let new {
+            tabs.replaceSaved(old, with: new)
+        }
+        placeholderSessionId = isPlaceholder ? newValue : nil
+
+        // Without the tabs (a plain server), the session is shown as it always was.
+        let path = tabs.sessionChanged(
+            current: navigationPath,
+            old: old,
+            new: new,
+            owner: isGatewayHome ? owningTab(forSession: newValue) : .code,
+            startedByPerson: isPlaceholder || !isGatewayHome,
+            visible: visibleTabs,
+            keeping: { destination in
+                switch destination {
+                case .developerLogs, .folderSessions, .projectDetail: return true
+                default: return false
+                }
+            }
+        )
+        guard let path else { return }
+        if navigationPath != path { navigationPath = path }
+        if new != nil { drawerOpen = false } // D-109: a session shown by the app closes the drawer
+    }
+#endif
+
+    /// What needs the person in each tab: code approvals in Code, workspace approvals and proposals in Productivity.
+    func waitingCount(_ tab: AreaTab) -> Int {
+        switch tab {
+        case .code:
+            return AreaRules.codeApprovalCount(model.gatewayApprovals.approvals.map(\.projectId), workspace: workspaceIds)
+        case .productivity:
+            return AreaRules.workspaceApprovalCount(model.gatewayApprovals.approvals.map(\.projectId), workspace: workspaceIds)
+                + (areaModel.pendingProposals ?? 0)
+        case .projects:
+            return 0
+        }
+    }
+
+#if !os(macOS)
+    var areaTabBar: some View {
+        AreaTabBar(tabs: visibleTabs, selected: currentTab, waiting: waitingCount, onSelect: tapTab)
+    }
+#endif
+
+    func startNewSession() {
+        guard model.connectionState == .connected else { return }
+        if model.selectedServerIsGatewayHome {
+            showingNewSessionSheet = true
+        } else {
+            model.sendNewSession()
+        }
+    }
+
+    /// The custom working directory option of the New session menu.
+    func openCustomDirectorySheet() {
+        guard model.connectionState == .connected else { return }
+        customWorkingDirectory = model.workingDirectory
+        showingNewSessionSheet = true
+    }
+
+    /// The New session sheet (moved from the session list, so the Code root can open it too).
+    @ViewBuilder
+    var newSessionSheetContent: some View {
+        if model.selectedServerIsGatewayHome {
+            // A gateway server picks a project, not a path (FR-26).
+            GatewayNewSessionSheet(
+                projects: AreaRules.codeProjects(gatewayHome.projects),
+                initialSelection: gatewayHome.selectedProjectId,
+                blankWorkingDirectory: model.defaultWorkingDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                mcpClient: { [weak model] in model?.selectedGatewayClient() },
+                runners: model.selectedGatewayInfo?.runners ?? [],
+                defaultRunner: model.selectedGatewayInfo?.defaultRunner,
+                controlOffer: { [weak model] runner in
+                    guard let serverId = model?.selectedServerId else { return nil }
+                    return RunnerControlMemory.offer(serverId: serverId, runnerId: runner)
+                },
+                onCancel: { showingNewSessionSheet = false },
+                onCreate: { project, mcpIDs, choice in
+                    // The message belongs to the Agents project. It is kept while the sheet is open, so a start that
+                    // failed can be tried again.
+                    let builderMessage = builderRequest
+                        .flatMap { $0.projectId == project.id && $0.serverId == model.selectedServerId ? $0 : nil }
+                        .map { PendingBuilderMessage(text: $0.firstMessage, slug: $0.slug, serverId: $0.serverId) }
+                    // The person asked for a coding session: show it, also when they started in Productivity (D-156).
+                    if currentTab == .productivity { selectTab(.code) }
+                    let message = await model.startGatewaySession(in: project, mcpIDs: mcpIDs, choice: choice, initialMessage: builderMessage)
+                    if message == nil { showingNewSessionSheet = false }
+                    return message
+                }
+            )
+        } else {
+            NewSessionSheet(
+                workingDirectory: $customWorkingDirectory,
+                usedWorkingDirectories: model.usedWorkingDirectoryHistory,
+                onCancel: { showingNewSessionSheet = false },
+                onCreate: {
+                    model.sendNewSession(workingDirectory: customWorkingDirectory)
+                    showingNewSessionSheet = false
+                }
+            )
+        }
+    }
+
     func sessionTitle(for sessionId: String) -> String {
         model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
     }
@@ -315,52 +541,82 @@ private extension ContentView {
                 .background(ForkColor.page)
                 .ignoresSafeArea()
         } else {
-            SessionListPage(
-                model: model,
-                areaModel: areaModel,
-                splitSelection: $splitSelection,
-                selectedPage: selectedProductivityPage,
-                onOpen: openFromDrawer,
-                onOpenProjects: openProjectsFromDrawer,
-                onOpenLink: { handleDeepLink($0) },
-                onOpenSettings: { showingSettings = true }
-            )
-            .readableColumn()
+            VStack(spacing: 0) {
+                SessionListPage(
+                    model: model,
+                    areaModel: areaModel,
+                    splitSelection: $splitSelection,
+                    selectedPage: selectedProductivityPage,
+                    onOpen: openFromDrawer,
+                    onOpenProjects: openProjectsFromDrawer,
+                    onOpenLink: { handleDeepLink($0) },
+                    onOpenSettings: { showingSettings = true },
+                    usesTabBar: usesTabBar,
+                    onNewSession: startNewSession,
+                    onCustomDirectory: openCustomDirectorySheet
+                )
+                .readableColumn()
+#if !os(macOS)
+                // D-156: beside the fixed column the tabs sit at its foot. On a phone they sit under the main area.
+                if tabBarShown && sidebarPinned { areaTabBar }
+#endif
+            }
         }
     }
 
 #if !os(macOS)
     /// iOS main area (D-109): the open session, or the root. `navigationPath` decides what shows.
     var mainStack: some View {
-        NavigationStack(path: $navigationPath) {
-            mainRoot
-                .toolbar {
-                    DrawerMenuItem(isHidden: sidebarPinned, openDrawer: { drawerOpen = true })
-                    // Beside the column these would be a second copy of its server picker and menu.
-                    if !sidebarPinned {
-                        toolbarContent
+        VStack(spacing: 0) {
+            NavigationStack(path: $navigationPath) {
+                mainRoot
+                    .toolbar {
+                        DrawerMenuItem(isHidden: sidebarPinned, openDrawer: { drawerOpen = true })
+                        // Beside the column these would be a second copy of its server picker and menu.
+                        if !sidebarPinned {
+                            toolbarContent
+                        }
                     }
-                }
-                .navigationDestination(for: NavigationDestination.self, destination: destinationView)
+                    .navigationDestination(for: NavigationDestination.self, destination: destinationView)
+            }
+            if tabBarShown && !sidebarPinned { areaTabBar }
         }
     }
 
-    /// The root of the iOS main area: the Projects view for a gateway server, else a "No session open" view.
+    /// The root of the iOS main area for the selected tab (D-156). A gateway server always has the tab bar.
     @ViewBuilder
     var mainRoot: some View {
-        if sidebarPinned && showsProductivityRoot {
-            // The column is always there, so the productivity area needs a screen of its own at the root.
-            productivityView(.approvals)
-        } else if model.selectedServerIsGatewayHome {
-            ProjectsView(
-                home: model.gatewayHome,
-                isConnected: model.connectionState == .connected,
-                clientProvider: { [weak model] in model?.selectedGatewayClient() },
-                connectionScheme: model.servers.first(where: { $0.id == model.selectedServerId })?.scheme ?? "wss",
-                runners: model.selectedGatewayInfo?.runners ?? [],
-                defaultRunner: model.selectedGatewayInfo?.defaultRunner,
-                onOpenProject: { projectId in navigationPath.append(.projectDetail(projectId)) }
-            )
+        if isGatewayHome {
+            switch currentTab {
+            case .productivity:
+                // Productivity always opens on Today (D-156).
+                productivityView(.today)
+            case .projects:
+                projectsRoot
+            case .code:
+                // Beside the column the main area shows no session, so the list is not repeated here.
+                if sidebarPinned {
+                    NoSessionOpenView(onOpenDrawer: nil)
+                        .navigationTitle("")
+                        .navigationBarTitleDisplayMode(.inline)
+                } else {
+                    CodeSessionsView(
+                        home: model.gatewayHome,
+                        approvals: model.gatewayApprovals,
+                        isConnected: model.connectionState == .connected,
+                        actions: model.gatewaySessionActions,
+                        serverColour: ServerColour.color(index: model.selectedServerId.map { model.serverColourIndex($0) } ?? 0),
+                        runners: model.selectedGatewayInfo?.runners ?? [],
+                        workspaceIds: workspaceIds,
+                        productivityService: model.productivityService(),
+                        onNewSession: startNewSession,
+                        onCustomDirectory: openCustomDirectorySheet,
+                        onOpen: { openFromDrawer(.session($0)) }
+                    )
+                    .navigationTitle("Code")
+                    .navigationBarTitleDisplayMode(.inline)
+                }
+            }
         } else {
             NoSessionOpenView(onOpenDrawer: sidebarPinned ? nil : { drawerOpen = true })
                 .navigationTitle("")
@@ -368,18 +624,43 @@ private extension ContentView {
         }
     }
 
+    /// The Projects tab's root (also the Projects row's destination).
+    @ViewBuilder
+    private var projectsRoot: some View {
+        ProjectsView(
+            home: model.gatewayHome,
+            isConnected: model.connectionState == .connected,
+            clientProvider: { [weak model] in model?.selectedGatewayClient() },
+            connectionScheme: model.servers.first(where: { $0.id == model.selectedServerId })?.scheme ?? "wss",
+            runners: model.selectedGatewayInfo?.runners ?? [],
+            defaultRunner: model.selectedGatewayInfo?.defaultRunner,
+            onOpenProject: { projectId in navigationPath.append(.projectDetail(projectId)) }
+        )
+    }
+
 #endif
 
     /// A row or button in the drawer shows its destination in the main area and closes the drawer (D-109).
     func openFromDrawer(_ destination: NavigationDestination) {
         pendingProductivityLink = nil
+        storedTab = nil
+        switch destination {
+        case .session(let sessionId):
+            selectTab(owningTab(forSession: sessionId))
+        case .productivity:
+            selectTab(.productivity)
+        default:
+            break
+        }
         navigationPath = [destination]
         drawerOpen = false
     }
 
-    /// The drawer's Projects row (D-109): the Projects view is the root of the main area.
+    /// The drawer's Projects row (D-109): the Projects view is the root of the main area, in its tab (D-156).
     func openProjectsFromDrawer() {
         pendingProductivityLink = nil
+        storedTab = nil
+        if usesTabBar { selectTab(.projects) }
         navigationPath = []
         drawerOpen = false
     }
@@ -387,10 +668,6 @@ private extension ContentView {
     /// Starts a session in a project from the project screen, as the gateway's new-session sheet does (FR-26).
     func startSession(in project: GatewayProject, mcpIDs: [String]?, choice: GatewayNewSessionChoice) async -> String? {
         await model.startGatewaySession(in: project, mcpIDs: mcpIDs, choice: choice)
-    }
-
-    private var showsProductivityRoot: Bool {
-        areaModel.area == .productivity && model.productivityService() != nil
     }
 
     /// The productivity screen in the main area, so the drawer can mark its row.
@@ -401,8 +678,14 @@ private extension ContentView {
         let current = navigationPath.first
 #endif
         if case .productivity(let page) = current { return page }
-        if current == nil && sidebarPinned && showsProductivityRoot { return .approvals }
+        if current == nil && currentTab == .productivity { return .today }
         return nil
+    }
+
+    /// The gateway's file source for "Files from this run", on a gateway that lists `files2` (FR-87).
+    func runFileSourceProvider() -> ProjectFileSourceProvider? {
+        guard model.selectedGatewayInfo?.supports("files2") == true else { return nil }
+        return { [weak model] in model?.selectedGatewayClient() }
     }
 
     @ViewBuilder
@@ -414,12 +697,15 @@ private extension ContentView {
             case .today, .upcoming, .tasks:
                 agendaView(page, service: service)
             case .approvals:
-                ProposalInboxView(service: service, inbox: model.gatewayApprovals,
-                                  projects: model.gatewayHome.projects, sessions: model.gatewayHome.sessions)
+                ApprovalsInboxView(inbox: model.gatewayApprovals,
+                                   projects: model.gatewayHome.projects, sessions: model.gatewayHome.sessions,
+                                   service: service)
             case .routines:
-                RoutinesView(service: service, openSession: { openFromDrawer(.session($0)) })
+                RoutinesView(service: service, openSession: { openFromDrawer(.session($0)) },
+                             fileSource: runFileSourceProvider())
             case .tools:
-                ToolsView(service: service, onStart: openStartedSession)
+                ToolsView(service: service, onStart: openStartedSession,
+                          mcpServerId: model.mcpAdminServerId, mcpClient: { [weak model] in model?.selectedGatewayClient() })
             case .newSession:
                 NewAssistantSessionView(service: service, onStart: openStartedSession)
             }
@@ -439,17 +725,24 @@ private extension ContentView {
         let queue = ProductivityCache.defaultQueueURL(serverId: service.draftScope)
         switch page {
         case .today:
-            TodayView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue)
+            TodayView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue,
+                      onOpenSession: openStartedSession)
         case .upcoming:
-            UpcomingView(service: service, cache: cache, serverId: service.draftScope).navigationTitle("Upcoming")
+            UpcomingView(service: service, cache: cache, serverId: service.draftScope, onOpenSession: openStartedSession)
+                .navigationTitle("Upcoming")
         default:
             TasksView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue)
         }
     }
 
     private func openStartedSession(_ sessionId: String) {
+        let serverId = model.selectedServerId
+        // These screens only start workspace sessions, so it is filed under Productivity even if the list
+        // has not named it yet.
+        workspaceSessionIds.insert(sessionId)
         Task {
             await model.gatewayHome.refresh()
+            guard model.selectedServerId == serverId else { return }
             openLinkedSession(sessionId)
         }
     }
@@ -548,7 +841,8 @@ private extension ContentView {
                 onDeleteSession: { session in
                     model.gatewaySessionActions.requestDelete(sessionId: session.sessionId, title: session.title)
                 },
-                git: model.gitStore
+                git: model.gitStore,
+                supportsFiles: model.selectedGatewayInfo?.supports("files2") == true
             )
         case .folderSessions(let path, let displayName):
             FolderSessionsView(
@@ -578,6 +872,10 @@ private extension ContentView {
             },
             onInsert: { validated in
                 model.addValidatedServer(validated)
+            },
+            existingServers: model.servers,
+            onUpdateExisting: { id, validated in
+                model.updateServer(id, with: validated)
             }
         )
     }
@@ -711,6 +1009,7 @@ private enum AddServerSheet: String, Identifiable {
 }
 
 private struct SessionListPage: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var model: AppViewModel
     @ObservedObject var areaModel: ProductivityAreaModel
     @Binding var splitSelection: NavigationDestination?
@@ -723,6 +1022,12 @@ private struct SessionListPage: View {
     var onOpenLink: (URL) -> Void = { _ in }
     /// Opens the Settings sheet from the sidebar's avatar button.
     let onOpenSettings: () -> Void
+    /// iOS (D-156): the tab bar switches areas, so the area segment and the waiting bar are not shown, also
+    /// while the keyboard hides the bar.
+    var usesTabBar: Bool = false
+    /// New session and its custom directory open the sheet that ContentView owns.
+    var onNewSession: () -> Void = {}
+    var onCustomDirectory: () -> Void = {}
     /// Reveals the search field from the header's search button.
     @State private var searchPresented: Bool = false
     @State private var showingProjects: Bool = false
@@ -730,8 +1035,6 @@ private struct SessionListPage: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openWindow) private var openWindow
     @State private var sessionSearchText: String = ""
-    @State private var showingNewSessionSheet: Bool = false
-    @State private var customWorkingDirectory: String = ""
     /// Owned by the app model, so `_acpcode/project/state` reaches it (D-102).
     private var gatewayHome: GatewayHomeModel { model.gatewayHome }
     /// The scheme of the selected server's connection (D-105: credentials need wss).
@@ -970,7 +1273,7 @@ private struct SessionListPage: View {
         let destination = NavigationDestination.session(summary.id)
         destinationTrigger(destination) {
             SessionRow(
-                title: summary.title ?? "New Chat",
+                title: SessionTitle.display(summary.title, startedAt: summary.updatedAt),
                 lastMessage: model.selectedServerId.flatMap {
                     model.getLastMessagePreview(for: $0, sessionId: summary.id)
                 },
@@ -1027,7 +1330,7 @@ private struct SessionListPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if hasProductivityArea {
+                        if hasProductivityArea && !usesTabBar {
                             AreaSwitch(area: $areaModel.area)
                         } else {
                             SidebarTitleBar(title: "ACP Code")
@@ -1062,8 +1365,8 @@ private struct SessionListPage: View {
 
                         SidebarNewSessionRow(
                             isConnected: model.connectionState == .connected,
-                            onNewSession: startNewSession,
-                            onCustomDirectory: openCustomDirectorySheet
+                            onNewSession: onNewSession,
+                            onCustomDirectory: onCustomDirectory
                         )
 
                         if model.selectedServerIsGatewayHome && !gatewayHome.projects.isEmpty {
@@ -1077,7 +1380,8 @@ private struct SessionListPage: View {
                             }
                         }
 
-                        if model.selectedServerIsGatewayHome {
+                        // Before the gateway answers, its lists are empty: the sessions kept on the phone show.
+                        if model.selectedServerIsGatewayHome && model.selectedGatewayIsLive {
                             if !gatewayHome.projects.isEmpty {
                                 SidebarSectionHeader(title: "Sessions")
                             }
@@ -1137,7 +1441,7 @@ private struct SessionListPage: View {
                     if hasProductivityArea {
                         await areaModel.refresh(service: model.productivityService())
                     }
-                    if model.selectedServerIsGatewayHome {
+                    if model.selectedServerIsGatewayHome && model.selectedGatewayIsLive {
                         async let home: Void = gatewayHome.refresh()
                         async let approvals: Void = model.gatewayApprovals.refresh()
                         _ = await (home, approvals)
@@ -1165,7 +1469,7 @@ private struct SessionListPage: View {
             }
 
             SidebarBottomBar(onSettings: onOpenSettings) {
-                if hasProductivityArea {
+                if hasProductivityArea && !usesTabBar {
                     OtherAreaBar(count: area == .code ? productivityWaiting : codeWaiting,
                                  area: area == .code ? .productivity : .code) {
                         areaModel.area = area == .code ? .productivity : .code
@@ -1194,7 +1498,7 @@ private struct SessionListPage: View {
             }
         }
         .gatewaySessionDialogs(model.gatewaySessionActions)
-        .task(id: "\(model.selectedServerId?.uuidString ?? "")|\(hasProductivityArea)|\(areaModel.area.rawValue)") {
+        .task(id: "\(model.selectedServerId?.uuidString ?? "")|\(hasProductivityArea)|\(model.selectedGatewayIsLive)|\(areaModel.area.rawValue)") {
             if hasProductivityArea {
                 await areaModel.refresh(service: model.productivityService())
             }
@@ -1219,38 +1523,9 @@ private struct SessionListPage: View {
                 inbox: model.gatewayApprovals,
                 projects: gatewayHome.projects,
                 sessions: gatewayHome.sessions,
-                excluding: hasProductivityArea ? workspaceIds : [],
+                service: model.productivityService(),
                 onClose: { showingApprovals = false }
             )
-        }
-        .sheet(isPresented: $showingNewSessionSheet) {
-            if model.selectedServerIsGatewayHome {
-                // A gateway server picks a project, not a path (FR-26).
-                GatewayNewSessionSheet(
-                    projects: AreaRules.codeProjects(gatewayHome.projects),
-                    initialSelection: gatewayHome.selectedProjectId,
-                    blankWorkingDirectory: model.defaultWorkingDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                    mcpClient: { [weak model] in model?.selectedGatewayClient() },
-                    runners: model.selectedGatewayInfo?.runners ?? [],
-                    defaultRunner: model.selectedGatewayInfo?.defaultRunner,
-                    onCancel: { showingNewSessionSheet = false },
-                    onCreate: { project, mcpIDs, choice in
-                        let message = await model.startGatewaySession(in: project, mcpIDs: mcpIDs, choice: choice)
-                        if message == nil { showingNewSessionSheet = false }
-                        return message
-                    }
-                )
-            } else {
-                NewSessionSheet(
-                    workingDirectory: $customWorkingDirectory,
-                    usedWorkingDirectories: model.usedWorkingDirectoryHistory,
-                    onCancel: { showingNewSessionSheet = false },
-                    onCreate: {
-                        model.sendNewSession(workingDirectory: customWorkingDirectory)
-                        showingNewSessionSheet = false
-                    }
-                )
-            }
         }
         .toolbar {
             if model.selectedServerIsGatewayHome {
@@ -1289,9 +1564,10 @@ private struct SessionListPage: View {
             }
 
         }
-        .task(id: gatewayRefreshKey) {
+        .task(id: GatewayHomePollRule.taskKey(base: gatewayRefreshKey, isActive: scenePhase == .active)) {
             // The gateway answers the projects, sessions and approvals from its own database. While the home
-            // is on screen they refresh every 15 s; a leave or a server change ends the loop.
+            // is on screen and the app is active they refresh every 15 s; a leave, a server change or the app
+            // going to the background ends the loop. Coming back to the foreground refreshes at once.
             guard model.selectedServerIsGatewayHome else {
                 gatewayHome.configure(serverId: model.selectedServerId, clientProvider: nil)
                 model.gatewayApprovals.configure(clientProvider: nil)
@@ -1300,11 +1576,12 @@ private struct SessionListPage: View {
             let provider: () -> GatewayClient? = { [weak model] in model?.selectedGatewayClient() }
             gatewayHome.configure(serverId: model.selectedServerId, clientProvider: provider)
             model.gatewayApprovals.configure(clientProvider: provider)
+            guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 async let home: Void = gatewayHome.refresh()
                 async let approvals: Void = model.gatewayApprovals.refresh()
                 _ = await (home, approvals)
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                try? await Task.sleep(nanoseconds: GatewayHomePollRule.intervalNanoseconds)
             }
         }
         .onAppear {
@@ -1324,7 +1601,7 @@ private struct SessionListPage: View {
 
     /// Changes when the gateway loop must restart: another server, or the same one connected again.
     private var gatewayRefreshKey: String {
-        "\(model.selectedServerId?.uuidString ?? "-")|\(model.selectedServerIsGatewayHome)|\(model.connectionState)"
+        "\(model.selectedServerId?.uuidString ?? "-")|\(model.selectedServerIsGatewayHome)|\(model.selectedGatewayIsLive)|\(model.connectionState)"
     }
 
     private var summaryCard: some View {
@@ -1393,7 +1670,7 @@ private struct SessionListPage: View {
                         .padding(.vertical, 4)
                         .background(
                             Capsule()
-                                .fill(Color.green.opacity(0.15))
+                                .fill(ForkColor.toneFill(.ok))
                         )
                         .foregroundStyle(.green)
                     }
@@ -1465,7 +1742,7 @@ private struct SessionListPage: View {
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     }
-                    .foregroundStyle(model.connectionState == .connected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
+                    .foregroundStyle(model.connectionState == .connected ? AnyShapeStyle(.secondary) : AnyShapeStyle(ForkColor.tone(.approval)))
                 }
             }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1479,22 +1756,6 @@ private struct SessionListPage: View {
     }
 
     /// New session, as the old footer and toolbar ran it. A gateway picks a project first (FR-26).
-    private func startNewSession() {
-        guard model.connectionState == .connected else { return }
-        if model.selectedServerIsGatewayHome {
-            showingNewSessionSheet = true
-        } else {
-            model.sendNewSession()
-        }
-    }
-
-    /// The custom working directory option of the New session menu.
-    private func openCustomDirectorySheet() {
-        guard model.connectionState == .connected else { return }
-        customWorkingDirectory = model.workingDirectory
-        showingNewSessionSheet = true
-    }
-
     private func filterSessions(_ sessions: [SessionSummary]) -> [SessionSummary] {
         let query = sessionSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return sessions }
@@ -1635,7 +1896,7 @@ enum SessionTimeGroup: CaseIterable, Hashable {
         case .earlier:
             return "Earlier"
         case .unknown:
-            return "Unknown"
+            return "No date"
         }
     }
 
@@ -1804,18 +2065,16 @@ private struct NewSessionSheet: View {
 
     @ViewBuilder
     private var formSections: some View {
-        Section {
+        NewSessionSection(header: NewSessionCopy.placeHeader, content: {
             TextField("Working directory", text: $workingDirectory)
 #if os(iOS)
                 .textInputAutocapitalization(.never)
 #endif
                 .disableAutocorrection(true)
                 .font(.system(.body, design: .monospaced))
-        } header: {
-            Text("Working Directory")
-        } footer: {
-            Text("The directory where the agent will operate for this session.")
-        }
+        }, footer: {
+            Text(NewSessionCopy.placeFooter)
+        })
 
         let trimmedCurrent = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
         let history = usedWorkingDirectories.filter { $0 != trimmedCurrent }
@@ -2175,7 +2434,7 @@ private struct FolderSessionsView: View {
         let summary = session.summary
         return destinationTrigger(.session(summary.id)) {
             SessionRow(
-                title: summary.title ?? "New Chat",
+                title: SessionTitle.display(summary.title, startedAt: summary.updatedAt),
                 lastMessage: model.selectedServerId.flatMap {
                     model.getLastMessagePreview(for: $0, sessionId: summary.id)
                 },

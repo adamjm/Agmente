@@ -86,7 +86,7 @@ test('a workspace session gets one gateway entry; the proxy lists and runs only 
     await admin(gw, ['mcp-server', 'sync', id]);
     const listing = await admin(gw, ['tool-rule', 'list', id]);
     const reviewed = (tool) => listing.split('\n').find((l) => l.includes(`"${tool}"`)).match(/schema=(\S+)/)[1];
-    await admin(gw, ['tool-rule', 'set', id, 'read_mail', '--rule', 'runs', '--class', 'read', '--reviewed', reviewed('read_mail')]);
+    await admin(gw, ['tool-rule', 'set', id, 'read_mail', '--rule', 'runs', '--class', 'read', '--reversible', 'yes', '--reviewed', reviewed('read_mail')]);
 
     const { ws } = await connect(gw.url, auth());
     const created = await rpc(ws, 'session/new', { cwd: gw.dirs.workspace, mcpServers: [] });
@@ -99,7 +99,7 @@ test('a workspace session gets one gateway entry; the proxy lists and runs only 
     const [gwEntry] = params.mcpServers;
     assert.equal(gwEntry.name, 'gw');
     assert.equal(gwEntry.type, 'http');
-    assert.match(gwEntry.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    assert.match(gwEntry.url, /^http:\/\/localhost:\d+\/mcp$/, "the agent must be given localhost (D-122)");
     assert.ok(!JSON.stringify(params).includes(mcp.url), 'the upstream URL must not reach the agent');
     const token = gwEntry.headers[0].value.replace(/^Bearer /, '');
     assert.equal(gwEntry.headers[0].name, 'Authorization');

@@ -37,9 +37,9 @@ struct GatewayNewProjectSheet: View {
 
                 if !model.runnerChoices.isEmpty {
                     Section {
-                        Picker("Runner", selection: $model.selectedRunner) {
+                        Picker("Agent", selection: $model.selectedRunner) {
                             ForEach(model.runnerChoices, id: \.id) { runner in
-                                Text(runner.name).tag(Optional(runner.id))
+                                RunnerIsolationLabel(runner: runner).tag(Optional(runner.id))
                             }
                         }
                         .accessibilityIdentifier("newProjectRunner")

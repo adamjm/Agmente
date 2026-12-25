@@ -45,8 +45,6 @@ struct AllSessionRow: Equatable, Identifiable {
 }
 
 enum AllSessionsList {
-    static let untitledTitle = "New Chat"
-
     /// Rows from every connection, newest first. A session with no date goes last, in the order it came.
     /// A non-empty `query` keeps rows whose title or session id contains it, ignoring case.
     static func rows(from servers: [AllSessionsServerInput], query: String = "") -> [AllSessionRow] {
@@ -57,7 +55,7 @@ enum AllSessionsList {
             let connectionName = displayConnectionName(server.serverName)
             let builder = AgentBuilder.detect(agentName: server.agentName, serverName: server.serverName, isCodex: server.isCodex)
             for session in server.sessions {
-                let title = displayTitle(session.title)
+                let title = SessionTitle.display(session.title, startedAt: session.updatedAt)
                 if !needle.isEmpty,
                    !title.lowercased().contains(needle),
                    !session.id.lowercased().contains(needle) {
@@ -69,7 +67,7 @@ enum AllSessionsList {
                     title: title,
                     date: session.updatedAt,
                     connectionName: connectionName,
-                    agentName: server.agentName,
+                    agentName: agentLabel(for: builder, server: server),
                     builder: builder,
                     isSelectedServer: server.isSelected,
                     isConnected: server.isConnected,
@@ -95,9 +93,12 @@ enum AllSessionsList {
         .map(\.row)
     }
 
-    static func displayTitle(_ title: String?) -> String {
-        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? untitledTitle : trimmed
+    /// The name an agent's badge speaks. An agent this app does not recognise is named after its connection
+    /// (plan 27.2), not "Agent". A known builder keeps the agent's own name.
+    static func agentLabel(for builder: AgentBuilder, server: AllSessionsServerInput) -> String? {
+        guard builder == .unknown else { return server.agentName }
+        let name = server.serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? server.agentName : name
     }
 
     private static func displayConnectionName(_ name: String) -> String {

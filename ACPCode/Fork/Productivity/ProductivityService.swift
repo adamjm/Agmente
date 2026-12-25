@@ -6,6 +6,10 @@ import Foundation
 protocol ProductivityService: AnyObject {
     func today() async throws -> ProdToday
     func upcoming() async throws -> [ProdDay]
+    /// The next days and the "Worth planning now" list, from one read.
+    func upcomingAndPlanning() async throws -> (days: [ProdDay], planning: [ProdPlanItem])
+    /// Starts a workspace session that plans time for one task. Returns its id; the session is opened by the caller.
+    func planTask(serverId: String, itemId: String) async throws -> String
     func tasks() async throws -> [ProdTask]
     func pendingProposals() async throws -> [ProdProposal]
     func proposal(id: String) async throws -> ProdProposal
@@ -62,10 +66,14 @@ extension ProductivityService {
     func draftStart(description: String, serverIds: [String]) async throws -> ProdDraft { throw ProductivityError.unavailable }
     func draftStatus(draftId: String?) async throws -> ProdDraft { throw ProductivityError.unavailable }
     func draftCancel(draftId: String) async throws -> ProdDraft { throw ProductivityError.unavailable }
+    func upcomingAndPlanning() async throws -> (days: [ProdDay], planning: [ProdPlanItem]) { (try await upcoming(), []) }
+    func planTask(serverId: String, itemId: String) async throws -> String { throw ProductivityError.unavailable }
 }
 
 enum ProductivityError: Error, Equatable {
     case changed, expired, notFound, staleVersion, notRehearsed, offline, alreadyDecided
+    /// The planning session was made, but its prompt was not sent. The session is the one to open.
+    case planPromptNotSent(String)
     /// The gateway has no such feature yet (routines, today, tasks) or no productivity workspace.
     case unavailable
     /// The Mac answered but could not reach the service behind it. Nothing was sent, so it may be sent again.
@@ -94,6 +102,7 @@ enum ProductivityError: Error, Equatable {
         case .staleVersion: return "Changed elsewhere. Reload."
         case .notRehearsed: return "Rehearse this version before you turn it on."
         case .offline: return "Your Mac can't be reached."
+        case .planPromptNotSent: return "The session opened, but its prompt was not sent. Nothing was planned."
         }
     }
 }

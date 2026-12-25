@@ -70,13 +70,13 @@ struct CodexSessionDetailView: View {
                 Button(action: scrollTranscriptToBottom) {
                     if #available(iOS 26, macOS 26, *) {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .padding(12)
                             .glassEffect(.regular.interactive(), in: .circle)
                     } else {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .padding(10)
                             .background(.ultraThinMaterial, in: Circle())
@@ -235,42 +235,17 @@ private extension CodexSessionDetailView {
             }
             return UIColor(red: 224.0 / 255.0, green: 123.0 / 255.0, blue: 65.0 / 255.0, alpha: 1)
         })
-        static let warning = Color(uiColor: UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 255.0 / 255.0, green: 183.0 / 255.0, blue: 77.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 235.0 / 255.0, green: 145.0 / 255.0, blue: 29.0 / 255.0, alpha: 1)
-        })
+        static let warning = Color(uiColor: ForkColor.uiColor(.approval))
         static let detail = Color(uiColor: UIColor { traitCollection in
             if traitCollection.userInterfaceStyle == .dark {
                 return UIColor(red: 205.0 / 255.0, green: 190.0 / 255.0, blue: 183.0 / 255.0, alpha: 1)
             }
             return UIColor(red: 127.0 / 255.0, green: 110.0 / 255.0, blue: 100.0 / 255.0, alpha: 1)
         })
-        static let approveForeground = Color(uiColor: UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 92.0 / 255.0, green: 214.0 / 255.0, blue: 129.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 38.0 / 255.0, green: 150.0 / 255.0, blue: 71.0 / 255.0, alpha: 1)
-        })
-        static let approveBackground = Color(uiColor: UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 44.0 / 255.0, green: 82.0 / 255.0, blue: 55.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 210.0 / 255.0, green: 239.0 / 255.0, blue: 219.0 / 255.0, alpha: 1)
-        })
-        static let declineForeground = Color(uiColor: UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 255.0 / 255.0, green: 109.0 / 255.0, blue: 107.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 198.0 / 255.0, green: 46.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
-        })
-        static let declineBackground = Color(uiColor: UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return UIColor(red: 92.0 / 255.0, green: 54.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
-            }
-            return UIColor(red: 245.0 / 255.0, green: 221.0 / 255.0, blue: 220.0 / 255.0, alpha: 1)
-        })
+        static let approveForeground = Color(uiColor: ForkColor.uiColor(.ok))
+        static let approveBackground = Color(uiColor: ForkColor.uiColor(.ok, fill: true))
+        static let declineForeground = Color(uiColor: ForkColor.uiColor(.error))
+        static let declineBackground = Color(uiColor: ForkColor.uiColor(.error, fill: true))
     }
 
     var chatTranscript: some View {
@@ -729,8 +704,8 @@ private extension CodexSessionDetailView {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(serverViewModel.enabledSkillNames.isEmpty ? ForkColor.sidebarSelected : Color.purple.opacity(0.15))
-            .foregroundStyle(serverViewModel.enabledSkillNames.isEmpty ? ForkColor.textSecondary : Color.purple)
+            .background(serverViewModel.enabledSkillNames.isEmpty ? ForkColor.sidebarSelected : ForkColor.toneFill(.accent))
+            .foregroundStyle(serverViewModel.enabledSkillNames.isEmpty ? ForkColor.textSecondary : ForkColor.tone(.accent))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
 #if os(iOS)
@@ -792,8 +767,8 @@ private extension CodexSessionDetailView {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(serverViewModel.permissionPreset == .fullAccess ? Color.orange.opacity(0.18) : ForkColor.sidebarSelected)
-            .foregroundStyle(serverViewModel.permissionPreset == .fullAccess ? Color.orange : ForkColor.textSecondary)
+            .background(serverViewModel.permissionPreset == .fullAccess ? ForkColor.toneFill(.approval) : ForkColor.sidebarSelected)
+            .foregroundStyle(serverViewModel.permissionPreset == .fullAccess ? ForkColor.tone(.approval) : ForkColor.textSecondary)
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
 #if os(iOS)
@@ -821,6 +796,7 @@ private extension CodexSessionDetailView {
             .foregroundStyle(serverViewModel.isPlanModeEnabled ? ForkColor.buttonPrimary : ForkColor.textSecondary)
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
+        .forkHitTarget()
         .buttonStyle(.plain)
     }
 
@@ -894,7 +870,7 @@ private extension CodexSessionDetailView {
                 }
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18))
+                    .font(.title3)
                     .foregroundStyle(ForkColor.textSecondary)
                     .forkHitTarget()
                     .accessibilityLabel("Clear selected command")
@@ -1022,8 +998,9 @@ private extension CodexSessionDetailView {
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption2)
                 }
-                .foregroundStyle(.purple)
+                .foregroundStyle(ForkColor.named(.violet))
             }
+            .forkHitTarget()
             .buttonStyle(.plain)
 
             if isExpanded {
@@ -1052,7 +1029,7 @@ private extension CodexSessionDetailView {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Color.purple.opacity(0.08))
+        .background(ForkColor.toneFill(.accent))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
@@ -1072,7 +1049,7 @@ private extension CodexSessionDetailView {
             HStack(spacing: 8) {
                 Image(systemName: toolIconName(for: kind))
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ForkColor.tone(.approval))
                 Text(title)
                     .font(.caption.monospaced())
                     .foregroundStyle(.primary)
@@ -1125,11 +1102,11 @@ private extension CodexSessionDetailView {
         case "completed":
             Image(systemName: "checkmark.circle.fill")
                 .font(.footnote)
-                .foregroundStyle(.green)
+                .foregroundStyle(ForkColor.tone(.ok))
         case "failed":
             Image(systemName: "xmark.circle.fill")
                 .font(.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(ForkColor.tone(.error))
         case "pending", "in_progress", "running":
             ProgressView()
                 .progressViewStyle(.circular)
@@ -1137,7 +1114,7 @@ private extension CodexSessionDetailView {
         case "awaiting_permission":
             Image(systemName: "exclamationmark.shield.fill")
                 .font(.footnote)
-                .foregroundStyle(.orange)
+                .foregroundStyle(ForkColor.tone(.approval))
         default:
             EmptyView()
         }
@@ -1159,16 +1136,16 @@ private extension CodexSessionDetailView {
         return AnyView(VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "hammer.fill")
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.body.weight(.regular))
                 Text(segment.toolCall?.title ?? segment.text)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
 
                 Spacer(minLength: 6)
 
                 if isAwaitingApproval || isAwaitingPermission {
                     Image(systemName: "exclamationmark.shield.fill")
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.title3.weight(.regular))
                         .foregroundStyle(ToolCallCardStyle.warning)
                 }
             }
@@ -1177,7 +1154,7 @@ private extension CodexSessionDetailView {
             if let output = segment.toolCall?.output, !output.isEmpty {
                 let displayOutput = output.truncatedToolOutput(maxLines: 5, maxChars: 1_200)
                 Text(displayOutput)
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.subheadline.weight(.regular))
                     .foregroundStyle(ToolCallCardStyle.detail)
             }
 
@@ -1203,7 +1180,7 @@ private extension CodexSessionDetailView {
 
         return HStack(alignment: .top, spacing: 8) {
             Image(systemName: "hammer.fill")
-                .font(.system(size: 16, weight: .regular))
+                .font(.callout.weight(.regular))
                 .foregroundStyle(ToolCallCardStyle.hammer)
                 .padding(.top, 2)
 
@@ -1249,21 +1226,21 @@ private extension CodexSessionDetailView {
         VStack(alignment: .leading, spacing: 8) {
             if let reason, !reason.isEmpty {
                 Text("Reason: \(reason)")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.subheadline.weight(.regular))
                     .foregroundStyle(ToolCallCardStyle.detail)
                     .lineLimit(3)
             }
 
             if let command, !command.isEmpty {
                 Text("Command: \(command)")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.subheadline.weight(.regular))
                     .foregroundStyle(ToolCallCardStyle.detail)
                     .lineLimit(2)
             }
 
             if let cwd, !cwd.isEmpty {
                 Text("CWD: \(cwd)")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.subheadline.weight(.regular))
                     .foregroundStyle(ToolCallCardStyle.detail)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -1323,9 +1300,9 @@ private extension CodexSessionDetailView {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.body.weight(.regular))
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -1335,6 +1312,7 @@ private extension CodexSessionDetailView {
             .foregroundStyle(foreground)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
+        .forkHitTarget()
         .buttonStyle(.plain)
     }
 

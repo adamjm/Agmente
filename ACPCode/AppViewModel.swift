@@ -60,7 +60,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         }
     }
     @Published private(set) var servers: [ACPServerConfiguration] = []
-    @Published var selectedServerId: UUID?
+    @Published var selectedServerId: UUID? {
+        didSet { if selectedServerId != oldValue { refreshBuilderAvailability() } }
+    }
 
     // Phase 2: ServerViewModel instances (one per server)
     // Uses existential type to support both ACP and Codex server view models
@@ -78,6 +80,12 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         selectedServerId.flatMap { gatewayInfos[$0] }
     }
 
+    /// True once the selected server answered `initialize` in this run. `gatewayInfos` may hold the phone's
+    /// copy from an earlier run: it decides what is shown, never what is sent to the server.
+    var selectedGatewayIsLive: Bool {
+        selectedServerViewModel?.hasAppliedInitializeResult == true
+    }
+
     /// True when the selected server is the gateway and offers projects and sessions (FR-26).
     var selectedServerIsGatewayHome: Bool {
         guard let info = selectedGatewayInfo else { return false }
@@ -86,7 +94,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
 
     /// A client for the selected gateway server, or nil.
     func selectedGatewayClient() -> GatewayClient? {
-        selectedServerViewModel?.gatewayClient
+        selectedGatewayIsLive ? selectedServerViewModel?.gatewayClient : nil
     }
 
     var selectedServerViewModel: ServerViewModel? {
@@ -219,6 +227,8 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     private var connectedProtocols: [UUID: ACPConnectedProtocol] = [:]
     /// Servers that identified themselves as the ACPCode gateway in `initialize` (D-026).
     @Published private(set) var gatewayInfos: [UUID: GatewayInfo] = [:]
+    /// The phone's copy of each gateway's identity (`GatewayInfoCache`), written on every live `initialize`.
+    let gatewayInfoCache: GatewayInfoCache
     /// The selected gateway's open approvals (FR-22). The home shows a banner for them.
     let gatewayApprovals = ApprovalsInboxModel()
     /// Elicitation forms the gateway asked the selected gateway's session for (FR-44, PLAN 6C.3).
@@ -376,15 +386,20 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         defaults: UserDefaults = .standard,
         connectionManager: ACPClientManager? = nil,
         shouldStartNetworkMonitoring: Bool = true,
-        shouldConnectOnStartup: Bool = true
+        shouldConnectOnStartup: Bool = true,
+        gatewayInfoCache: GatewayInfoCache = .defaultCache()
     ) {
         self.storage = storage
         self.defaults = defaults
+        self.gatewayInfoCache = gatewayInfoCache
         self.serverLifecycleController = ServerLifecycleController(storage: storage, defaults: defaults)
         self.serverLifecycleController.migrateLegacyConnectionDefaultsIfNeeded(connectionManagerProvided: connectionManager != nil)
+        // The phone keeps trying while the app is active, waits at most 30 s between tries, and stops only on a refused
+        // credential (FR-92). The client's own default stays at 3 attempts.
         self.connectionManager = connectionManager ?? ACPClientManager(
             defaults: defaults,
-            shouldStartNetworkMonitoring: shouldStartNetworkMonitoring
+            shouldStartNetworkMonitoring: shouldStartNetworkMonitoring,
+            maxReconnectAttempts: ACPClientManager.keepTryingReconnects
         )
         self.connectionManager.initializationPayloadProvider = { [weak self] in
             self?.makeInitializationPayload()
@@ -404,6 +419,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         // (no longer setting up a single sessionViewModel observation here)
 
         servers = serverLifecycleController.loadServersFromStorage()
+        // FR-65: a gateway's identity from its last live answer shows its tabs before any connection (PLAN 13.8).
+        // A live `initialize` replaces it (`applyInitializeResult`); a removed server has none.
+        gatewayInfos = GatewayInfoCache.restore(serverIds: servers.map(\.id), cache: gatewayInfoCache)
         restoreSelectionFromDefaults()
         devModeEnabled = defaults.bool(forKey: devModeKey)
         codexSessionLoggingEnabled = defaults.bool(forKey: codexSessionLoggingKey)
@@ -482,6 +500,16 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         // D-106: a gateway that does not know a session this app opens hands it to the session actions.
         viewModel.onGatewaySessionUnknown = { [weak self] sessionId in
             Task { await self?.gatewaySessionActions.sessionUnknown(sessionId) }
+        }
+        // Tail replay (goals plan 23.5, part D): the session state logged before the loaded turns is applied first.
+        viewModel.onGatewayTailState = { [weak self] sessionId, state in
+            guard let self, self.sessionId == sessionId else { return }
+            for message in state where message["method"]?.stringValue == "session/update" {
+                if let params = message["params"] { self.handleChatUpdate(params) }
+            }
+        }
+        viewModel.onGatewayHeldEvents = { [weak self] events in
+            for params in events { self?.handleGatewayEvent(params) }
         }
         // A gateway has no session/list: its session list is reloaded through the gateway home's own calls.
         viewModel.onGatewayHomeRefresh = { [weak self] in
@@ -887,7 +915,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 ))
             }
 
-            return .failure(AddServerValidationError.networkError("Unable to reach \(label): \(error.localizedDescription)"))
+            return .failure(AddServerValidationError.networkError(ConnectFailureText.sentence(label: label, error: error)))
         }
 
         let validated = ValidatedServerConfiguration(
@@ -926,6 +954,22 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         )
     }
 
+    static let queuedForOldAddressText =
+        "Not sent: the server's address changed. Check your tasks, then remove this or add it again."
+
+    /// The server now points somewhere else: what the previous one said about itself no longer holds.
+    private func forgetGatewayIdentity(serverId: UUID) {
+        gatewayInfos.removeValue(forKey: serverId)
+        gatewayInfoCache.remove(serverId: serverId.uuidString)
+        let cache = ProductivityCache(directory: gatewayInfoCache.directory)
+        cache.removeCopy(serverId: serverId.uuidString)
+        // Tasks queued for the previous address are not sent to the new one.
+        if let queue = try? cache.queueURL(serverId: serverId.uuidString) {
+            PendingTaskQueues.shared(for: queue).hold(reason: Self.queuedForOldAddressText)
+        }
+        (serverViewModels[serverId] as? ServerViewModel)?.forgetGatewayInfo()
+    }
+
     func updateServer(_ id: UUID, with config: ValidatedServerConfiguration) {
         guard let index = servers.firstIndex(where: { $0.id == id }) else { return }
 
@@ -962,6 +1006,10 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                                 servers[index].cfAccessClientId != updated.cfAccessClientId ||
                                 servers[index].cfAccessClientSecret != updated.cfAccessClientSecret
 
+        if servers[index].scheme != updated.scheme || servers[index].host != updated.host
+            || servers[index].serverType != updated.serverType {
+            forgetGatewayIdentity(serverId: id)
+        }
         servers[index] = updated
         serverLifecycleController.persistServer(updated)
         updateServerViewModel(for: updated)
@@ -1191,6 +1239,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             return
         }
 
+        if servers[index].scheme != normalized.scheme || servers[index].host != normalized.host {
+            forgetGatewayIdentity(serverId: serverId)
+        }
         servers[index].scheme = normalized.scheme
         servers[index].host = normalized.host
         servers[index].token = token
@@ -1971,18 +2022,24 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
 
     /// A new gateway session with the MCP servers the new-session sheet chose (D-107). Nil sends no key.
     /// `runner` is a runner id other than the project's own, or nil.
-    func sendNewGatewaySession(workingDirectory: String, mcpEnabledIDs: [String]?, runner: String? = nil, autoApprove: Bool? = nil) {
+    func sendNewGatewaySession(
+        workingDirectory: String,
+        mcpEnabledIDs: [String]?,
+        runner: String? = nil,
+        autoApprove: Bool? = nil,
+        controls: RunnerControlChoice? = nil
+    ) {
         guard let serverViewModel = selectedServerViewModel else {
             sendNewSession(workingDirectory: workingDirectory)
             return
         }
-        serverViewModel.startNewSession(workingDirectory: workingDirectory, mcpEnabledIDs: mcpEnabledIDs, runner: runner, autoApprove: autoApprove)
+        serverViewModel.startNewSession(workingDirectory: workingDirectory, mcpEnabledIDs: mcpEnabledIDs, runner: runner, autoApprove: autoApprove, controls: controls)
     }
 
     /// Starts a gateway session from the new-session sheet, with the runner and worktree choice. With a worktree,
     /// the gateway makes it first and the home list is reloaded and shows it. Returns the gateway's message
     /// when the worktree could not be made (and then nothing is started), else nil.
-    func startGatewaySession(in project: GatewayProject, mcpIDs: [String]?, choice: GatewayNewSessionChoice) async -> String? {
+    func startGatewaySession(in project: GatewayProject, mcpIDs: [String]?, choice: GatewayNewSessionChoice, initialMessage: PendingBuilderMessage? = nil) async -> String? {
         await GatewayNewSessionStarter.start(
             project: project,
             choice: choice,
@@ -1992,7 +2049,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 if let child { self?.gatewayHome.select(projectId: child.id) }
             },
             begin: { [weak self] cwd, runner in
-                self?.sendNewGatewaySession(workingDirectory: cwd, mcpEnabledIDs: mcpIDs, runner: runner, autoApprove: choice.autoApprove)
+                // The builder's first message goes into the composer of the new session; it is never sent.
+                self?.selectedServerViewModel?.pendingFirstDraft = initialMessage
+                self?.sendNewGatewaySession(workingDirectory: cwd, mcpEnabledIDs: mcpIDs, runner: runner, autoApprove: choice.autoApprove, controls: choice.controls)
             }
         )
     }
@@ -2444,8 +2503,25 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         connectionManager.setServiceForTesting(service)
     }
 
-    private func applyInitializeResult(_ parsed: ACPInitializeResult, serverId: UUID) {
+    /// The builder screens follow the selected server only: another server's answer must not switch them.
+    private func refreshBuilderAvailability() {
+        let info = selectedGatewayInfo
+        BuilderAvailability.shared.update(offered: info?.supports("builder") == true, runners: info?.runners ?? []) { [weak self] in
+            // The selected server's own connection, read when a builder screen opens. Nil when not connected.
+            guard let self, let id = self.selectedServerId, let client = self.selectedGatewayClient() else { return nil }
+            return BuilderConnection(serverId: id, client: client, keys: KeychainDeviceKeyStore(), productivity: self.productivityService())
+        }
+    }
+
+    /// Internal so a test can give the model a server's answer.
+    func applyInitializeResult(_ parsed: ACPInitializeResult, serverId: UUID) {
         gatewayInfos[serverId] = parsed.gateway
+        refreshBuilderAvailability()
+        if let gateway = parsed.gateway {
+            try? gatewayInfoCache.save(gateway, serverId: serverId.uuidString)
+        } else {
+            gatewayInfoCache.remove(serverId: serverId.uuidString)
+        }
         if parsed.gateway?.supports("push") == true { Task { @MainActor in await self.syncPushToken(serverId: serverId) } }
         (serverViewModels[serverId] as? ServerViewModel)?.updateGatewayInfo(parsed.gateway)
         switch parsed.connectedProtocol {
@@ -2884,6 +2960,10 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             append(line, redrawsApp: redraws)
             return
         }
+        if case .request(let request) = message, ACPLogRedaction.secretMethods.contains(request.method) {
+            append("\(direction) \(request.method): params not logged", redrawsApp: redraws)
+            return
+        }
         if shouldSummarizeServerLog(method: label) {
             append(summarizedServerLogLine(direction: direction, label: label), redrawsApp: redraws)
             return
@@ -3250,8 +3330,8 @@ struct ChatMessage: Identifiable, Equatable {
     var images: [ChatImageData]
     var isError: Bool
 
-    init(role: Role, content: String, isStreaming: Bool, segments: [AssistantSegment] = [], images: [ChatImageData] = [], isError: Bool = false) {
-        self.id = UUID()
+    init(id: UUID? = nil, role: Role, content: String, isStreaming: Bool, segments: [AssistantSegment] = [], images: [ChatImageData] = [], isError: Bool = false) {
+        self.id = id ?? UUID()
         self.role = role
         self.content = content
         self.isStreaming = isStreaming
@@ -3379,8 +3459,8 @@ struct AssistantSegment: Identifiable, Equatable {
     /// Transient agent image/resource (ACPCode/Fork/ForkMedia.swift). Not persisted; `text` is its fallback.
     var media: ForkMediaItem?
 
-    init(kind: Kind, text: String = "", toolCall: ToolCallDisplay? = nil, media: ForkMediaItem? = nil) {
-        self.id = UUID()
+    init(id: UUID? = nil, kind: Kind, text: String = "", toolCall: ToolCallDisplay? = nil, media: ForkMediaItem? = nil) {
+        self.id = id ?? UUID()
         self.kind = kind
         self.text = text
         self.toolCall = toolCall

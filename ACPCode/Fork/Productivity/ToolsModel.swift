@@ -55,8 +55,9 @@ struct ToolsBadge: Equatable {
 @MainActor
 final class ToolsModel: ObservableObject {
     static let intro = "Servers on your gateway. Set what each tool may do, then add them to a session or routine."
-    static let emptyText = "No servers yet. Add one on your Mac with acpcode-gateway mcp-server put."
+    static let emptyText = "No tool servers yet. Add one in Settings, under MCP servers, or on your Mac."
     static let footer = "Add servers and sign-ins on your Mac. Sign-in details never reach this phone or the agent."
+    static let footerWithAdmin = "Add a server here, or on your Mac. Sign-in details never reach this phone or the agent."
 
     @Published private(set) var servers: [ProdServer] = []
     @Published private(set) var isLoading = false

@@ -54,6 +54,36 @@
         "/opt/homebrew",
         "/usr/local"
       ]
+    },
+    "assistant": {
+      "name": "Assistant",
+      "command": [
+        "/opt/homebrew/bin/omp",
+        "acp"
+      ],
+      "envPassthrough": [
+        "PATH",
+        "HOME",
+        "LANG"
+      ],
+      "allowedDomains": [
+        "model-gateway.example.com"
+      ]
+    },
+    "assistant-shell": {
+      "name": "Assistant (shell)",
+      "command": [
+        "/opt/homebrew/bin/omp",
+        "acp"
+      ],
+      "envPassthrough": [
+        "PATH",
+        "HOME",
+        "LANG"
+      ],
+      "allowedDomains": [
+        "model-gateway.example.com"
+      ]
     }
   },
   "defaultRunner": "bob",
@@ -69,7 +99,8 @@
     "allowRead": [
       "/opt/homebrew",
       "/usr/local"
-    ]
+    ],
+    "allowLocalBinding": true
   },
   "files": {
     "host": "files.example.com",
@@ -100,5 +131,19 @@
       "maxResultChars": 20000,
       "sendPromptWaitSeconds": 200
     }
+  },
+  "productivity": {
+    "workspace": "/Users/you/acpcode/projects/workspace",
+    "runner": "assistant",
+    "shellRunner": "assistant-shell",
+    "proxyPort": 8790,
+    "timezone": "Europe/London",
+    "workingHours": [
+      "09:00",
+      "18:00"
+    ],
+    "earlyBefore": "08:00",
+    "refreshSeconds": 900,
+    "proposalRetentionDays": 7
   }
 }

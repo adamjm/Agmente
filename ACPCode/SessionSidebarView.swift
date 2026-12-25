@@ -177,7 +177,7 @@ private extension SessionSidebarView {
                             model.openSession(session.id)
                         } label: {
                             SessionCard(
-                                title: session.title ?? "New Chat",
+                                title: SessionTitle.display(session.title, startedAt: session.updatedAt),
                                 subtitle: "Session",
                                 isSelected: serverViewModel.selectedSessionId == session.id,
                                 isDimmed: model.connectionState != .connected

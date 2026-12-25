@@ -19,7 +19,8 @@ func stdioInput(name string) Input {
 	return Input{Name: name, Transport: "stdio", Command: "/opt/acp/SECRET-CMD-4410", Args: []string{"--token", "SECRET-ARG-5520"}, Env: []Pair{{Name: "API_KEY", Value: "SECRET-ENV-6631"}}}
 }
 
-// The list a phone gets never holds a secret, a command or a header name (D-107, NFR-14).
+// The list a phone gets never holds a secret value or a command. Header and variable names are shown
+// (D-163), so a name is not a banned word here.
 func TestListHoldsNoSecretAndNoCommand(t *testing.T) {
 	lib := Open(t.TempDir())
 	if _, err := lib.Put(httpInput("docs")); err != nil {
@@ -33,7 +34,10 @@ func TestListHoldsNoSecretAndNoCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := json.Marshal(listed)
-	for _, banned := range []string{"SECRET-", "/opt/acp", "X-Api-Key", "headers", "command", "args", "env"} {
+	if !strings.Contains(string(data), "X-Api-Key") || !strings.Contains(string(data), "API_KEY") {
+		t.Fatalf("the list does not name the header and variable: %s", data)
+	}
+	for _, banned := range []string{"SECRET-", "/opt/acp", "\"headers\"", "\"command\"", "\"args\"", "\"env\""} {
 		if strings.Contains(string(data), banned) {
 			t.Fatalf("the list holds %q: %s", banned, data)
 		}

@@ -148,6 +148,7 @@ test('the dry run applies defaults and prints no token hashes', async () => {
     approvalTimeoutSeconds: 43200,
     idleSeconds: 1800,
     stallSeconds: 600, // D-106
+    eventRetentionDays: 0, // FR-93: off by default
   });
   // Multi-runner: the summary lists runners (D-n multi-runner); a single agent is runner "default".
   assert.equal(summary.defaultRunner, 'default');

@@ -1,3 +1,4 @@
+import ACPClient
 import Foundation
 
 // Builder: review (docs/design/productivity-area-plan.md, 6.10). A routine may only narrow a tool's
@@ -161,6 +162,8 @@ final class RoutineReviewModel: ObservableObject {
     static let maxActionsRange = 1...50
 
     @Published private(set) var phase: Phase = .loading
+    /// The workspace agent that can run commands, or nil until the gateway has said (fix 1).
+    @Published private(set) var shellRunnerId: String?
     @Published private(set) var routine: ProdRoutine?
     @Published private(set) var servers: [ProdServer] = []
     @Published private(set) var isSaving = false
@@ -180,6 +183,11 @@ final class RoutineReviewModel: ObservableObject {
     }
 
     /// A reload keeps the content on screen, so coming back from a pushed screen does not blank it.
+    /// Reads which agent runs commands, so the menu can name it. Missing answer: nil, and no agent is named.
+    func loadShellRunner() async {
+        shellRunnerId = try? await (service as? GatewayProductivityService)?.workspaceRunners().shell
+    }
+
     func load() async {
         if routine == nil { phase = .loading }
         do {
@@ -285,11 +293,26 @@ final class RoutineReviewModel: ObservableObject {
             saveMessage = "Choose at least one day, and up to four different times."
             return false
         }
-        return await save { updated in
-            updated.days = days
-            updated.times = sorted
-            updated.scheduleText = RoutineScheduleRules.text(days: days, times: sorted)
+        return await saveSchedule(GatewayRoutineSchedule(days: days.sorted(), times: sorted))
+    }
+
+    /// Saves a schedule of any kind (D-169). The kind's own problem is shown and nothing is sent.
+    func saveSchedule(_ schedule: GatewayRoutineSchedule) async -> Bool {
+        if let problem = RoutineScheduleWords.problem(schedule) {
+            saveMessage = problem
+            return false
         }
+        return await save { updated in
+            updated.schedule = schedule
+            updated.days = Set(schedule.days.filter { (1...7).contains($0) })
+            updated.times = schedule.times
+            updated.scheduleText = RoutineScheduleWords.summary(schedule)
+        }
+    }
+
+    /// Saves the routine's runner (nil keeps the gateway's default). A new version, like any other save.
+    func saveRunner(_ id: String?) async -> Bool {
+        await save { $0.runner = id }
     }
 
     func saveLimits(expiryHours: Int, runMinutes: Int, maxActions: Int) async -> Bool {

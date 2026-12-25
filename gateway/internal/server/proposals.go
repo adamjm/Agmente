@@ -79,6 +79,9 @@ type proposalSummary struct {
 	DecidedAt  string `json:"decidedAt,omitempty"`
 	ExecutedAt string `json:"executedAt,omitempty"`
 	ResultCode string `json:"resultCode,omitempty"`
+	// Tentative is the item the proposal would create or change, as the gateway stored it when the
+	// run's note named it (a JSON object: serverId, kind, itemId). Absent when there is none.
+	Tentative json.RawMessage `json:"tentative,omitempty"`
 }
 
 // proposalDetail adds the arguments and the quoted source. Args is null once the cleanup (D-148)
@@ -96,13 +99,33 @@ func formatTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
+// noteAttribution goes before a proposal's summary on the wire. Only a run's note sets a summary, so
+// it is model text, and the app shows it where it would otherwise show the arguments.
+const noteAttribution = "Assistant's note: "
+
+func attributed(summary string) string {
+	if summary == "" {
+		return ""
+	}
+	return noteAttribution + summary
+}
+
 func summarize(p store.StoredProposal) proposalSummary {
 	return proposalSummary{
 		ID: p.ID, State: string(p.State), RunID: p.RunID, RoutineID: p.RoutineID, SessionID: p.SessionID,
-		ServerID: p.ServerID, Tool: p.Tool, Revision: p.Revision, ArgsHash: p.ArgsHash, Summary: p.Summary,
+		ServerID: p.ServerID, Tool: p.Tool, Revision: p.Revision, ArgsHash: p.ArgsHash, Summary: attributed(p.Summary),
 		Rehearsal: p.Rehearsal, Created: formatTime(p.Created), Expires: formatTime(p.Expires),
 		DecidedAt: formatTime(p.DecidedAt), ExecutedAt: formatTime(p.ExecutedAt), ResultCode: p.ResultCode,
+		Tentative: storedTentative(p.Tentative),
 	}
+}
+
+// storedTentative returns the stored tentative reference when it is a JSON object, else nil.
+func storedTentative(raw string) json.RawMessage {
+	if raw == "" || !json.Valid([]byte(raw)) || raw[0] != '{' {
+		return nil
+	}
+	return json.RawMessage(raw)
 }
 
 func detail(p store.StoredProposal) proposalDetail {

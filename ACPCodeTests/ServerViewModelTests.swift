@@ -130,6 +130,222 @@ final class ServerViewModelTests: XCTestCase {
         }
     }
 
+    // MARK: - Picked model and mode before the first prompt (goals plan 23.3, FR-89)
+
+    private func pickedSessionNewResult(withConfigOption: Bool) -> ACP.Value {
+        var object: [String: ACP.Value] = [
+            "sessionId": .string("picked-session"),
+            "cwd": .string("/tmp"),
+            "modes": .object([
+                "availableModes": .array([.object(["id": .string("ask"), "name": .string("Ask")])]),
+                "currentModeId": .string("plan"),
+            ]),
+        ]
+        if withConfigOption {
+            object["configOptions"] = .array([
+                .object([
+                    "id": .string("model_choice"),
+                    "name": .string("Model"),
+                    "category": .string("model"),
+                    "type": .string("select"),
+                    "currentValue": .string("gpt"),
+                    "options": .array([
+                        .object(["value": .string("gpt"), "name": .string("GPT")]),
+                        .object(["value": .string("claude"), "name": .string("Claude")]),
+                    ]),
+                ]),
+            ])
+        } else {
+            object["models"] = .object([
+                "availableModels": .array([
+                    .object(["modelId": .string("fast"), "name": .string("Fast")]),
+                    .object(["modelId": .string("deep"), "name": .string("Deep")]),
+                ]),
+                "currentModelId": .string("fast"),
+            ])
+        }
+        return .object(object)
+    }
+
+    /// Answers session/new with the offer above, and each set call. `refuse` answers a method with an error,
+    /// `silent` leaves it unanswered.
+    private func answerPickedSessionMethods(
+        connection: RecordingWebSocketConnection,
+        withConfigOption: Bool = false,
+        refuse: Set<String> = [],
+        silent: Set<String> = []
+    ) {
+        let newResult = pickedSessionNewResult(withConfigOption: withConfigOption)
+        Task {
+            var answered = Set<String>()
+            for _ in 0..<400 {
+                for request in self.sentRequests(connection: connection) {
+                    guard let method = request["method"] as? String,
+                          let id = request["id"] as? Int,
+                          !answered.contains(method),
+                          !silent.contains(method) else { continue }
+                    if method == "session/new" {
+                        try? self.enqueueResponse(id: id, result: newResult, on: connection)
+                    } else if method.hasPrefix("session/set_") {
+                        if refuse.contains(method) {
+                            try? self.enqueueError(id: id, error: .serverError(code: -32602, message: "refused"), on: connection)
+                        } else {
+                            try? self.enqueueResponse(id: id, result: .object([:]), on: connection)
+                        }
+                    } else {
+                        continue
+                    }
+                    answered.insert(method)
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+    }
+
+    private func pickedOrder(_ connection: RecordingWebSocketConnection) -> [String] {
+        let watched: Set<String> = [
+            "session/new", "session/set_model", "session/set_mode", "session/set_config_option", "session/prompt",
+        ]
+        return sentRequests(connection: connection).compactMap { $0["method"] as? String }.filter { watched.contains($0) }
+    }
+
+    /// Starts a new session with the picks, then sends a first prompt. Returns the view model.
+    private func startPickedSessionAndSendFirstPrompt(
+        controls: RunnerControlChoice,
+        connection: RecordingWebSocketConnection,
+        controlDeadline: TimeInterval = 10,
+        firstDraft: String? = nil
+    ) async throws -> ServerViewModel {
+        let provider = RecordingWebSocketProvider(connection: connection)
+        let client = ACPClient(
+            configuration: .init(endpoint: URL(string: "ws://localhost:1234")!, pingInterval: nil),
+            socketProvider: provider
+        )
+        let service = ACPService(client: client)
+        try await service.connect()
+
+        let suiteName = "PickedControls.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let manager = ACPClientManager(defaults: defaults, shouldStartNetworkMonitoring: false)
+        manager.setServiceForTesting(service)
+        Task {
+            guard let initRequest = await self.waitForSentRequest(connection: connection, method: "initialize"),
+                  let initId = initRequest["id"] as? Int else { return }
+            try? self.enqueueResponse(id: initId, result: .object(["status": .string("ok")]), on: connection)
+        }
+        let initialized = await manager.initializeAndWait(
+            payload: ACPInitializationPayload(clientName: "ACP Code iOS", clientVersion: "0.1.0")
+        )
+        XCTAssertTrue(initialized)
+
+        let serverViewModel = ServerViewModel(
+            id: UUID(),
+            name: "Local",
+            scheme: "ws",
+            host: "localhost:1234",
+            token: "",
+            workingDirectory: "/tmp",
+            connectionManager: manager,
+            getService: { manager.service },
+            append: { _ in },
+            logWire: { _, _ in },
+            cacheDelegate: TestCacheDelegate(),
+            storage: SessionStorage.inMemory()
+        )
+        serverViewModel.controlDeadlineSeconds = controlDeadline
+        serverViewModel.pendingFirstDraft = firstDraft.map { PendingBuilderMessage(text: $0, slug: "mail", serverId: serverViewModel.id) }
+        serverViewModel.startNewSession(workingDirectory: nil, mcpEnabledIDs: nil, controls: controls)
+        serverViewModel.sendPrompt(promptText: "hello", images: [])
+        return serverViewModel
+    }
+
+    func testPickedModelAndModeAreSetBeforeTheFirstPrompt() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection)
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: RunnerControlChoice(model: "deep", mode: "ask", runnerId: "picked-runner"),
+            connection: connection
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        XCTAssertEqual(pickedOrder(connection), ["session/new", "session/set_model", "session/set_mode", "session/prompt"])
+        // The view model must outlive the test: its tasks stop when it is freed.
+        withExtendedLifetime(viewModel) {}
+    }
+
+    /// The builder's first message must be in the composer of the session the person ends up in.
+    func testTheFirstDraftSurvivesTheChangeToTheRealSessionId() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection)
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: RunnerControlChoice(model: nil, mode: nil, runnerId: "picked-runner"),
+            connection: connection,
+            firstDraft: "Sort my mail"
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        XCTAssertEqual(viewModel.currentSessionViewModel?.draft.text, "Sort my mail")
+        XCTAssertNil(viewModel.pendingFirstDraft)
+    }
+
+    /// The picks show in the session's own menus, or the person would see the default and think nothing was set.
+    func testThePickedModeAndModelShowInTheSession() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection)
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: RunnerControlChoice(model: "deep", mode: "ask", runnerId: "picked-runner"),
+            connection: connection
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        XCTAssertEqual(viewModel.currentSessionViewModel?.currentModeId, "ask")
+        XCTAssertEqual(viewModel.currentSessionViewModel?.currentModelId, "deep")
+    }
+
+    func testARefusedSetDoesNotStopThePrompt() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection, refuse: ["session/set_model"])
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: RunnerControlChoice(model: "deep", mode: "ask", runnerId: "picked-runner"),
+            connection: connection
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        XCTAssertEqual(pickedOrder(connection), ["session/new", "session/set_model", "session/set_mode", "session/prompt"])
+        // The view model must outlive the test: its tasks stop when it is freed.
+        withExtendedLifetime(viewModel) {}
+    }
+
+    func testAnUnansweredSetReleasesThePromptAtTheDeadline() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection, silent: ["session/set_model"])
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: RunnerControlChoice(model: "deep", mode: nil, runnerId: "picked-runner"),
+            connection: connection,
+            controlDeadline: 0.3
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        XCTAssertEqual(pickedOrder(connection), ["session/new", "session/set_model", "session/prompt"],
+                       "the prompt goes on at the deadline, after the set was sent")
+        // The view model must outlive the test: its tasks stop when it is freed.
+        withExtendedLifetime(viewModel) {}
+    }
+
+    func testAModelConfigOptionIsSetWithSetConfigOptionBeforeThePrompt() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection, withConfigOption: true)
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: RunnerControlChoice(model: "claude", mode: "ask", runnerId: "picked-runner"),
+            connection: connection
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        XCTAssertEqual(pickedOrder(connection), ["session/new", "session/set_config_option", "session/set_mode", "session/prompt"],
+                       "the config option wins over the models object (D-112)")
+        let setConfig = try XCTUnwrap(sentRequests(connection: connection).first { $0["method"] as? String == "session/set_config_option" })
+        let params = try XCTUnwrap(setConfig["params"] as? [String: Any])
+        XCTAssertEqual(params["configId"] as? String, "model_choice")
+        XCTAssertEqual(params["value"] as? String, "claude")
+        // The view model must outlive the test: its tasks stop when it is freed.
+        withExtendedLifetime(viewModel) {}
+    }
+
     private final class RecordingWebSocketConnection: WebSocketConnection, @unchecked Sendable {
         private let lock = NSLock()
         private var events: [WebSocketEvent] = []

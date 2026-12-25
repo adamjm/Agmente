@@ -1,4 +1,5 @@
 import Foundation
+import ACPClient
 
 /// Logic for the New sandboxed session screen (plan 6.8). The shell switch needs a confirmation first.
 @MainActor
@@ -23,9 +24,38 @@ final class NewAssistantSessionModel: ObservableObject {
     @Published private(set) var hasLoaded = false
     /// Set after a successful start. One screen starts one session.
     @Published private(set) var startedSessionId: String?
+    /// The runner picked from the menu, or nil for the workspace default. The menu shows with two or more choices.
+    @Published private(set) var runnerId: String?
+    /// The runners the menu offers (D-164). The runner with shell commands is not one of them: the switch picks it.
+    @Published private(set) var runnerChoices: [GatewayRunner] = []
+    private var offeredRunners: [GatewayRunner] = []
+    /// The runner that the shell switch belongs to, or nil until the gateway has said.
+    private var standardRunner: String?
 
     private let service: any ProductivityService
     private var loadCount = 0
+
+    /// Sets the runner choices the gateway offers (the caller reads them from `BuilderAvailability`).
+    func setRunnerChoices(_ runners: [GatewayRunner]) {
+        offeredRunners = runners
+    }
+
+    /// Splits the offered runners into the menu and the shell switch.
+    func setWorkspaceRunners(standard: String, shell: String) {
+        standardRunner = standard
+        runnerChoices = offeredRunners.filter { $0.id != shell }
+        if runnerId == nil || !runnerChoices.contains(where: { $0.id == runnerId }) {
+            runnerId = runnerChoices.contains { $0.id == standard } ? standard : nil
+        }
+    }
+
+    /// Another agent has no shell commands here, so the switch goes off with the change.
+    func chooseRunner(_ id: String) {
+        runnerId = id
+        if !shellAllowed { shellOn = false }
+    }
+
+    var shellAllowed: Bool { runnerId == nil || runnerId == standardRunner }
 
     init(service: any ProductivityService) {
         self.service = service
@@ -43,7 +73,9 @@ final class NewAssistantSessionModel: ObservableObject {
         defer { if current == loadCount { isLoading = false } }
         do {
             let loaded = try await service.servers()
+            let runners = try await (service as? GatewayProductivityService)?.workspaceRunners()
             guard current == loadCount else { return }
+            if let runners { setWorkspaceRunners(standard: runners.standard, shell: runners.shell) }
             // A reload keeps the person's switches. Only servers not seen before get the default.
             let known = Set(servers.map(\.id))
             let kept = loaded.filter { known.contains($0.id) ? enabledIds.contains($0.id) && $0.isReachable : startsOn($0) }
@@ -88,6 +120,7 @@ final class NewAssistantSessionModel: ObservableObject {
     /// Turning the shell on waits for confirmation. Turning it off applies at once.
     func requestShell(_ on: Bool) {
         if on {
+            guard shellAllowed else { return }
             shellConfirmationPending = true
         } else {
             shellOn = false
@@ -95,7 +128,7 @@ final class NewAssistantSessionModel: ObservableObject {
     }
 
     func confirmShell() {
-        shellOn = true
+        shellOn = shellAllowed
         shellConfirmationPending = false
     }
 
@@ -109,7 +142,12 @@ final class NewAssistantSessionModel: ObservableObject {
         defer { isStarting = false }
         let ids = servers.map(\.id).filter { enabledIds.contains($0) }
         do {
-            let sessionId = try await service.startSession(serverIds: ids, shell: shellOn)
+            let sessionId: String
+            if let gateway = service as? GatewayProductivityService {
+                sessionId = try await gateway.startSession(serverIds: ids, shell: shellOn, runner: runnerId)
+            } else {
+                sessionId = try await service.startSession(serverIds: ids, shell: shellOn)
+            }
             errorMessage = nil
             startedSessionId = sessionId
             onStart(sessionId)

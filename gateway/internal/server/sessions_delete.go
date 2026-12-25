@@ -46,8 +46,17 @@ func (s *Server) deleteSession(who audit.Who, params *jsonv.Value) (any, *rpcErr
 	if pid == "" {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown session", Data: map[string]string{"reason": "unknown_session"}}
 	}
-	running, awaiting := s.liveStatus()
-	if running[sid] || awaiting[sid] {
+	// The deleting mark covers the agent's answer too: a prompt or a load in that window is refused
+	// as unknown, not started (delete_mark.go). It is released on every path.
+	if !s.claimDelete(sid) {
+		return nil, &rpcError{Code: rpcRefused, Message: "a delete of this session is already in progress"}
+	}
+	defer s.releaseDelete(sid)
+	busy, err := s.deleteBusy(ctx, sid, pid, false)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read sessions"}
+	}
+	if busy {
 		return nil, &rpcError{Code: rpcRefused, Message: "the session has a turn running: stop it before deleting it"}
 	}
 	runner, err := s.store.SessionRunner(ctx, sid)

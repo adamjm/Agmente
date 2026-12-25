@@ -51,8 +51,8 @@ struct SidebarProjectHeader: View {
                     .labelStyle(.titleAndIcon)
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(Color.orange.opacity(0.18)))
-                    .foregroundStyle(Color.orange)
+                    .background(Capsule().fill(ForkColor.toneFill(.approval)))
+                    .foregroundStyle(ForkColor.tone(.approval))
                     .accessibilityLabel("Auto-approve is on for this project")
                     .accessibilityIdentifier("gatewayAutoApprove.\(section.id)")
             }
@@ -147,7 +147,7 @@ struct SidebarGatewaySections: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Button { open(session.sessionId) } label: {
                             SidebarSessionRow(
-                                title: session.title ?? "New Chat",
+                                title: session.title ?? SessionTitle.untitled,
                                 status: ForkStatusKind(session.status),
                                 unread: session.unread,
                                 isHighlighted: session.status == .running,
@@ -219,8 +219,8 @@ struct GatewayStalledBadge: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.orange.opacity(0.18)))
-                    .foregroundStyle(Color.orange)
+                    .background(Capsule().fill(ForkColor.toneFill(.approval)))
+                    .foregroundStyle(ForkColor.tone(.approval))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Stalled. Tap for details.")

@@ -141,11 +141,21 @@ struct ForkMediaItem: Identifiable, Hashable {
         case html(String)
     }
 
-    let id = UUID()
+    let id: UUID
     let content: Content
+
+    init(id: UUID = UUID(), content: Content) {
+        self.id = id
+        self.content = content
+    }
 
     static func == (lhs: ForkMediaItem, rhs: ForkMediaItem) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    /// The decoded item that takes the place of a pending one. It keeps the pending id, so the row and its segment match.
+    func replacing(pending id: UUID) -> ForkMediaItem {
+        ForkMediaItem(id: id, content: content)
+    }
 
     /// Text kept in the segment, so a restored chat (media is not persisted) still says what was there.
     var fallbackText: String {
@@ -166,6 +176,22 @@ struct ForkMediaItem: Identifiable, Hashable {
 }
 
 enum ForkMediaIngest {
+    /// What a chat row shows while an image is decoding off the main actor (goals plan 23.5, part F).
+    static let pendingImage = ForkMediaItem(content: .placeholder(title: "Image", detail: "Loading image…"))
+
+    /// True when `item(for:)` would decode image bytes (the only slow step). Everything else is cheap and stays synchronous.
+    static func needsDecode(_ block: ACPMediaBlock) -> Bool {
+        switch block {
+        case .image:
+            return true
+        case .resource(_, let mimeType, let blob, _):
+            let mime = ForkMediaLimits.normalizedMime(mimeType ?? "")
+            return mime != "text/html" && blob != nil && mime.hasPrefix("image/")
+        case .resourceLink:
+            return false
+        }
+    }
+
     static func item(for block: ACPMediaBlock) -> ForkMediaItem {
         switch block {
         case .image(let mimeType, let data, _):

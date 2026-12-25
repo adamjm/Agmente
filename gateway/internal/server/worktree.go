@@ -61,9 +61,6 @@ func (s *Server) createWorktree(ctx context.Context, who audit.Who, params *json
 	if !ok || parentID == "" {
 		return nil, invalidParams("projectId is required")
 	}
-	if kind := s.cfg.Runner.Kind; kind == "apple" || kind == "podman" {
-		return nil, invalidParams("separate worktrees need the srt runner")
-	}
 	parent, err := s.store.ProjectByID(ctx, parentID)
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"}
@@ -96,6 +93,11 @@ func (s *Server) createWorktree(ctx context.Context, who audit.Who, params *json
 	agent, found := s.cfg.Agent(runnerID)
 	if !found || runnerID == "" {
 		return nil, invalidParams("runner must be the id of one of the gateway's runners")
+	}
+	// The chosen runner's own kind decides (D-167). A container kind cannot reach the worktree's git
+	// folder, which sits in the parent's .git. The host kind is not refused, as before (tests use it).
+	if kind := s.cfg.RunnerOf(runnerID).Kind; kind == "apple" || kind == "podman" {
+		return nil, invalidParams("separate worktrees need the srt runner")
 	}
 	if rerr := s.checkWorktreeSource(ctx, *parent); rerr != nil {
 		return nil, rerr

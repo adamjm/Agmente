@@ -140,7 +140,7 @@ func TestWidensReportsLoosening(t *testing.T) {
 func TestWidensToolsAgainstGlobal(t *testing.T) {
 	srv := strings.Repeat("a", 32)
 	tools := []toolrules.Tool{
-		{ServerID: srv, Name: "read_a", Class: toolrules.ClassRead, Rule: toolrules.RuleRuns, SchemaHash: "h", ReviewedHash: "h"},
+		{ServerID: srv, Name: "read_a", Class: toolrules.ClassRead, Rule: toolrules.RuleRuns, SchemaHash: "h", ReviewedHash: "h", Reversible: true},
 		{ServerID: srv, Name: "off_b", Class: toolrules.ClassChange, Rule: toolrules.RuleOff, SchemaHash: "h", ReviewedHash: "h"},
 	}
 	// asks on a Runs tool narrows it

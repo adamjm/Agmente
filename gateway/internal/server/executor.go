@@ -290,7 +290,7 @@ func (e *proposalExecutor) ruleFor(ctx context.Context, p proposals.Proposal) (s
 func toRulesTool(t store.Tool) toolrules.Tool {
 	return toolrules.Tool{
 		ServerID: t.ServerID, Name: t.Name, Class: toolrules.Class(t.Class), Rule: toolrules.Rule(t.Rule),
-		SchemaHash: t.SchemaHash, ReviewedHash: t.ReviewedHash,
+		Reversible: t.Reversible, SchemaHash: t.SchemaHash, ReviewedHash: t.ReviewedHash, OwnerOff: t.OwnerOff,
 	}
 }
 
@@ -660,4 +660,11 @@ func pathOrRoot(path string) string {
 		return "the root"
 	}
 	return path
+}
+
+// effectiveRule is the rule a call to the catalogue row gets with no routine narrowing. Checks that
+// ask whether a tool may run use it, not the stored rule, so an irreversible tool is never Runs here
+// (FR-83, D-160).
+func effectiveRule(t store.Tool) string {
+	return string(toolrules.Effective(toRulesTool(t), ""))
 }

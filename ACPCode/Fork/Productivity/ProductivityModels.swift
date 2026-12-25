@@ -1,4 +1,5 @@
 import Foundation
+import ACPClient
 
 // Screen models for the productivity area (docs/design/productivity-area-plan.md, sections 5 and 6).
 // These are app-side shapes. The wire types in ACPClient (tasks 11.2, 13.5, 14.3) are not built yet.
@@ -57,6 +58,20 @@ struct ProdEvent: Identifiable, Equatable {
     var isTentative = false
     var proposalId: String?
     var assistantNote: ProdAssistantNote? = nil
+    /// The assistant's note that preparation is missing for this event. Shown apart from `assistantNote`.
+    var missingPreparation: ProdAssistantNote? = nil
+}
+
+/// One task in "Worth planning now" (design 6.17). `reason` says why it is listed; `note` is the assistant's text.
+struct ProdPlanItem: Identifiable, Equatable {
+    enum Reason: Equatable { case missingPreparation, noTimeSetAside }
+    var serverId: String
+    var itemId: String
+    var title: String
+    var due: Date?
+    var reason: Reason
+    var note: ProdAssistantNote?
+    var id: String { "\(serverId)/\(itemId)" }
 }
 
 enum ProdFlag: String, Equatable {
@@ -81,6 +96,8 @@ struct ProdTask: Identifiable, Equatable {
     /// Done, but the gateway did not say when. `doneAt` then only marks it as done and is not shown.
     var doneTimeUnknown = false
     var assistantNote: ProdAssistantNote? = nil
+    /// The assistant's note that preparation is missing for this task. Shown apart from `assistantNote`.
+    var missingPreparation: ProdAssistantNote? = nil
 }
 
 struct ProdDay: Identifiable, Equatable {
@@ -129,6 +146,10 @@ struct ProdTool: Identifiable, Equatable {
     /// The hash and rules revision of the definition on screen. A save sends these and no others.
     var schemaHash: String = ""
     var revision: Int = 0
+    /// The owner's "Can be undone" mark. Runs needs it (D-140), and it is saved with the rule.
+    var reversible = false
+    /// False for a gateway that does not send the flag: Runs is then not held to it, and the flag is not sent.
+    var reportsReversible = false
     var id: String { name }
 }
 
@@ -165,12 +186,24 @@ struct ProdRoutine: Identifiable, Equatable {
     var runMinutes = 10
     var maxActions = 15
     var modelText: String = "Qwen 35B on your Mac"
+    /// The runner the routine's agent uses (gateway `runner`). Nil when the gateway has none set.
+    var runner: String? = nil
     /// Stricter tool rules saved on the routine, keyed "serverId/tool". The gateway sends and keeps them.
     var narrow: [String: ProdRule] = [:]
     /// The same runs as `lastRuns` with their times, oldest first. The wide week grid needs them.
     var runs: [ProdRun] = []
     /// The zone the routine's schedule runs in (the gateway's `timezone`). Its times, runs and next run show in it.
     var timeZone: TimeZone = .current
+    /// The schedule as the gateway holds it, every kind (D-169). A save sends it back, so an edit of another
+    /// field never changes or drops it. Nil for the sample data, which saves the weekly shape.
+    var schedule: GatewayRoutineSchedule? = nil
+
+    /// What a save sends. A weekly schedule is always the days and times above, so an edit of them cannot be
+    /// lost behind the copy that was read; every other kind is sent as the gateway holds it.
+    var scheduleToSave: GatewayRoutineSchedule {
+        if let schedule, schedule.kind != .weekly { return schedule }
+        return GatewayRoutineSchedule(days: days.sorted(), times: times)
+    }
 }
 
 struct ProdRun: Identifiable, Equatable {
@@ -204,6 +237,14 @@ struct ProdRoutineFiles: Equatable {
         var id: Int { number }
     }
     var versions: [Version]
+    /// The extra skills of the current version, read only (D-165). Empty for a routine with one skill.
+    var skills: [Skill] = []
+
+    struct Skill: Identifiable, Equatable {
+        var name: String
+        var content: String
+        var id: String { name }
+    }
 }
 
 struct ProdTemplate: Identifiable, Equatable {

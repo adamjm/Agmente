@@ -286,7 +286,7 @@ struct RoutineFilesView: View {
                                     title: "Version \(version.number)\(version.isCurrent ? ", in use" : "")",
                                     detail: version.note)
                         if version.isCurrent {
-                            ProdPill(text: "Current", glyph: "checkmark", tone: .ok)
+                            ForkBadge(text: "Current", glyph: "checkmark", tone: .ok)
                         } else if model.hasCompare {
                             Button("Compare") { comparing = version }
                                 .font(ForkType.rowMeta.weight(.semibold))
@@ -299,6 +299,23 @@ struct RoutineFilesView: View {
                 }
             } header: {
                 ForkSectionHeader(title: "Versions")
+            }
+
+            // Extra skills of a built agent, read only (D-165). Edits to them happen in the builder.
+            if let skills = model.files?.skills, !skills.isEmpty {
+                Section {
+                    ForEach(skills) { skill in
+                        DisclosureGroup(skill.name) {
+                            Text(skill.content)
+                                .font(.system(.footnote, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .forkCardRow()
+                    }
+                } header: {
+                    ForkSectionHeader(title: "Skills")
+                }
             }
 
             if let message = model.message {

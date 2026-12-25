@@ -15,8 +15,9 @@ package server
 //   - Writes: this project's folder and its home. TMPDIR is <home>/tmp: srt would otherwise point
 //     it at /tmp/claude, which every sandbox shares.
 //   - Network: runner.allowedDomains for the agent; none for git; the git hosts for a push.
-//   - .git/hooks is never writable (srt's own rule). .git/config is writable only for the commands
-//     the gateway builds (git init, remote add, the push neutralizer), never for the agent.
+//   - .git/hooks is never writable. .git/config is writable only for the commands the gateway builds
+//     (git init, remote add, the push neutralizer), never for the agent. srt's own rules are globs,
+//     which do not stop a rename of the whole .git folder, so gitDenies names the paths (D-171).
 //   - Node ignores proxy variables unless NODE_USE_ENV_PROXY=1 (Node 22.21 or later), so it is set.
 //   - The process group is the unit: srt starts proxies and the command as children, and killing
 //     srt alone leaves them running.
@@ -156,6 +157,7 @@ func (r *srtRunner) settings(p store.Project, home string, spec srtSpec) srtSett
 	s.Filesystem.AllowGitConfig = spec.gitConfig
 	s.EnableWeakerNetworkIsolation = r.cfg.Runner.WeakerNetworkIsolation
 	worktreeAccess(p, &s)
+	s.Filesystem.DenyWrite = gitDenies(p, spec.gitConfig)
 	return s
 }
 

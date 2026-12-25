@@ -80,13 +80,16 @@ type propFixture struct {
 	now   time.Time
 	ex    *proposalExecutor
 	rules string
+	// dbPath is the database file, so a test can open it again as a restarted gateway would.
+	dbPath string
 }
 
 // newPropFixture opens a database, catalogues send_mail with the rule given, and makes an executor
 // that uses up. The owner's rule is reviewed for the current definition unless reviewed is false.
 func newPropFixture(t *testing.T, rule string, reviewed bool) *propFixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "gateway.db"))
+	dbPath := filepath.Join(t.TempDir(), "gateway.db")
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +108,8 @@ func newPropFixture(t *testing.T, rule string, reviewed bool) *propFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ch := store.RuleChange{Name: "send_mail", Rule: rule, Class: "change"}
+		reversible := true
+		ch := store.RuleChange{Name: "send_mail", Rule: rule, Class: "change", Reversible: &reversible}
 		if reviewed {
 			ch.ReviewedHash = inputs[0].SchemaHash
 		}
@@ -118,7 +122,7 @@ func newPropFixture(t *testing.T, rule string, reviewed bool) *propFixture {
 	}
 	var buf bytes.Buffer
 	srv := &Server{store: st, audit: audit.New(&buf)}
-	f := &propFixture{t: t, st: st, srv: srv, buf: &buf, now: propT0.Add(time.Minute), rules: rule}
+	f := &propFixture{t: t, dbPath: dbPath, st: st, srv: srv, buf: &buf, now: propT0.Add(time.Minute), rules: rule}
 	f.up = &fakeUp{tools: []mcpclient.Tool{sendToolDef}, result: json.RawMessage(`{"content":[{"type":"text","text":"sent"}]}`), st: st}
 	f.ex = &proposalExecutor{
 		st: st, audit: srv.audit, who: audit.Who{Identity: "owner", Device: "phone1"}, by: "owner/phone1",

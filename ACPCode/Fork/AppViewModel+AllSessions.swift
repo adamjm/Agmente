@@ -8,7 +8,7 @@ extension AppViewModel {
         servers.enumerated().map { position, server in
             let isSelected = server.id == selectedServerId
             // The selected gateway lists its sessions under their projects, so they are not repeated here.
-            let listedInGatewayHome = isSelected && selectedServerIsGatewayHome
+            let listedInGatewayHome = isSelected && selectedServerIsGatewayHome && selectedGatewayIsLive
             return AllSessionsServerInput(
                 serverId: server.id,
                 serverName: server.name,

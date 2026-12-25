@@ -142,8 +142,9 @@ test('the gateway answers initialize itself, with the captured agent capabilitie
     assert.deepEqual(before.result.agentInfo, { name: 'default', title: 'default', version: '' });
     assert.deepEqual(before.result._meta['acpcode/gateway'], {
       version: '0.3.0-dev',
-      extensions: ['projects', 'sessions', 'approvals', 'git', 'push', 'files'],
-      runners: [{ id: 'default', name: 'default' }],
+      extensions: ['projects', 'sessions', 'approvals', 'git', 'push', 'files', 'files2', 'mcpAdmin', 'tail'],
+      // D-167. mcpProxy (D-168): no proxy port is configured here, so the runner gets no proxy.
+      runners: [{ id: 'default', name: 'default', isolation: 'none', productivity: false, mcpProxy: false }],
       defaultRunner: 'default',
     });
     await gw.settle();

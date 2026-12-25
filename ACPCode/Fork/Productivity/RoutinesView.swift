@@ -7,17 +7,29 @@ struct RoutinesView: View {
     private let gate: any ProductivityGate
     @State private var openedRoutine: String?
     @State private var buildingRoutine = false
+    /// "New routine" asks how to start when the gateway offers the builder (plan 25.2).
+    @State private var choosingStart = false
+    @State private var buildingAgent = false
+    @ObservedObject private var availability = BuilderAvailability.shared
     @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Opens the session of a run. Without it the week view offers no link.
     private let openSession: ((String) -> Void)?
+    /// The gateway's file source, on a gateway that lists `files2`. Nil hides "Files from this run" (FR-87).
+    private let fileSource: ProjectFileSourceProvider?
+
+    /// Opens the start choice when the builder is offered, else the describe screen as before.
+    private func startNewRoutine() {
+        if availability.offered { choosingStart = true } else { buildingRoutine = true }
+    }
 
     /// The week grid needs room for seven days. Large text keeps the list.
     private var isWide: Bool { width >= 700 && !typeSize.isAccessibilitySize }
 
     init(service: any ProductivityService, gate: any ProductivityGate = BiometricProductivityGate(),
-         openSession: ((String) -> Void)? = nil) {
+         openSession: ((String) -> Void)? = nil, fileSource: ProjectFileSourceProvider? = nil) {
         self.openSession = openSession
+        self.fileSource = fileSource
         self.service = service
         self.gate = gate
         _model = StateObject(wrappedValue: RoutinesModel(service: service, gate: gate))
@@ -35,31 +47,28 @@ struct RoutinesView: View {
             .navigationDestination(item: $openedRoutine) { id in
                 RoutineReviewView(service: service, routineId: id, gate: gate)
             }
-            .toolbar {
-                if !isWide {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            buildingRoutine = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .forkHitTarget()
-                        }
-                        .accessibilityLabel("New routine")
-                    }
-                }
+            // An alert, since "New routine" is a button in three places and a dialog would point at none of them.
+            .alert("New routine", isPresented: $choosingStart) {
+                Button("Build with an agent") { buildingAgent = true }
+                Button("Describe it") { buildingRoutine = true }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("An agent can write its skills and tools in a coding session. Or describe a simple one in your own words.")
             }
-            .safeAreaInset(edge: .bottom) {
-                if !isWide {
-                    Button {
-                        buildingRoutine = true
-                    } label: {
-                        Label("New routine", systemImage: "plus")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .prodPrimaryButton()
-                    .padding(ForkSpacing.s16)
-                    .background(ForkColor.page)
+            .sheet(isPresented: $buildingAgent) {
+                BuilderStartSheet { buildingAgent = false }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: BuilderHandoff.openRoutine)) { _ in
+                if let id = BuilderHandoff.takeRoutine() { openedRoutine = id }
+            }
+            .forkFooter(shown: !isWide) {
+                Button {
+                    startNewRoutine()
+                } label: {
+                    Label("New routine", systemImage: "plus")
+                        .frame(maxWidth: .infinity)
                 }
+                .prodPrimaryButton()
             }
             .confirmationDialog(
                 "Delete routine?",
@@ -76,7 +85,10 @@ struct RoutinesView: View {
             } message: { routine in
                 Text(verbatim: "\(routine.name) will be deleted. This cannot be undone.")
             }
-            .task { await model.load() }
+            .task {
+                if let id = BuilderHandoff.takeRoutine() { openedRoutine = id }
+                await model.load()
+            }
             .refreshable { await model.load() }
     }
 
@@ -109,7 +121,7 @@ struct RoutinesView: View {
                 // The wide layout has no plus or bottom button, and no week grid to carry one yet.
                 if isWide {
                     Button {
-                        buildingRoutine = true
+                        startNewRoutine()
                     } label: {
                         Label("New routine", systemImage: "plus")
                     }
@@ -119,8 +131,8 @@ struct RoutinesView: View {
             }
             .forkCardList()
         case .loaded where isWide:
-            RoutineWeekView(model: model, open: { openedRoutine = $0 }, newRoutine: { buildingRoutine = true },
-                            openSession: openSession) { banners }
+            RoutineWeekView(model: model, open: { openedRoutine = $0 }, newRoutine: { startNewRoutine() },
+                            openSession: openSession, fileSource: fileSource) { banners }
         case .loaded:
             List {
                 banners
@@ -136,6 +148,16 @@ struct RoutinesView: View {
                             .forkCardRow(ForkCardPosition(index: index, count: model.routines.count))
                     }
                 }
+                if let openSession, !recentRuns.isEmpty {
+                    Section {
+                        ForEach(Array(recentRuns.enumerated()), id: \.element.run.id) { index, item in
+                            RecentRunRow(routine: item.routine, run: item.run, openSession: openSession, fileSource: fileSource)
+                                .forkCardRow(ForkCardPosition(index: index, count: recentRuns.count))
+                        }
+                    } header: {
+                        ForkSectionHeader(title: "Recent runs")
+                    }
+                }
                 Section {
                     RunMarkLegend()
                         .padding(.vertical, ForkSpacing.s4)
@@ -144,6 +166,15 @@ struct RoutinesView: View {
             }
             .forkCardList()
         }
+    }
+
+    /// The newest runs that have a session, across every routine, newest first. The narrow layout opens them here.
+    private var recentRuns: [(routine: ProdRoutine, run: ProdRun)] {
+        model.routines
+            .flatMap { routine in routine.runs.filter { $0.sessionId != nil }.map { (routine: routine, run: $0) } }
+            .sorted { $0.run.started > $1.run.started }
+            .prefix(10)
+            .map { $0 }
     }
 
     @ViewBuilder
@@ -168,6 +199,41 @@ struct RoutinesView: View {
             .font(ForkType.rowMeta)
             .foregroundStyle(ForkColor.tone(.error))
             .forkPageRow()
+        }
+    }
+}
+
+/// One run with a session: when it ran, how it ended, its chat and its files.
+private struct RecentRunRow: View {
+    let routine: ProdRoutine
+    let run: ProdRun
+    let openSession: (String) -> Void
+    let fileSource: ProjectFileSourceProvider?
+
+    var body: some View {
+        if let sessionId = run.sessionId {
+            VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                Button {
+                    openSession(sessionId)
+                } label: {
+                    VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                        Text(verbatim: routine.name)
+                            .font(ForkType.rowTitle)
+                        Text(verbatim: "\(ProdFormat.day(run.started, in: routine.timeZone)) at \(ProdFormat.time(run.started, in: routine.timeZone)). \(run.mark.rawValue)")
+                            .font(ForkType.rowMeta)
+                            .foregroundStyle(ForkColor.textSecondary)
+                        Label("Open this run", systemImage: "bubble.left")
+                            .font(ForkType.rowMeta)
+                            .foregroundStyle(ForkColor.buttonPrimary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the chat of this run")
+                if let source = fileSource?() {
+                    RunFilesButton(runId: run.id, source: source)
+                }
+            }
         }
     }
 }

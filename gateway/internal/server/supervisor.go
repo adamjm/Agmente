@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"acpcode/gateway/internal/audit"
+	"acpcode/gateway/internal/harness"
 	"acpcode/gateway/internal/jsonv"
 	"acpcode/gateway/internal/push"
 	"acpcode/gateway/internal/store"
@@ -207,7 +208,7 @@ func (a *projectAgent) start() (*agentProcess, *rpcError) {
 	started.Runner = runnerID
 	started.Secondary = a.key != a.id // another runner's agent: its names carry the runner
 	a.reapIfNeeded(started)           // D-106: a leftover container under the name would fail this start
-	proc, err := a.s.runner.start(started, a.s.projectHome(a.id))
+	proc, err := a.s.runnerFor(runnerID).start(started, a.s.projectHome(a.id))
 	if errors.Is(err, errProjectLocked) {
 		return failStart("locked", &rpcError{Code: rpcAgentUnavailable, Message: err.Error()})
 	}
@@ -489,7 +490,7 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 				}
 			} else {
 				if p.mcpKey != "" && a.s.wsMCP != nil {
-					a.s.wsMCP.bind(sid, p.mcpKey) // the workspace session's proxy key (workspace_proxy.go)
+					a.s.bindSession(sid, p.mcpKey) // the workspace session's proxy key (workspace_proxy.go)
 				}
 				if p.draft != nil {
 					a.s.draftBound(sid, p.draft) // a routine draft's session is hidden from now on (routine_draft.go)
@@ -713,6 +714,16 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			attempt++
 			continue // it exited between ensure and here: start again
 		}
+		if a.refusesDeleting(key) && !(c.internal && method == "session/delete") {
+			// The session is being deleted: nothing is sent or registered for it (delete_mark.go). The
+			// gateway's own session/delete, which the delete itself sends, is the one exception.
+			a.mu.Unlock()
+			if !isRequest {
+				a.s.audit.Log("dropped", with(c.who, audit.Fields{Method: method, Project: a.id}))
+				return nil
+			}
+			return unknownSessionError()
+		}
 		if r := a.reloads[key]; key != "" && r != nil {
 			// A load for this session is with the agent, or its replay is still arriving: send
 			// nothing for the session until the window ends, so the agent gets one load, no turn
@@ -740,6 +751,9 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			params.Set("sessionId", jsonv.Str(sid))
 			params.Set("cwd", jsonv.Str(a.path))
 			params.Set("mcpServers", a.s.loadMCPLocked(a, sid, a.keptMCPLocked(sid))) // the phone's list (D-088, F2) and the session's stored set (D-107)
+			if a.s.workspaceClaude(context.Background(), a) {
+				harness.ApplyClaude(params) // the gateway's own load, the same options (FR-103)
+			}
 			load := jsonv.Obj()
 			load.Set("jsonrpc", jsonv.Str("2.0"))
 			load.Set("id", &jsonv.Value{Kind: jsonv.Number, Num: strconv.FormatInt(n, 10)})
@@ -760,6 +774,14 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 				return nil // a notification has no answer to refuse with
 			}
 			return busyError(sid, running)
+		}
+		if rerr := a.s.codeReservedRefusal(c.who, a, method, sid, msg.Get("params")); rerr != nil {
+			a.mu.Unlock()
+			if !isRequest {
+				a.s.audit.Log("dropped", with(c.who, audit.Fields{Method: method, Project: a.id}))
+				return nil
+			}
+			return rerr
 		}
 		a.touchLocked(key)
 		a.users[c] = struct{}{}
@@ -794,6 +816,9 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			}
 			if turn != "" {
 				turnReq = p
+			}
+			if mcpMethods[method] && a.s.workspaceClaude(context.Background(), a) {
+				harness.ApplyClaude(msg.Get("params")) // FR-103: the gateway's Claude Code options, never the phone's
 			}
 			if mcpMethods[method] {
 				p.mcp = mcpKept(msg.Get("params"))                                        // recorded for the session when the agent accepts it (D-088)

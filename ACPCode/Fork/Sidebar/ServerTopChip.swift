@@ -16,14 +16,12 @@ struct ServerTopChip: View {
 
     var body: some View {
         let chip = HStack(spacing: 8) {
-            Circle()
-                .fill(colour)
-                .frame(width: 9, height: 9)
-                .accessibilityHidden(true)
+            ServerIconTile(colour: colour, size: 22)
             Text(name)
                 .font(.headline.weight(.semibold))
                 .lineLimit(1)
             if let stateText {
+                ConnectionDot(state: isConnecting ? .connecting : .offline, size: 8)
                 Text(stateText)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -63,10 +61,7 @@ struct SessionTopTitle: View {
                 .font(.headline)
                 .lineLimit(1)
             HStack(spacing: 6) {
-                Circle()
-                    .fill(colour)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
+                ServerIconTile(colour: colour, size: 14)
                 Text(serverLine)
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -63,10 +63,33 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
 public struct GatewayRunner: Decodable, Equatable, Sendable {
     public let id: String
     public let name: String
+    /// "none", "sandbox", "container", "vm" or "unknown", as `initialize` gives it (D-167). Nil when absent.
+    public let isolation: String?
+    /// True when the runner may run the productivity workspace (D-164). False when absent.
+    public let productivity: Bool
+    /// True when a coding session on this runner gets gateway MCP servers through the gateway's proxy
+    /// (D-168). An older gateway does not send it, so it reads as false.
+    public let mcpProxy: Bool
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, isolation: String? = nil, productivity: Bool = false, mcpProxy: Bool = false) {
         self.id = id
         self.name = name
+        self.isolation = isolation
+        self.productivity = productivity
+        self.mcpProxy = mcpProxy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        isolation = (try? container.decodeIfPresent(String.self, forKey: .isolation)) ?? nil
+        productivity = (try? container.decodeIfPresent(Bool.self, forKey: .productivity)) == true
+        mcpProxy = (try? container.decodeIfPresent(Bool.self, forKey: .mcpProxy)) == true
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isolation, productivity, mcpProxy
     }
 }
 

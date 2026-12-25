@@ -41,11 +41,14 @@ public enum GatewayError: Error, Equatable, Sendable {
 
 /// Typed calls to the gateway's `_acpcode/*` methods (SPEC 6.2).
 public struct GatewayClient: Sendable {
-    private let caller: any GatewayCalling
+    let caller: any GatewayCalling
 
     public init(_ caller: any GatewayCalling) {
         self.caller = caller
     }
+
+    /// The connection these calls use, for screens that build their own calls (the skills client).
+    public var connection: any GatewayCalling { caller }
 
     /// `_acpcode/projects/list`
     public func projects() async throws -> [GatewayProject] {

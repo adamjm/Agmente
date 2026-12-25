@@ -5,6 +5,7 @@ struct UpcomingColumnsView: View {
     @ObservedObject var model: UpcomingModel
     let service: any ProductivityService
     let width: CGFloat
+    let onPlanned: (String) -> Void
 
     private struct Planning: Identifiable {
         var id: String
@@ -35,7 +36,12 @@ struct UpcomingColumnsView: View {
                             }
                     }
                 }
-                planning(days)
+                // One "Worth planning now": the gateway's list when it sends one, else the flags on screen.
+                if model.worthPlanning.isEmpty {
+                    planning(days)
+                } else {
+                    WorthPlanningSection(model: model, onPlanned: onPlanned)
+                }
             }
             .padding(ForkSpacing.s16)
         }

@@ -16,6 +16,7 @@ func TestBuildRunPayloads(t *testing.T) {
 		{ActionsWaiting, 1, "1 action needs approval"},
 		{ActionsWaiting, 3, "3 actions need approval"},
 		{RunFailed, 0, "Routine didn't run"},
+		{RunMissed, 0, "A routine missed its time"},
 	}
 	for _, c := range cases {
 		out, err := BuildRun(c.event, c.pending)

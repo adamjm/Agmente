@@ -102,7 +102,7 @@ struct ProposalReviewView: View {
         HStack {
             Spacer()
             if let badge = model.badge {
-                ProdPill(text: badge.text, glyph: badge.glyph, tone: badge.tone)
+                ForkBadge(text: badge.text, glyph: badge.glyph, tone: badge.tone)
             }
         }
     }

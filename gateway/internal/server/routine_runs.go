@@ -199,8 +199,11 @@ func (s *Server) startRunSlot(ctx context.Context, routineID, trigger, slot stri
 	}
 	// routineMu, then the run gate (the order deleteRoutine uses): a save or a switch cannot land
 	// between reading the routine here and writing the run row.
-	routineMu.Lock()
-	defer routineMu.Unlock()
+	unlock, lerr := s.lockRoutines()
+	if lerr != nil {
+		return "", lerr
+	}
+	defer unlock()
 	gate := &s.launches.gate
 	gate.Lock()
 	defer gate.Unlock()
@@ -245,7 +248,7 @@ func (s *Server) startRunSlot(ctx context.Context, routineID, trigger, slot stri
 	if err != nil {
 		return "", runRefused("the routine files cannot be read", "version_unreadable")
 	}
-	agent, skill, err := rs.ReadVersion(routineID, routine.CurrentVersion, digest)
+	agent, skill, extras, err := rs.ReadVersionSkills(routineID, routine.CurrentVersion, digest)
 	_ = rs.Close()
 	if err != nil {
 		return "", runRefused("the routine files cannot be read", "version_unreadable")
@@ -261,13 +264,14 @@ func (s *Server) startRunSlot(ctx context.Context, routineID, trigger, slot stri
 	if err != nil {
 		return "", runRefused("the routine limits are not valid", "limits")
 	}
+	// The routine's runner (D-169): a workspace runner it names, else the default. A rehearsal runs
+	// the same runner without its shell: the shell runner's bash and write do not go through the
+	// proxy, so a rehearsal uses the no-shell runner of the same kind instead.
 	runner := s.cfg.Productivity.Runner
-	if routine.Runner == s.cfg.Productivity.ShellRunner && routine.Runner != "" {
-		runner = routine.Runner // a routine may name the shell runner; anything else gets the default
+	if routine.Runner != "" && s.workspaceRunnerKnown(routine.Runner) {
+		runner = routine.Runner
 	}
-	if rehearsal {
-		// The shell runner's bash and write do not go through the proxy. A rehearsal must not be
-		// able to write, so it never gets them.
+	if rehearsal && runner == s.cfg.Productivity.ShellRunner {
 		runner = s.cfg.Productivity.Runner
 	}
 	runID := runRandHex(12)
@@ -287,7 +291,7 @@ func (s *Server) startRunSlot(ctx context.Context, routineID, trigger, slot stri
 	plan := runPlan{
 		runID: runID, routineID: routineID, version: routine.CurrentVersion, rehearsal: rehearsal,
 		runner: runner, workspace: *ws, limits: limits, narrow: routine.Narrow, serverIDs: routine.ServerIDs,
-		text: routines.FirstPrompt(agent, skill),
+		text: routines.FirstPromptSkills(agent, skill, extras),
 	}
 	go s.executeRun(s.pushCtx, plan)
 	return runID, nil
@@ -479,7 +483,7 @@ func (s *Server) finishRun(ctx context.Context, p runPlan, state, code string) {
 		return
 	}
 	s.audit.Log("run_ended", audit.Fields{Reason: state})
-	s.noteChanged(changedRoutines)
+	defer s.noteChanged(changedRoutines) // after the rehearsal mark, so a reader sees it
 	if p.rehearsal {
 		if state == store.RunDone {
 			if err := s.store.MarkRehearsed(ctx, p.routineID, p.version, now); err != nil {

@@ -6,9 +6,19 @@ struct UpcomingView: View {
     let service: any ProductivityService
     @StateObject private var model: UpcomingModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Opens the session that planning made (or the one whose prompt was not sent). Nil keeps the person here.
+    private let onOpenSession: ((String) -> Void)?
+    @State private var unsent: UnsentPlan?
 
-    init(service: any ProductivityService, cache: ProductivityCache? = nil, serverId: String? = nil) {
+    private struct UnsentPlan: Identifiable {
+        var id: String
+        var message: String
+    }
+
+    init(service: any ProductivityService, cache: ProductivityCache? = nil, serverId: String? = nil,
+         onOpenSession: ((String) -> Void)? = nil) {
         self.service = service
+        self.onOpenSession = onOpenSession
         _model = StateObject(wrappedValue: UpcomingModel(service: service, cache: cache, serverId: serverId))
     }
 
@@ -52,15 +62,31 @@ struct UpcomingView: View {
             }
         }
         .task { await model.load() }
+        .alert("Nothing was planned", isPresented: Binding(get: { unsent != nil }, set: { if !$0 { unsent = nil } }),
+               presenting: unsent) { plan in
+            Button("Open session") { onOpenSession?(plan.id) }
+            Button("Stay here", role: .cancel) {}
+        } message: { plan in
+            Text(verbatim: plan.message)
+        }
         .sheet(item: $model.detailEvent) { event in
             UpcomingEventDetail(event: event)
+        }
+    }
+
+    /// A session made without its prompt is said before the screen changes: opening it replaces this one.
+    private func planned(_ sessionId: String) {
+        if let message = model.actionError {
+            unsent = UnsentPlan(id: sessionId, message: message)
+        } else {
+            onOpenSession?(sessionId)
         }
     }
 
     private var loaded: some View {
         GeometryReader { geometry in
             if geometry.size.width >= 700 && !typeSize.isAccessibilitySize && !model.isOffline {
-                UpcomingColumnsView(model: model, service: service, width: geometry.size.width)
+                UpcomingColumnsView(model: model, service: service, width: geometry.size.width, onPlanned: planned)
             } else {
                 dayList
             }
@@ -99,6 +125,11 @@ struct UpcomingView: View {
                         Text(verbatim: error)
                             .font(ForkType.rowMeta)
                             .foregroundStyle(ForkColor.tone(.error))
+                            .padding(.horizontal, ForkSpacing.rowHorizontal)
+                    }
+                    // Inside the scroll view: five entries with notes are taller than a phone screen.
+                    if !model.isOffline && !model.worthPlanning.isEmpty {
+                        WorthPlanningSection(model: model, onPlanned: planned)
                             .padding(.horizontal, ForkSpacing.rowHorizontal)
                     }
                     if model.isEmpty {
@@ -217,10 +248,10 @@ private struct UpcomingEventRow: View {
                 if let note = event.assistantNote { AssistantNoteLine(note: note) }
                 HStack(spacing: ForkSpacing.s4) {
                     if event.isTentative {
-                        ProdPill(text: "Not set", glyph: "questionmark.circle", tone: .neutral)
+                        ForkBadge(text: "Not set", glyph: "questionmark.circle", tone: .neutral)
                     }
                     ForEach(event.flags, id: \.self) { flag in
-                        ProdPill(text: flag.rawValue, glyph: flag.glyph, tone: UpcomingLogic.flagTone(flag))
+                        ForkBadge(text: flag.rawValue, glyph: flag.glyph, tone: UpcomingLogic.flagTone(flag))
                     }
                 }
             }
@@ -278,7 +309,7 @@ private struct UpcomingDueRow: View {
                 if !task.flags.isEmpty {
                     HStack(spacing: ForkSpacing.s4) {
                         ForEach(task.flags, id: \.self) { flag in
-                            ProdPill(text: flag.rawValue, glyph: flag.glyph, tone: UpcomingLogic.flagTone(flag))
+                            ForkBadge(text: flag.rawValue, glyph: flag.glyph, tone: UpcomingLogic.flagTone(flag))
                         }
                     }
                 }
@@ -366,5 +397,56 @@ struct UpcomingEventDetail: View {
     private var timeText: String {
         if event.isAllDay { return "All day" }
         return "\(ProdFormat.day(event.start)), \(ProdFormat.time(event.start)) to \(ProdFormat.time(event.end))"
+    }
+}
+
+    /// "Worth planning now" (design 6.17): tasks with no time set aside or a missing-preparation note. Offline
+    /// it is not shown, because planning starts a session on the Mac.
+struct WorthPlanningSection: View {
+    @ObservedObject var model: UpcomingModel
+    /// The session planning made. `model.actionError` is set when its prompt was not sent.
+    let onPlanned: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ForkSpacing.s8) {
+            Text("Worth planning now")
+                .font(ForkType.rowTitle)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(Array(model.worthPlanning.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider() }
+                    VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                        Text(verbatim: ProposalReviewModel.visible(item.title))
+                            .font(ForkType.rowTitle)
+                        Text(verbatim: item.reason == .missingPreparation ? ProdFlag.missingPreparation.rawValue
+                                                                          : ProdFlag.noTimeSetAside.rawValue)
+                            .font(ForkType.rowMeta)
+                            .foregroundStyle(ForkColor.tone(.approval))
+                        if let note = item.note {
+                            AssistantNoteLine(note: note).lineLimit(3)
+                        }
+                        Button {
+                            Task {
+                                if let sessionId = await model.plan(item) { onPlanned(sessionId) }
+                            }
+                        } label: {
+                            if model.startingPlans.contains(item.id) {
+                                ProgressView()
+                            } else {
+                                Text("Plan it")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.startingPlans.contains(item.id))
+                        .accessibilityLabel("Plan \(ProposalReviewModel.visible(item.title))")
+                        .accessibilityIdentifier("worthPlanning.plan.\(item.id)")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(ForkSpacing.s12)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ForkColor.card))
+        }
+        .padding(.vertical, ForkSpacing.s8)
     }
 }

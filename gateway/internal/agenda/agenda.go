@@ -5,6 +5,7 @@ package agenda
 import (
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,12 +44,19 @@ type Day struct {
 	Routines []string
 }
 
-// Routine is a schedule of named runs. Weekdays use 1 for Monday to 7 for Sunday.
+// Routine is a schedule of named runs. Weekdays use 1 for Monday to 7 for Sunday. Slots, when set,
+// gives the run times ("HH:MM", in order) that fall in [from, through]; it is used for every kind of
+// schedule (D-169), and Weekdays and Times are read only when it is nil.
 type Routine struct {
 	Name     string
 	Weekdays []int
 	Times    []string
+	Slots    func(from, through time.Time) []string
 }
+
+// MaxRoutineRunsPerDay is how many run times of one routine are listed for one day. The rest are
+// one entry, "<name> and N more", so a short interval does not fill the day (D-169).
+const MaxRoutineRunsPerDay = 6
 
 // Section is one group of the Tasks view.
 type Section struct {
@@ -196,6 +204,10 @@ func Upcoming(now time.Time, days int, events []Event, tasks []Task, routines []
 		sortTasks(day.Due)
 		wd := isoWeekday(dayStart(n, l), l)
 		for _, r := range routines {
+			if r.Slots != nil {
+				day.Routines = append(day.Routines, routineLabels(r, dayStart(n, l), dayStart(n+1, l))...)
+				continue
+			}
 			if !containsInt(r.Weekdays, wd) {
 				continue
 			}
@@ -207,6 +219,22 @@ func Upcoming(now time.Time, days int, events []Event, tasks []Task, routines []
 			}
 		}
 		out = append(out, day)
+	}
+	return out
+}
+
+// routineLabels lists one routine's runs in [start, end): "<name> HH:MM" for up to
+// MaxRoutineRunsPerDay of them, then "<name> and N more".
+func routineLabels(r Routine, start, end time.Time) []string {
+	// Slots are compared by instant, so the day's first and last instants are both included.
+	times := r.Slots(start.Add(-time.Nanosecond), end.Add(-time.Nanosecond))
+	var out []string
+	for i, tm := range times {
+		if i == MaxRoutineRunsPerDay {
+			out = append(out, r.Name+" and "+strconv.Itoa(len(times)-MaxRoutineRunsPerDay)+" more")
+			break
+		}
+		out = append(out, r.Name+" "+tm)
 	}
 	return out
 }

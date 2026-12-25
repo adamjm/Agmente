@@ -51,6 +51,7 @@ func getP(t *testing.T, s *Store, id string) StoredProposal {
 
 func TestMigrateV14(t *testing.T) {
 	s, path := open(t)
+	dropReversible(t, s.db)
 	ctx := context.Background()
 	if err := s.CreateProject(ctx, Project{ID: "aaaaaaaaaaaa", Name: "code", Path: "/r/a", Created: now(), Runner: "bob"}); err != nil {
 		t.Fatal(err)
@@ -60,6 +61,13 @@ func TestMigrateV14(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropItems(t, s.db)
+	if _, err := s.db.Exec(`DROP TABLE device_key_nonces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE device_keys`); err != nil {
+		t.Fatal(err)
+	}
+	dropOwnerOff(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 13`); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +79,8 @@ func TestMigrateV14(t *testing.T) {
 	}
 	defer again.Close()
 	var version, n int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
-		t.Fatalf("schema version = %d, %v; want 17", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 24 {
+		t.Fatalf("schema version = %d, %v; want 24", version, err)
 	}
 	if err := again.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'proposals'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("proposals table count = %d, %v", n, err)
@@ -617,5 +625,52 @@ func TestClaimAcrossProcesses(t *testing.T) {
 	}
 	if wins != 1 {
 		t.Fatalf("winners = %d; want exactly 1", wins)
+	}
+}
+
+// A run's note describes the arguments the run sent: an owner's edit drops it, and the run cannot
+// describe the edited arguments.
+func TestEditDropsTheNoteAndRefusesANewOne(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	p := newStored(t, "e1", `{"body":"hi"}`, false)
+	p.Summary, p.Tentative = "", ""
+	insert(t, s, p)
+	if err := s.AnnotateProposal(ctx, p.RunID, p.ID, "says hi", "", `{"itemId":"t"}`, 5); err != nil {
+		t.Fatal(err)
+	}
+	noted := getP(t, s, p.ID)
+	if noted.ArgsHash != p.ArgsHash || noted.Revision != p.Revision {
+		t.Fatal("a note must not change what the owner approves")
+	}
+	edited, err := s.EditProposal(ctx, p.ID, p.ArgsHash, json.RawMessage(`{"body":"bye"}`), propBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := getP(t, s, p.ID)
+	if edited.Summary != "" || stored.Summary != "" || stored.Tentative != "" {
+		t.Fatalf("the note outlived the edit: %q %q", stored.Summary, stored.Tentative)
+	}
+	if err := s.AnnotateProposal(ctx, p.RunID, p.ID, "says hi", "", "", 5); !errors.Is(err, ErrNoteClosed) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAskSessionGoesWithTheSession(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	for range 2 {
+		if err := s.MarkAskSession(ctx, "s1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, err := s.IsAskSession(ctx, "s1"); err != nil || !ok {
+		t.Fatalf("mark = %v %v", ok, err)
+	}
+	if err := s.DeleteSession(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.IsAskSession(ctx, "s1"); err != nil || ok {
+		t.Fatalf("mark after delete = %v %v", ok, err)
 	}
 }

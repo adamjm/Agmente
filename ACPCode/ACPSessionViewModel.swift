@@ -161,6 +161,27 @@ final class ACPSessionViewModel: ObservableObject {
         return (work, approvals)
     }
 
+    /// Gateway history ids (DeterministicMessageID): set for the one event being applied, cleared after it.
+    private var idSeed: String?
+    private var idCounter = 0
+
+    func beginGatewayEvent(seed: String) {
+        idSeed = seed
+        idCounter = 0
+    }
+
+    func endGatewayEvent() {
+        idSeed = nil
+        idCounter = 0
+    }
+
+    /// An id for a new message or segment: from the event seed when one is set, else random.
+    private func nextMessageId() -> UUID {
+        guard let idSeed else { return UUID() }
+        idCounter += 1
+        return DeterministicMessageID.make(seed: "\(idSeed)/\(idCounter)")
+    }
+
     func resetStreamingState() {
         streamingMessageId = nil
     }
@@ -487,16 +508,41 @@ final class ACPSessionViewModel: ObservableObject {
                     let payload = ACPSessionSetModePayload(sessionId: sessionId, modeId: modeId)
                     _ = try await service.setSessionMode(payload)
                 }
-                setCurrentModeId(modeId)
-                cacheCurrentMode(serverId: serverId, sessionId: sessionId)
-                if let serverId {
-                    SessionControlStore.update(serverId: serverId, sessionId: sessionId) {
-                        SessionControlPatch.setMode(modeId, in: &$0)
-                    }
-                }
+                showPickedMode(modeId, serverId: serverId, sessionId: sessionId)
                 dependencies.append("Set mode to: \(modeId)")
             } catch {
                 dependencies.append("Failed to set mode: \(error)")
+            }
+        }
+    }
+
+    /// Shows a mode the agent has accepted, and keeps it for the next open.
+    func showPickedMode(_ modeId: String, serverId: UUID?, sessionId: String) {
+        setCurrentModeId(modeId)
+        cacheCurrentMode(serverId: serverId, sessionId: sessionId)
+        guard let serverId else { return }
+        SessionControlStore.update(serverId: serverId, sessionId: sessionId) {
+            SessionControlPatch.setMode(modeId, in: &$0)
+        }
+    }
+
+    /// Shows a config value the agent has accepted, and keeps it for the next open.
+    func showPickedConfigValue(_ value: ACPSessionConfigOptionValue, configId: String, serverId: UUID?, sessionId: String) {
+        if let index = sessionConfigOptions.firstIndex(where: { $0.id == configId }) {
+            let existing = sessionConfigOptions[index]
+            sessionConfigOptions[index] = ACPSessionConfigOption(
+                id: existing.id,
+                name: existing.name,
+                description: existing.description,
+                category: existing.category,
+                kind: existing.kind,
+                currentValue: value
+            )
+            applySessionConfigOptions(sessionConfigOptions, serverId: serverId, sessionId: sessionId)
+        }
+        if let serverId {
+            SessionControlStore.update(serverId: serverId, sessionId: sessionId) {
+                SessionControlPatch.setConfigValue(value.acpValue, configId: configId, in: &$0)
             }
         }
     }
@@ -525,23 +571,7 @@ final class ACPSessionViewModel: ObservableObject {
         Task { @MainActor in
             do {
                 _ = try await service.setSessionConfigOption(payload)
-                if let index = sessionConfigOptions.firstIndex(where: { $0.id == configId }) {
-                    let existing = sessionConfigOptions[index]
-                    sessionConfigOptions[index] = ACPSessionConfigOption(
-                        id: existing.id,
-                        name: existing.name,
-                        description: existing.description,
-                        category: existing.category,
-                        kind: existing.kind,
-                        currentValue: value
-                    )
-                    applySessionConfigOptions(sessionConfigOptions, serverId: serverId, sessionId: sessionId)
-                }
-                if let serverId {
-                    SessionControlStore.update(serverId: serverId, sessionId: sessionId) {
-                        SessionControlPatch.setConfigValue(value.acpValue, configId: configId, in: &$0)
-                    }
-                }
+                showPickedConfigValue(value, configId: configId, serverId: serverId, sessionId: sessionId)
                 dependencies.append("Updated \(configId)")
             } catch {
                 dependencies.append("Failed to update \(configId): \(error)")
@@ -748,7 +778,7 @@ final class ACPSessionViewModel: ObservableObject {
             toolCall.permissionOptions = options
             toolCall.acpPermissionRequestId = requestId
             toolCall.productivityApproval = productivity
-            chatMessages[index].segments.append(AssistantSegment(kind: .toolCall, text: title, toolCall: toolCall))
+            chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .toolCall, text: title, toolCall: toolCall))
         }
 
         rebuildAssistantContent(at: index)
@@ -818,7 +848,7 @@ final class ACPSessionViewModel: ObservableObject {
             toolCall.approvalReason = reason
             toolCall.approvalCommand = command
             toolCall.approvalCwd = cwd
-            chatMessages[index].segments.append(AssistantSegment(kind: .toolCall, text: title, toolCall: toolCall))
+            chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .toolCall, text: title, toolCall: toolCall))
         }
 
         rebuildAssistantContent(at: index)
@@ -902,7 +932,7 @@ final class ACPSessionViewModel: ObservableObject {
             appendAssistantText(text, kind: .message)
 
         case .media(let block):
-            appendMedia(ForkMediaIngest.item(for: block))
+            appendMediaDecodingOffMain(block)
 
         case .toolCall(let info):
             appendToolCall(
@@ -953,7 +983,7 @@ final class ACPSessionViewModel: ObservableObject {
             targetIndex = existingIndex
         } else if let toolCallId = update.toolCallId, let title = update.title, !title.isEmpty {
             let display = ToolCallDisplay(toolCallId: toolCallId, title: title, kind: update.kind, status: update.status)
-            chatMessages[index].segments.append(AssistantSegment(kind: .toolCall, text: title, toolCall: display))
+            chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .toolCall, text: title, toolCall: display))
             targetIndex = chatMessages[index].segments.indices.last
         } else if let fallbackIndex = chatMessages[index].segments.lastIndex(where: { $0.kind == .toolCall }) {
             let incomingTitle = update.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -966,7 +996,7 @@ final class ACPSessionViewModel: ObservableObject {
             if titleDiffers || kindDiffers {
                 if !incomingTitle.isEmpty {
                     let display = ToolCallDisplay(toolCallId: update.toolCallId, title: incomingTitle, kind: update.kind, status: update.status)
-                    chatMessages[index].segments.append(AssistantSegment(kind: .toolCall, text: incomingTitle, toolCall: display))
+                    chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .toolCall, text: incomingTitle, toolCall: display))
                     targetIndex = chatMessages[index].segments.indices.last
                 }
             } else {
@@ -974,7 +1004,7 @@ final class ACPSessionViewModel: ObservableObject {
             }
         } else if let title = update.title, !title.isEmpty {
             let display = ToolCallDisplay(toolCallId: update.toolCallId, title: title, kind: update.kind, status: update.status)
-            chatMessages[index].segments.append(AssistantSegment(kind: .toolCall, text: title, toolCall: display))
+            chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .toolCall, text: title, toolCall: display))
             targetIndex = chatMessages[index].segments.indices.last
         }
 
@@ -1022,15 +1052,48 @@ final class ACPSessionViewModel: ObservableObject {
             }
         } else {
             let content = didStrip ? sanitized : text
-            chatMessages.append(ChatMessage(role: .user, content: content, isStreaming: false))
+            chatMessages.append(ChatMessage(id: nextMessageId(), role: .user, content: content, isStreaming: false))
         }
         saveChatState()
     }
 
     func appendMedia(_ item: ForkMediaItem) {
         let index = ensureStreamingAssistantMessage()
-        chatMessages[index].segments.append(AssistantSegment(kind: .message, text: item.fallbackText, media: item))
+        chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .message, text: item.fallbackText, media: item))
         rebuildAssistantContent(at: index)
+        saveChatState()
+    }
+
+    /// Image bytes are decoded off the main actor. The row is added at once as a placeholder, so the order of the
+    /// chat is the order the agent sent, and the decoded image replaces the placeholder when it is ready.
+    func appendMediaDecodingOffMain(_ block: ACPMediaBlock) {
+        guard ForkMediaIngest.needsDecode(block) else {
+            appendMedia(ForkMediaIngest.item(for: block))
+            return
+        }
+        let pending = ForkMediaItem(content: ForkMediaIngest.pendingImage.content)
+        appendMedia(pending)
+        let pendingId = pending.id
+        Task { [weak self] in
+            let decoded = await Task.detached(priority: .userInitiated) {
+                ForkMediaIngest.item(for: block)
+            }.value
+            self?.replaceMedia(pendingId: pendingId, with: decoded)
+        }
+    }
+
+    /// Puts the decoded item where its placeholder was. A chat that changed meanwhile (cleared, another session)
+    /// has no such placeholder, and nothing changes.
+    func replaceMedia(pendingId: UUID, with decoded: ForkMediaItem) {
+        guard let messageIndex = chatMessages.firstIndex(where: { message in
+            message.segments.contains { $0.media?.id == pendingId }
+        }), let segmentIndex = chatMessages[messageIndex].segments.firstIndex(where: { $0.media?.id == pendingId }) else {
+            return
+        }
+        let resolved = decoded.replacing(pending: pendingId)
+        chatMessages[messageIndex].segments[segmentIndex].text = resolved.fallbackText
+        chatMessages[messageIndex].segments[segmentIndex].media = resolved
+        rebuildAssistantContent(at: messageIndex)
         saveChatState()
     }
 
@@ -1043,7 +1106,7 @@ final class ACPSessionViewModel: ObservableObject {
             if !existing.isEmpty {
                 // Resume snapshots can restore plain assistant content without segments.
                 // Seed a message segment first so subsequent deltas append instead of replacing content.
-                chatMessages[index].segments.append(AssistantSegment(kind: .message, text: chatMessages[index].content))
+                chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .message, text: chatMessages[index].content))
             }
         }
 
@@ -1053,12 +1116,12 @@ final class ACPSessionViewModel: ObservableObject {
            chatMessages[index].segments[lastIndex].media == nil {
             let lastText = chatMessages[index].segments[lastIndex].text
             if lastText.hasSuffix("characters)") {
-                chatMessages[index].segments.append(AssistantSegment(kind: kind, text: text))
+                chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: kind, text: text))
             } else {
                 chatMessages[index].segments[lastIndex].text.append(text)
             }
         } else {
-            chatMessages[index].segments.append(AssistantSegment(kind: kind, text: text))
+            chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: kind, text: text))
         }
         rebuildAssistantContent(at: index)
         saveChatState()
@@ -1066,7 +1129,7 @@ final class ACPSessionViewModel: ObservableObject {
 
     func addAssistantSegments(_ segments: [AssistantSegment]) {
         guard !segments.isEmpty else { return }
-        let message = ChatMessage(role: .assistant, content: "", isStreaming: false, segments: segments)
+        let message = ChatMessage(id: nextMessageId(), role: .assistant, content: "", isStreaming: false, segments: segments)
         chatMessages.append(message)
         let index = chatMessages.indices.last ?? 0
         rebuildAssistantContent(at: index)
@@ -1081,7 +1144,7 @@ final class ACPSessionViewModel: ObservableObject {
            chatMessages[index].segments[lastIndex].kind == .plan {
             chatMessages[index].segments[lastIndex].text = text
         } else {
-            chatMessages[index].segments.append(AssistantSegment(kind: .plan, text: text))
+            chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .plan, text: text))
         }
         rebuildAssistantContent(at: index)
         saveChatState()
@@ -1152,7 +1215,7 @@ final class ACPSessionViewModel: ObservableObject {
             summary = title
         }
         let toolCall = ToolCallDisplay(toolCallId: toolCallId, title: title, kind: kind, status: status)
-        chatMessages[index].segments.append(AssistantSegment(kind: .toolCall, text: summary, toolCall: toolCall))
+        chatMessages[index].segments.append(AssistantSegment(id: nextMessageId(), kind: .toolCall, text: summary, toolCall: toolCall))
 
         if status == "in_progress" || status == "pending" {
             chatMessages[index].isStreaming = true
@@ -1176,7 +1239,7 @@ final class ACPSessionViewModel: ObservableObject {
             }
         }
 
-        let message = ChatMessage(role: .assistant, content: "", isStreaming: true)
+        let message = ChatMessage(id: nextMessageId(), role: .assistant, content: "", isStreaming: true)
         chatMessages.append(message)
         streamingMessageId = message.id
         return chatMessages.indices.last ?? 0
@@ -1267,7 +1330,7 @@ final class ACPSessionViewModel: ObservableObject {
     /// Adds a user message to the chat with optional images.
     func addUserMessage(content: String, images: [ChatImageData]) {
         let sanitizedContent = ChatMessage.sanitizedUserContent(content)
-        let message = ChatMessage(role: .user, content: sanitizedContent, isStreaming: false, images: images)
+        let message = ChatMessage(id: nextMessageId(), role: .user, content: sanitizedContent, isStreaming: false, images: images)
         followsNewestRows = false
         chatMessages.append(message)
         saveChatState()
@@ -1275,21 +1338,21 @@ final class ACPSessionViewModel: ObservableObject {
 
     /// Adds a completed assistant message to the chat.
     func addAssistantMessage(_ content: String) {
-        let message = ChatMessage(role: .assistant, content: content, isStreaming: false)
+        let message = ChatMessage(id: nextMessageId(), role: .assistant, content: content, isStreaming: false)
         chatMessages.append(message)
         saveChatState()
     }
 
     /// Adds a system message (informational, not error) to the chat.
     func addSystemMessage(_ content: String) {
-        let message = ChatMessage(role: .system, content: content, isStreaming: false, isError: false)
+        let message = ChatMessage(id: nextMessageId(), role: .system, content: content, isStreaming: false, isError: false)
         chatMessages.append(message)
         saveChatState()
     }
 
     /// Starts a new streaming assistant response.
     func startNewStreamingResponse() {
-        let streaming = ChatMessage(role: .assistant, content: "", isStreaming: true)
+        let streaming = ChatMessage(id: nextMessageId(), role: .assistant, content: "", isStreaming: true)
         chatMessages.append(streaming)
         streamingMessageId = streaming.id
         restoreStreamingState(from: chatMessages)
@@ -1298,7 +1361,7 @@ final class ACPSessionViewModel: ObservableObject {
 
     /// Adds a system error message to the chat.
     func addSystemErrorMessage(_ message: String) {
-        chatMessages.append(ChatMessage(role: .system, content: message, isStreaming: false, isError: true))
+        chatMessages.append(ChatMessage(id: nextMessageId(), role: .system, content: message, isStreaming: false, isError: true))
         saveChatState()
     }
 

@@ -121,7 +121,7 @@ func (r *refresher) window() map[string]string {
 // usableTool reports whether the owner's rule for the tool is one of rules, the owner reviewed the
 // current definition, and the server still lists that definition. It never calls the tool.
 func usableTool(tool *store.Tool, live []mcpclient.Tool, rules ...string) bool {
-	if tool == nil || !slices.Contains(rules, tool.Rule) || tool.ReviewedHash == "" || tool.ReviewedHash != tool.SchemaHash {
+	if tool == nil || !slices.Contains(rules, effectiveRule(*tool)) || tool.ReviewedHash == "" || tool.ReviewedHash != tool.SchemaHash {
 		return false
 	}
 	return sameDefinition(live, *tool)
@@ -130,7 +130,7 @@ func usableTool(tool *store.Tool, live []mcpclient.Tool, rules ...string) bool {
 // storeUsable is usableTool without the server's list: it reads only the catalogue, so a view that
 // must not call a server can use it.
 func storeUsable(tool *store.Tool, rules ...string) bool {
-	return tool != nil && slices.Contains(rules, tool.Rule) && tool.ReviewedHash != "" && tool.ReviewedHash == tool.SchemaHash
+	return tool != nil && slices.Contains(rules, effectiveRule(*tool)) && tool.ReviewedHash != "" && tool.ReviewedHash == tool.SchemaHash
 }
 
 // findTool returns the catalogue row of a tool name, or nil.

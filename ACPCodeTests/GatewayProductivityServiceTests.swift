@@ -335,6 +335,18 @@ final class GatewayProductivityServiceTests: XCTestCase {
         XCTAssertEqual(requests.first?.mcpIDs, ["m1"])
     }
 
+    func testTheShellSwitchAndTheChosenAgentMustAgree() throws {
+        func pick(_ chosen: String?, _ shell: Bool, shellRunner: String = "omp-shell") throws -> String {
+            try GatewayProductivityService.runner(chosen: chosen, shell: shell, standard: "omp", shellRunner: shellRunner)
+        }
+        XCTAssertEqual(try pick(nil, false), "omp")
+        XCTAssertEqual(try pick("claude", false), "claude")
+        XCTAssertEqual(try pick("omp", true), "omp-shell", "the switch is not lost because an agent is named")
+        XCTAssertThrowsError(try pick("omp-shell", false), "no shell without the confirmed switch")
+        XCTAssertThrowsError(try pick("claude", true))
+        XCTAssertThrowsError(try pick("omp", true, shellRunner: ""))
+    }
+
     func testStartSessionWithoutTheGatewayIsOffline() async {
         let caller = FakeWorkspaceCaller()
         caller.on("_acpcode/productivity/info") { _ in throw GatewayProductivityError.disconnected }
@@ -367,7 +379,7 @@ final class ProductivityHeldApprovalTests: XCTestCase {
             GatewayApproval(approvalId: "a-\($0)", sessionId: "s", projectId: $0, toolCall: .object([:]),
                             options: [], since: "2026-12-24T00:00:00Z")
         }
-        XCTAssertEqual(ProposalInboxView.workspaceApprovals(held, projects: projects).map(\.approvalId), ["a-work"])
+        XCTAssertEqual(ApprovalsInboxView.workspaceApprovals(held, projects: projects).map(\.approvalId), ["a-work"])
     }
 
     func testAConnectionFailureReadsAsOffline() async {

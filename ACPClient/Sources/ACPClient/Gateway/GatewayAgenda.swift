@@ -80,6 +80,8 @@ public struct GatewayAgendaEvent: Equatable, Sendable {
     public let flags: [String]
     /// The assistant's note on this event, when a routine run wrote one.
     public let assistantNote: GatewayAssistantNote?
+    /// The assistant's note that preparation is missing for this event (`missing_preparation` flag).
+    public let missingPreparation: GatewayAssistantNote?
 
     public init(
         serverId: String,
@@ -92,9 +94,11 @@ public struct GatewayAgendaEvent: Equatable, Sendable {
         people: [String],
         video: String?,
         flags: [String],
-        assistantNote: GatewayAssistantNote? = nil
+        assistantNote: GatewayAssistantNote? = nil,
+        missingPreparation: GatewayAssistantNote? = nil
     ) {
         self.assistantNote = assistantNote
+        self.missingPreparation = missingPreparation
         self.serverId = serverId
         self.id = id
         self.title = title
@@ -124,6 +128,8 @@ public struct GatewayAgendaTask: Equatable, Sendable {
     public let flags: [String]
     /// The assistant's note on this task, when a routine run wrote one.
     public let assistantNote: GatewayAssistantNote?
+    /// The assistant's note that preparation is missing for this task (`missing_preparation` flag).
+    public let missingPreparation: GatewayAssistantNote?
 
     public init(
         serverId: String,
@@ -137,9 +143,11 @@ public struct GatewayAgendaTask: Equatable, Sendable {
         doneAt: String?,
         canComplete: Bool,
         flags: [String],
-        assistantNote: GatewayAssistantNote? = nil
+        assistantNote: GatewayAssistantNote? = nil,
+        missingPreparation: GatewayAssistantNote? = nil
     ) {
         self.assistantNote = assistantNote
+        self.missingPreparation = missingPreparation
         self.serverId = serverId
         self.id = id
         self.title = title
@@ -151,6 +159,49 @@ public struct GatewayAgendaTask: Equatable, Sendable {
         self.doneAt = doneAt
         self.canComplete = canComplete
         self.flags = flags
+    }
+}
+
+/// One entry of "Worth planning now" (design 6.17): a task the gateway says needs time or preparation. Only a task
+/// can be planned (`_acpcode/productivity/plan`). The note is the assistant's, marked as such.
+public struct GatewayPlanningItem: Equatable, Sendable {
+    public enum Reason: String, Equatable, Sendable {
+        case missingPreparation = "missing_preparation"
+        case noTimeSetAside = "no_time_set_aside"
+    }
+
+    public let serverId: String
+    public let itemId: String
+    public let title: String
+    /// A day ("YYYY-MM-DD") or an RFC 3339 instant, as the gateway sent it.
+    public let due: String?
+    public let reason: Reason
+    public let assistantNote: GatewayAssistantNote?
+
+    public init(serverId: String, itemId: String, title: String, due: String?, reason: Reason, assistantNote: GatewayAssistantNote?) {
+        self.serverId = serverId
+        self.itemId = itemId
+        self.title = title
+        self.due = due
+        self.reason = reason
+        self.assistantNote = assistantNote
+    }
+
+    /// Reads one entry. Nil for anything that is not a task with an id and a known reason.
+    init?(gatewayValue value: ACP.Value) {
+        guard value["kind"]?.stringValue == "task",
+              let serverId = value["serverId"]?.stringValue, !serverId.isEmpty,
+              let itemId = value["itemId"]?.stringValue, !itemId.isEmpty,
+              let reasonText = value["reason"]?.stringValue,
+              let reason = Reason(rawValue: reasonText) else { return nil }
+        self.init(
+            serverId: serverId,
+            itemId: itemId,
+            title: value["title"]?.stringValue ?? "",
+            due: value["due"]?.stringValue,
+            reason: reason,
+            assistantNote: GatewayAssistantNote(gatewayValue: value["assistantNote"])
+        )
     }
 }
 
@@ -231,7 +282,7 @@ public struct GatewayAgendaUpcoming: Equatable, Sendable {
     public let sources: [GatewayAgendaSource]
     public let days: [GatewayAgendaDay]
     /// Items worth planning now, kept as sent (shape not fixed yet).
-    public let worthPlanning: [ACP.Value]
+    public let worthPlanning: [GatewayPlanningItem]
 
     public init(
         from: String,
@@ -241,7 +292,7 @@ public struct GatewayAgendaUpcoming: Equatable, Sendable {
         checkedAt: String?,
         sources: [GatewayAgendaSource],
         days: [GatewayAgendaDay],
-        worthPlanning: [ACP.Value]
+        worthPlanning: [GatewayPlanningItem]
     ) {
         self.from = from
         self.to = to
@@ -335,7 +386,8 @@ extension GatewayAgendaEvent {
             people: (value["people"]?.arrayValue ?? []).compactMap(\.stringValue),
             video: value["video"]?.stringValue,
             flags: (value["flags"]?.arrayValue ?? []).compactMap(\.stringValue),
-            assistantNote: GatewayAssistantNote(gatewayValue: value["assistantNote"])
+            assistantNote: GatewayAssistantNote(gatewayValue: value["assistantNote"]),
+            missingPreparation: GatewayAssistantNote(gatewayValue: value["missingPreparation"])
         )
     }
 }
@@ -354,7 +406,8 @@ extension GatewayAgendaTask {
             doneAt: value["doneAt"]?.stringValue,
             canComplete: value["canComplete"]?.boolValue ?? false,
             flags: (value["flags"]?.arrayValue ?? []).compactMap(\.stringValue),
-            assistantNote: GatewayAssistantNote(gatewayValue: value["assistantNote"])
+            assistantNote: GatewayAssistantNote(gatewayValue: value["assistantNote"]),
+            missingPreparation: GatewayAssistantNote(gatewayValue: value["missingPreparation"])
         )
     }
 }
@@ -411,7 +464,7 @@ extension GatewayWorkspace {
                     flags: (row["flags"]?.arrayValue ?? []).compactMap(\.stringValue)
                 )
             },
-            worthPlanning: result["worthPlanning"]?.arrayValue ?? []
+            worthPlanning: (result["worthPlanning"]?.arrayValue ?? []).compactMap(GatewayPlanningItem.init(gatewayValue:))
         )
     }
 
