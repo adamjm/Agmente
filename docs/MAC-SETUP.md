@@ -657,7 +657,7 @@ Add the printed entry to `tokens` in the config and restart the gateway. In the 
 
 1. In the app open the MCP servers screen and "Approve with this iPhone". It shows a command with the phone's public key.
 2. Run that command on the Mac (`enrol-device`). It prints the gateway id.
-3. Paste the gateway id into the same screen. The app compares it before it signs.
+3. Paste the gateway id into the same screen. It is saved at once, and the line under it says Done when the phone is set up. You can paste everything the command printed.
 
 After that the phone can add, edit, test and remove servers. A server with `sandbox: "none"` can still be changed only on the Mac. To stop a lost phone, run `device-key revoke <device-id>` and remove its token.
 

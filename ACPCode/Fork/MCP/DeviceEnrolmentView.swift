@@ -14,7 +14,12 @@ final class DeviceEnrolmentModel: ObservableObject {
     @Published private(set) var reportedDevice: String?
     @Published private(set) var publicPEM: String?
     @Published private(set) var approval: DeviceApprovalState = .unknown
+    /// Shown with the key's buttons.
     @Published var message: String?
+    /// Why a paste or a save did nothing, shown with the ids.
+    @Published private(set) var idsMessage: String?
+    /// The ids kept on this device, or nil.
+    @Published private(set) var savedPins: DeviceApprovalPins?
 
     let serverId: UUID
     private let keys: DeviceKeyStore
@@ -25,6 +30,7 @@ final class DeviceEnrolmentModel: ObservableObject {
         self.keys = keys
         self.defaults = defaults
         let pins = DeviceApprovalPins.load(serverId: serverId, defaults: defaults)
+        savedPins = pins
         gatewayID = pins?.gatewayID ?? ""
         typedDeviceID = pins?.deviceID ?? ""
         reportedDevice = DeviceApprovalPins.reportedDevice(serverId: serverId, defaults: defaults)
@@ -41,12 +47,15 @@ final class DeviceEnrolmentModel: ObservableObject {
 
     /// The command the person runs on the Mac.
     var enrolCommand: String {
-        "acpcode-gateway --config <file> enrol-device \(deviceID.isEmpty ? "<device-id>" : deviceID)"
+        "acpcode-gateway --config CONFIG_FILE enrol-device \(deviceID.isEmpty ? "DEVICE_ID" : deviceID)"
     }
 
     /// A plain sentence for the first id that is wrong, or nil.
     var idsProblem: String? {
         if !normalizedGatewayID.isEmpty, !GatewayDeviceSignature.isGatewayID(normalizedGatewayID) {
+            if normalizedGatewayID.count == 64, normalizedGatewayID.allSatisfy(\.isHexDigit) {
+                return "That is the key's fingerprint. Copy the gateway id, the shorter one on the last line."
+            }
             return "The gateway id is 32 letters and digits, from the enrol-device output."
         }
         if reportedDevice == nil, !typedDeviceID.isEmpty, !GatewayDeviceSignature.isDeviceID(deviceID) {
@@ -60,27 +69,63 @@ final class DeviceEnrolmentModel: ObservableObject {
     }
 
     /// True once the gateway id is saved on this iPhone. A change cannot be signed before that.
-    var hasSavedIDs: Bool { DeviceApprovalPins.load(serverId: serverId, defaults: defaults) != nil }
+    var hasSavedIDs: Bool { savedPins != nil }
 
-    /// Fills the gateway id from the clipboard, cleaned the same way as a typed one.
-    func pasteGatewayID() {
-        guard let text = UIPasteboard.general.string else {
-            message = "Nothing to paste. Copy the gateway id from the Mac first."
+    /// True when the ids on screen are the saved ones, so there is nothing left to save.
+    var idsAreSaved: Bool {
+        canSaveIDs && savedPins == DeviceApprovalPins(gatewayID: normalizedGatewayID, deviceID: deviceID)
+    }
+
+    /// True when setup is finished: the gateway has this key and the ids are saved.
+    var isDone: Bool {
+        if case .enrolled = approval { return idsAreSaved }
+        return false
+    }
+
+    /// What the ids on screen lead to, in one sentence. nil while the gateway id is empty or wrong.
+    var idsResult: String? {
+        guard GatewayDeviceSignature.isGatewayID(normalizedGatewayID) else { return nil }
+        guard idsAreSaved else {
+            return deviceID.isEmpty ? "The gateway has not sent this device's id. Type it above, then save." : nil
+        }
+        switch approval {
+        case .enrolled: return "Done. \(DeviceWords.Here) can approve changes."
+        case .noKey: return "Gateway id saved. Make a key next (step 1)."
+        case .notEnrolled: return "Gateway id saved. The gateway does not have this key yet: run the command in step 2."
+        case .keyMismatch: return "Gateway id saved, but the gateway has a different key. See Status above."
+        case .unknown: return "Gateway id saved."
+        case .unreachable: return "Gateway id saved. The gateway could not be asked about the key."
+        }
+    }
+
+    /// Fills the gateway id from the clipboard and saves it.
+    func pasteGatewayID(_ text: String? = UIPasteboard.general.string) {
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            idsMessage = "Nothing to paste. Copy the gateway id from the Mac first."
             return
         }
         gatewayID = DeviceApprovalPins.normalizedGatewayID(text)
-        message = nil
+        gatewayIDChanged()
+    }
+
+    /// Saves a complete gateway id at once, however it was entered, so pasting it is enough. A device id that
+    /// the person has to type is saved with the button, because a half-typed one looks complete.
+    func gatewayIDChanged() {
+        idsMessage = nil
+        if reportedDevice != nil, canSaveIDs, !idsAreSaved { saveIDs() }
     }
 
     /// Saves the two ids, which are not secret, for this server.
     func saveIDs() {
         guard canSaveIDs else {
-            message = idsProblem ?? "Type the gateway id from the enrol-device output."
+            idsMessage = idsProblem ?? "Type the gateway id from the enrol-device output."
             return
         }
-        DeviceApprovalPins(gatewayID: normalizedGatewayID, deviceID: deviceID).save(serverId: serverId, defaults: defaults)
-        gatewayID = normalizedGatewayID
-        message = "Saved these ids on \(DeviceWords.here)."
+        let pins = DeviceApprovalPins(gatewayID: normalizedGatewayID, deviceID: deviceID)
+        pins.save(serverId: serverId, defaults: defaults)
+        savedPins = pins
+        if gatewayID != pins.gatewayID { gatewayID = pins.gatewayID }
+        idsMessage = nil
     }
 
     /// Makes a new key. An earlier key stops being able to approve anything.
@@ -106,6 +151,9 @@ final class DeviceEnrolmentModel: ObservableObject {
             let status = try await client.deviceKeyStatus()
             DeviceApprovalPins.adoptReportedDevice(status.device, serverId: serverId, defaults: defaults)
             reportedDevice = DeviceApprovalPins.reportedDevice(serverId: serverId, defaults: defaults)
+            savedPins = DeviceApprovalPins.load(serverId: serverId, defaults: defaults)
+            // An id pasted before the gateway answered is saved now.
+            if reportedDevice != nil, canSaveIDs, !idsAreSaved { saveIDs() }
             approval = GatewayMCPAdminModel.approvalState(local: local.map { DeviceKeyFormat.fingerprint(spki: $0.publicKeyDER) },
                                                           gateway: status)
         } catch {
@@ -142,18 +190,19 @@ struct DeviceEnrolmentView: View {
                 statusCard
                 stepsCard
                 idsCard
-                if let message = model.message {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(ForkColor.textSecondary)
-                        .accessibilityIdentifier("deviceEnrolmentMessage")
-                }
             }
             .padding(ForkSpacing.s16)
         }
         .navigationTitle("Approve with \(DeviceWords.here)")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await model.refresh(client: clientProvider()) }
+        .task {
+            // The key is enrolled on the Mac while this screen is open, so ask again until setup is done.
+            while !Task.isCancelled {
+                await model.refresh(client: clientProvider())
+                if model.isDone { break }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             // Back from the Mac: the key may be enrolled by now.
             if phase == .active { Task { await model.refresh(client: clientProvider()) } }
@@ -189,6 +238,12 @@ struct DeviceEnrolmentView: View {
                     .font(.caption)
                     .foregroundStyle(ForkColor.textSecondary)
             }
+            if let message = model.message {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .accessibilityIdentifier("deviceEnrolmentMessage")
+            }
         }
         .padding(ForkSpacing.s16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -200,8 +255,8 @@ struct DeviceEnrolmentView: View {
             Text("Steps").font(ForkType.sectionHeader)
             Text("1. Make a key here, then copy the public key.")
             Text("2. On the Mac, run the command below. Paste the public key as its input.")
-            Text("3. Paste the gateway id the command prints, below.")
-            Text("4. Come back here. The status changes to Set up.")
+            Text("3. Copy the gateway id the command prints, and paste it below. It is saved at once.")
+            Text("4. The line under the id says Done.")
             Text("The public key is not secret. The private key never leaves \(DeviceWords.here).")
                 .font(.caption)
                 .foregroundStyle(ForkColor.textSecondary)
@@ -233,6 +288,7 @@ struct DeviceEnrolmentView: View {
                     .autocorrectionDisabled()
                     .font(.system(.body, design: .monospaced))
                     .frame(minHeight: 44)
+                    .onChange(of: model.gatewayID) { model.gatewayIDChanged() }
                     .accessibilityIdentifier("deviceGatewayID")
                 Button("Paste") { model.pasteGatewayID() }
                     .buttonStyle(.forkSecondary)
@@ -250,13 +306,23 @@ struct DeviceEnrolmentView: View {
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("deviceDeviceID")
             }
-            if let problem = model.idsProblem {
-                Text(problem).font(.caption).foregroundStyle(ForkColor.tone(.error))
+            if let problem = model.idsMessage ?? model.idsProblem {
+                Text(problem)
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.tone(.error))
+                    .accessibilityIdentifier("deviceIDsProblem")
+            } else if let result = model.idsResult {
+                Label(result, systemImage: model.isDone ? "checkmark.circle.fill" : "info.circle")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(model.isDone ? ForkColor.tone(.ok) : ForkColor.textPrimary)
+                    .accessibilityIdentifier("deviceIDsResult")
             }
-            Button("Save ids") { model.saveIDs() }
-                .buttonStyle(.forkPrimary)
-                .disabled(!model.canSaveIDs)
-                .accessibilityIdentifier("deviceSaveIDs")
+            if model.reportedDevice == nil, !model.idsAreSaved {
+                Button("Save ids") { model.saveIDs() }
+                    .buttonStyle(.forkPrimary)
+                    .disabled(!model.canSaveIDs)
+                    .accessibilityIdentifier("deviceSaveIDs")
+            }
         }
         .padding(ForkSpacing.s16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -271,7 +337,7 @@ struct DeviceEnrolmentView: View {
         case .enrolled:
             return model.hasSavedIDs
                 ? "Set up. \(DeviceWords.Here) can approve changes."
-                : "The gateway has this key. Paste the gateway id below and save it."
+                : "The gateway has this key. Paste the gateway id below."
         case .keyMismatch: return "The gateway has a different key for \(DeviceWords.here). Make a new key and enrol it."
         case .unreachable(let text): return text
         }

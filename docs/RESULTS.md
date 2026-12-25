@@ -2503,3 +2503,12 @@ Built by Haiku agents, reviewed by a Sonnet agent, then an Opus agent. Final che
 - Once the gateway has started with Productivity on, the old config no longer starts, because the stored workspace names the runner. To turn it off, remove only the `productivity` block (MAC-SETUP 24; tried).
 - Looked at: the off screen in light and dark, and at the largest text size.
 - Not run: a real model server, a device, the iPad column, VoiceOver, launchd, Homebrew or mise installs of omp, the live gateway.
+
+## 2026-12-26: the gateway id on "Approve with this iPhone" (D-163, FR-94)
+
+The owner pasted the gateway id on a real iPhone and nothing happened. Paste filled the box but saved nothing until "Save ids" was tapped, the message was at the bottom of the screen, the status was read only when the screen opened, and a pasted line of the command's output was refused.
+
+- Fixed: a complete id is saved at once, also when it is pasted with the rest of the output. A line under the box says Done or what is missing. The status is read every 5 s until setup is done. The fingerprint is named as the wrong value.
+- `ACPCodeTests`, iPhone 17 Pro simulator: 1,380 XCTest (1 skipped: needs a device; 9 new) and 445 Swift Testing, 0 failures. The screen was looked at in the simulator before and after.
+- Release builds were installed and opened on an iPhone Air and an 11-inch iPad Pro. The paste itself was not tried again on a device.
+- `routines-draft.test.mjs` "case 11" failed once in a full `scripts/check.sh` run and passed in 6 of 6 runs of its file: flaky, cause not proved. No gateway code changed.
