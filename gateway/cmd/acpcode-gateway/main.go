@@ -7,6 +7,7 @@
 //	acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]   (the gateway's MCP list, D-107)
 //	acpcode-gateway --config <file> mcp-server mapping put <id> < mapping.json | mapping delete <id>   (productivity mappings, D-145)
 //	acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule ...   (FR-55)
+//	acpcode-gateway --config <file> productivity setup|status [flags]   (the productivity workspace, D-172)
 package main
 
 import (
@@ -35,7 +36,7 @@ import (
 	"acpcode/gateway/internal/store"
 )
 
-const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> mcp-server mapping put <id> | mapping delete <id>\n       acpcode-gateway --config <file> routine put|list\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n       acpcode-gateway --config <file> enrol-device <device-id> < public-key.pem\n       acpcode-gateway --config <file> device-key list | revoke <device-id>\n"
+const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> mcp-server mapping put <id> | mapping delete <id>\n       acpcode-gateway --config <file> routine put|list\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n       acpcode-gateway --config <file> enrol-device <device-id> < public-key.pem\n       acpcode-gateway --config <file> device-key list | revoke <device-id>\n       acpcode-gateway --config <file> productivity setup|status [flags]\n"
 
 // pidFileName is the running gateway's process id, in the state directory. revoke-token signals it.
 const pidFileName = "gateway.pid"
@@ -67,6 +68,9 @@ func main() {
 	}
 	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "harness" {
 		os.Exit(harnessCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "productivity" {
+		os.Exit(productivityCommand(os.Args[2], os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "tool-rule" {
 		os.Exit(toolRuleCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))

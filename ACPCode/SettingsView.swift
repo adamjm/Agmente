@@ -275,6 +275,7 @@ private struct SettingsAgentSection: View {
 
                     SettingsGitCredentialsLink(model: model, scheme: server.scheme)
                         .id(server.id)
+                    SettingsProductivityRow(model: model)
                 }
             }
             .sheet(isPresented: $showingClaudeConnections) {
@@ -282,6 +283,30 @@ private struct SettingsAgentSection: View {
                     showingClaudeConnections = false
                 }
             }
+        }
+    }
+}
+
+/// The Productivity row of the Agent section (28.3). Off opens the setup screen; On and "Update the gateway" are plain.
+private struct SettingsProductivityRow: View {
+    @ObservedObject var model: AppViewModel
+
+    var body: some View {
+        let state = model.selectedGatewayProductivityState
+        let detail = ProductivitySetupModel.settingsDetail(for: state)
+        if ProductivitySetupModel.settingsOpensScreen(for: state) {
+            NavigationLink {
+                ProductivitySetupScreen(model: model)
+            } label: {
+                SettingsRow(icon: "sun.max", title: ProductivitySetupModel.settingsTitle, value: detail, showsChevron: true)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settingsProductivity")
+        } else {
+            SettingsRow(icon: "sun.max", title: ProductivitySetupModel.settingsTitle, value: detail)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settingsProductivity")
         }
     }
 }
@@ -301,7 +326,7 @@ private struct SettingsGitCredentialsLink: View {
         NavigationLink {
             GatewayGitCredentialsView(model: credentials)
         } label: {
-            SettingsRow(icon: "key", title: "Git credentials", showsChevron: true)
+            SettingsRow(icon: "key", title: "Git credentials", showsChevron: true, showsDivider: true)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

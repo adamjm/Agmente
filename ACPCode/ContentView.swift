@@ -296,6 +296,10 @@ struct ContentView: View {
         .onChange(of: model.selectedProductivityReadiness) { _, readiness in
             finishPendingProductivityLink(readiness)
         }
+        // Productivity turned on: the tab comes back by itself, and Today shows (28.3).
+        .onChange(of: model.selectedGatewayProductivityState) { _, state in
+            if state == .on { model.setSelectedProductivityTabHidden(false) }
+        }
         // A server that never answers must not move the person much later.
         .task(id: pendingProductivityLink) {
             guard pendingProductivityLink != nil else { return }
@@ -350,10 +354,12 @@ struct ContentView: View {
 private extension ContentView {
     var gatewayHome: GatewayHomeModel { model.gatewayHome }
     var isGatewayHome: Bool { model.selectedServerIsGatewayHome }
-    var productivityAvailable: Bool { isGatewayHome && model.selectedGatewayHasProductivity }
     var workspaceIds: Set<String> { AreaRules.workspaceIds(gatewayHome.projects) }
-    /// A gateway server shows the three tabs (or two without the workspace); any other server shows none.
-    var visibleTabs: [AreaTab] { isGatewayHome ? AreaTabs.visible(hasProductivity: productivityAvailable) : [.code] }
+    /// A gateway server shows the three tabs (or two while Productivity is unknown or hidden here); any other server
+    /// shows none (28.3).
+    var visibleTabs: [AreaTab] {
+        isGatewayHome ? AreaTabs.visible(productivity: model.selectedGatewayProductivityState, hidden: model.selectedProductivityTabHidden) : [.code]
+    }
     var currentTab: AreaTab { tabs.effective(visible: visibleTabs) }
     /// The tab bar is how this server's areas are switched. Never on macOS, where the drawer segment stays.
     var usesTabBar: Bool {
@@ -589,8 +595,22 @@ private extension ContentView {
         if isGatewayHome {
             switch currentTab {
             case .productivity:
-                // Productivity always opens on Today (D-156).
-                productivityView(.today)
+                // Productivity always opens on Today (D-156). While it is off, the setup screen is the root (28.3).
+                if model.selectedGatewayProductivityState == .off {
+                    ProductivitySetupView(
+                        state: model.selectedGatewayProductivityState,
+                        hidden: model.selectedProductivityTabHidden,
+                        checkAgain: { await model.checkProductivityAgain() },
+                        setHidden: { hidden in
+                            model.setSelectedProductivityTabHidden(hidden)
+                            if hidden { tapTab(.code) }
+                        }
+                    )
+                    .navigationTitle(ProductivitySetupModel.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                } else {
+                    productivityView(.today)
+                }
             case .projects:
                 projectsRoot
             case .code:

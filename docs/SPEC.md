@@ -170,6 +170,10 @@ All findings come from the review doc and from code at the versions below. Sourc
 | FR-103 | The workspace runs a harness other than omp only with a current probe record in which every cell passed. | Must | 26 |
 | FR-104 | The owner pairs a phone by scanning a code. An opened link never adds a server. | Should | 27 |
 | FR-105 | The app has one new-session sheet, one approvals inbox and one badge component, and a status dot means status only. | Should | 27 |
+| FR-106 | A host command turns the productivity area on: it finds the programs, makes the workspace, adds the runners and the block, and checks the result before it writes. It shows the change, asks, and keeps a backup. | Should | 28 |
+| FR-107 | The setup never prints, stores or takes a key as an argument, and no socket method can run it or change the config. | Must | 28 |
+| FR-108 | The gateway gives the workspace's omp agents the saved model settings at each start. | Should | 28 |
+| FR-109 | The app says when Productivity is off on a gateway, how to turn it on, and lets the person hide the tab. | Should | 28 |
 
 ### 4.2 Non-functional
 
@@ -296,6 +300,7 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 - `acpcode-gateway --config <file> enrol-device <device-id>` (public key in PEM on stdin; prints the gateway id), `device-key list`, `device-key revoke <device-id>` (D-161). Only on the host; no socket method.
 - `acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]`: make a token and show it as a QR code for the app, with the config entry to add. The code is the token, so off a terminal it is refused without `--force` (FR-104).
 - `acpcode-gateway --config <file> harness probe|list <runner>`: prove a Claude Code runner for the productivity workspace in its sandbox against a scripted model, and show the records (FR-103, D-164). It never uses the runner's secrets.
+- `acpcode-gateway --config <file> productivity setup [flags]` and `productivity status`: turn the productivity area on, and say what is missing (FR-106, D-172). Flags: `docs/design/productivity-setup-plan.md` section 3.
 - The binary is built to `gateway/bin/acpcode-gateway` (D-021). The Node gateway was removed (D-022).
 
 ## 7. Test plan
@@ -435,6 +440,11 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 | T-131 | A workspace session on a harness with no record, a failed cell, another version, and a current record | Refused three times; runs | FR-103 |
 | T-132 | Scan and paste a pairing code, a bad one, and open it as a link | Prefilled; refused; no server added | FR-104 |
 | T-133 | Simulator pass over the changed screens, light and dark, largest text | Recorded with screenshots | FR-105 |
+| T-134 | Setup on a config with one agent, with several runners, with each runner kind, and with a block already there | The gateway accepts the result; every other key is unchanged; a second run changes nothing | FR-106 |
+| T-135 | Setup that is declined, a dry run, a changed or linked config file, a taken runner id, an overlapping project, a program inside a root | Refused with the reason, nothing written, no folder left; a link's target is the file written | FR-106 |
+| T-136 | Look for a key's value in the output, the config, the saved settings and the backup; send a setup method over a socket | Never there; method not found | FR-107 |
+| T-137 | Setup, then start the gateway with the written config; start a workspace agent; plant links in its home | `productivity` is `on`; the model files are in the home at each start; nothing is written outside it | FR-106, FR-108 |
+| T-138 | App: a gateway that reports on, off and nothing; hide the tab; turn it on | Today; the setup screen; no tab; hidden for that server only; shown again | FR-109 |
 
 ## 8. Risks and open questions
 

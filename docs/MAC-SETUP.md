@@ -704,3 +704,26 @@ It starts the harness under `srt` in a throwaway folder against a scripted model
 4. Start it. To go back, stop it, restore the copy and start the old binary.
 
 To avoid a surprise, start the live gateway from its own copy of the binary, outside the repository.
+
+## 24. Turn on Productivity (D-172)
+
+Needs `omp` 19 (`@oh-my-pi/pi-coding-agent`), `srt`, and a model server that speaks the OpenAI API. Run it on the gateway machine:
+
+```bash
+gateway/bin/acpcode-gateway --config <config file> productivity setup --model-url http://localhost:8000/v1
+```
+
+- It shows the change and asks first. `--dry-run` writes nothing. The old config is kept beside the new one.
+- A key: `--model-key-env NAME` names the variable. The command never takes the key itself. Set the variable where the gateway starts, or use `--secrets-file`.
+- Several models: it lists them; run it again with `--model <id>`.
+- `omp` in your home folder: the sandbox must read the folder that holds its `node_modules`. Install it in a folder of its own.
+- A volta, asdf or mise shim, or a pnpm wrapper, does not work in the sandbox. Name the real program with `--omp`.
+- Restart the gateway, then reopen the app. The Productivity tab shows Today.
+- To change the model later, run it again with the new `--model-url`.
+- To turn it off, remove the `productivity` block from the config and restart. Keep the two `assistant` runners: once the gateway has started with Productivity on, its workspace names them, and the old config from the backup no longer starts.
+
+What is left to do:
+
+```bash
+gateway/bin/acpcode-gateway --config <config file> productivity status
+```

@@ -121,6 +121,7 @@ final class ProductivityCache {
     static func forgetServer(_ id: UUID, directory: URL = defaultDirectory()) {
         ProductivityCache(directory: directory).delete(serverId: id.uuidString)
         GatewayInfoCache.forgetServer(id, directory: directory)
+        AreaTabs.forgetProductivityHidden(serverId: id, in: .standard)
     }
 
     /// The queue file of the server a screen was made for, or nil when the name is not usable.

@@ -295,7 +295,13 @@ public final class ACPClientManager: ObservableObject {
             return ACPService(client: client)
         }()
         service.delegate = self
+        // The connection this one replaces is closed here: its receive loop keeps it alive, so it would stay open on
+        // the gateway and count against the limit per identity. Its callbacks are ignored, it is no longer `service`.
+        let replaced = self.service
         self.service = service
+        if let replaced, replaced !== service {
+            Task { await replaced.disconnect() }
+        }
 
         isConnecting = true
         connectContinuation = nil

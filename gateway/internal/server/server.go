@@ -336,6 +336,7 @@ func (s *Server) initializeResult() *jsonv.Value {
 	gw := jsonv.Obj()
 	gw.Set("version", jsonv.Str(Version))
 	gw.Set("extensions", exts)
+	gw.Set("productivity", jsonv.Str(s.productivityState())) // productivity-setup-plan section 5
 	// Multi-runner (D-n): the agents this gateway can run, and the one a project gets by default.
 	runners := &jsonv.Value{Kind: jsonv.Array}
 	for _, a := range s.cfg.Runners {
