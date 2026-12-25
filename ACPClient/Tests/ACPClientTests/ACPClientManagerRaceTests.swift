@@ -95,4 +95,29 @@ final class ACPClientManagerRaceTests: XCTestCase {
         // Cleanup
         manager.disconnect()
     }
+
+    /// Connecting again while connected ("Check again", FR-107) closes the connection it replaces. A connection left
+    /// open counts against the gateway's limit per identity.
+    func testConnectingAgainClosesTheConnectionItReplaces() async throws {
+        let suiteName = "test-replace-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let factory = MockServiceFactory()
+        let connections = (0..<4).map { _ in MockWebSocketConnection() }
+        factory.connections = connections
+        let manager = ACPClientManager(
+            defaults: defaults, shouldStartNetworkMonitoring: false, serviceFactory: factory.makeService)
+        let config = ACPConnectionConfig(endpoint: URL(string: "ws://server.example")!)
+
+        for _ in connections {
+            let connected = await manager.connectAndWait(config: config)
+            XCTAssertTrue(connected)
+        }
+        for _ in 0..<100 where connections.filter(\.isConnected).count > 1 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(connections.map(\.isConnected), [false, false, false, true])
+        XCTAssertEqual(manager.connectionState, .connected)
+        manager.disconnect()
+    }
 }

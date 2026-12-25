@@ -207,7 +207,11 @@ func (a *projectAgent) start() (*agentProcess, *rpcError) {
 	started := *project
 	started.Runner = runnerID
 	started.Secondary = a.key != a.id // another runner's agent: its names carry the runner
-	a.reapIfNeeded(started)           // D-106: a leftover container under the name would fail this start
+	if err := a.s.installOmpModel(ctx, a.id, runnerID); err != nil {
+		// The reason only: the paths and the settings never reach the audit log or the phone.
+		return failStart("omp_model", &rpcError{Code: rpcAgentUnavailable, Message: "the workspace's model settings could not be put in place: run productivity status on the gateway machine"})
+	}
+	a.reapIfNeeded(started) // D-106: a leftover container under the name would fail this start
 	proc, err := a.s.runnerFor(runnerID).start(started, a.s.projectHome(a.id))
 	if errors.Is(err, errProjectLocked) {
 		return failStart("locked", &rpcError{Code: rpcAgentUnavailable, Message: err.Error()})

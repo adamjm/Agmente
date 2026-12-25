@@ -23,6 +23,9 @@ struct GatewayInfoRecord: Codable, Equatable {
     var extensions: [String]
     var runners: [Runner]
     var defaultRunner: String?
+    /// "on", "off" or "unknown" (28.3). Optional, so a copy saved before it existed still loads; the extensions
+    /// then decide, as they did before.
+    var productivityState: String?
 
     init(savedAt: Date, info: GatewayInfo) {
         self.savedAt = savedAt
@@ -30,11 +33,14 @@ struct GatewayInfoRecord: Codable, Equatable {
         extensions = info.extensions
         runners = info.runners.map { Runner(id: $0.id, name: $0.name, isolation: $0.isolation, productivity: $0.productivity, mcpProxy: $0.mcpProxy) }
         defaultRunner = info.defaultRunner
+        productivityState = info.productivityState.rawValue
     }
 
     var info: GatewayInfo {
         GatewayInfo(version: version, extensions: extensions,
-                    runners: runners.map { GatewayRunner(id: $0.id, name: $0.name, isolation: $0.isolation, productivity: $0.productivity == true, mcpProxy: $0.mcpProxy == true) }, defaultRunner: defaultRunner)
+                    runners: runners.map { GatewayRunner(id: $0.id, name: $0.name, isolation: $0.isolation, productivity: $0.productivity == true, mcpProxy: $0.mcpProxy == true) },
+                    defaultRunner: defaultRunner,
+                    productivityState: productivityState.flatMap { GatewayProductivityState(rawValue: $0) })
     }
 }
 

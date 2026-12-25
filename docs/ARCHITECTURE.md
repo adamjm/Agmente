@@ -194,6 +194,7 @@ A tab switch sends nothing to the agent and answers no approval. Reopening a ses
 - **Agenda.** Mapped `read` tools that are `runs` fill a cache in `gateway.db`. `today`, `upcoming` and `tasks` are built from it without a model (D-145, D-155).
 - **Change notice and health.** Sockets that read a productivity method get `_acpcode/productivity/changed {what}`, with no content. Server health is checked with `initialize` and `tools/list` only. `sandbox: "none"` servers are not checked.
 - **Retention.** A sweep removes old run sessions and the items of unmapped servers (D-157).
+- **Turning it on.** `acpcode-gateway --config <file> productivity setup`, on the gateway machine only, writes the config block and the two runners, and saves the model settings in `<stateDir>/productivity/omp`. The gateway copies them into the agent's home at each start. `initialize` says `productivity: "on"` or `"off"`; off shows a setup screen in the app (D-172, `docs/design/productivity-setup-plan.md`).
 - **App.** When the gateway cannot be reached, the app shows its protected copy with its age and offers no approval. New tasks wait in a queue. After a cold launch with no connection the area is not shown (open).
 
 Trust: results from upstream tools and notes written by a model are untrusted text. The app shows a note as plain text, marked as the assistant's.

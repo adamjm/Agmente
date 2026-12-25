@@ -9,6 +9,47 @@ extension AppViewModel {
         selectedGatewayInfo?.supports("productivity") == true
     }
 
+    /// Whether the selected gateway's Productivity is on, off or not known (28.3).
+    var selectedGatewayProductivityState: GatewayProductivityState {
+        selectedGatewayInfo?.productivityState ?? .unknown
+    }
+
+    /// Whether this device hid the Productivity tab of the selected gateway (only used while it is off).
+    var selectedProductivityTabHidden: Bool {
+        selectedServerId.map { AreaTabs.isProductivityHidden(serverId: $0, in: .standard) } ?? false
+    }
+
+    /// "Check again" on the setup screen: reconnects to the selected server and asks it again (28.3). The state the
+    /// app already holds may be a copy from an earlier run, so only a new answer counts: without one the gateway is
+    /// not reachable, which is not the same as off.
+    @MainActor
+    func checkProductivityAgain() async -> ProductivityCheckResult {
+        let server = selectedServerId
+        let joined = isConnecting
+        // A connect the app already started may be running. Wait for it, and use its result.
+        while isConnecting, selectedServerId == server {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        var connected = joined && connectionState == .connected
+        if !connected, selectedServerId == server { connected = await connectAndWait() }
+        guard selectedServerId == server else { return .serverChanged }
+        guard connected, await initializeAndWait() else {
+            return selectedServerId == server ? .unreachable : .serverChanged
+        }
+        // The answer reaches the model just after the request ends.
+        for _ in 0..<20 where !selectedGatewayIsLive {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return selectedServerId == server ? .answered(selectedGatewayProductivityState) : .serverChanged
+    }
+
+    /// Hides or shows the Productivity tab for the selected gateway on this device.
+    func setSelectedProductivityTabHidden(_ hidden: Bool) {
+        guard let serverId = selectedServerId else { return }
+        AreaTabs.setProductivityHidden(hidden, serverId: serverId, in: .standard)
+        objectWillChange.send()
+    }
+
     /// Screens bound to the selected gateway's current connection, or nil when there is no workspace or no connection.
     /// Approvals made from these screens are refused once the app moves to another connection.
     @MainActor

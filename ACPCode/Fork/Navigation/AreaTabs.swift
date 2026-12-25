@@ -1,4 +1,5 @@
 import Foundation
+import ACPClient
 
 /// The three tabs of the bottom bar (D-156). Code and Projects keep their own screen; Productivity always opens
 /// on Today. The bar shows only for a gateway server.
@@ -29,6 +30,35 @@ enum AreaTabs {
     /// The tabs a gateway server shows. Productivity needs the workspace.
     static func visible(hasProductivity: Bool) -> [AreaTab] {
         hasProductivity ? [.code, .projects, .productivity] : [.code, .projects]
+    }
+
+    /// The tabs for a gateway server whose Productivity state is known (28.3). On shows all three. Off shows the
+    /// tab unless this device hid it for that server. Unknown (an older gateway) shows none of the workspace.
+    static func visible(productivity: GatewayProductivityState, hidden: Bool) -> [AreaTab] {
+        switch productivity {
+        case .on: return [.code, .projects, .productivity]
+        case .off: return hidden ? [.code, .projects] : [.code, .projects, .productivity]
+        case .unknown: return [.code, .projects]
+        }
+    }
+
+    private static let hiddenKey = "acpcode.productivityTabHidden"
+
+    /// Whether this device hid the Productivity tab of a server while Productivity is off (28.3).
+    static func isProductivityHidden(serverId: UUID, in defaults: UserDefaults) -> Bool {
+        (defaults.stringArray(forKey: hiddenKey) ?? []).contains(serverId.uuidString)
+    }
+
+    static func setProductivityHidden(_ hidden: Bool, serverId: UUID, in defaults: UserDefaults) {
+        var ids = defaults.stringArray(forKey: hiddenKey) ?? []
+        ids.removeAll { $0 == serverId.uuidString }
+        if hidden { ids.append(serverId.uuidString) }
+        defaults.set(ids, forKey: hiddenKey)
+    }
+
+    /// Forgets the choice of a removed server. `ProductivityCache.forgetServer` calls this.
+    static func forgetProductivityHidden(serverId: UUID, in defaults: UserDefaults) {
+        setProductivityHidden(false, serverId: serverId, in: defaults)
     }
 
     /// The tab a session opened from a link, a notification or the drawer belongs to.

@@ -1498,3 +1498,14 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   9. An agent folder made from a routine is imported as that routine's next version. The owner's stricter tool rules and the routine's runner survive an import.
 - **Not covered:** a repository the agent makes in a subfolder, submodules, and any other file the owner runs from a project an agent can write.
 - **Amends:** D-122, D-125, D-163, D-165, D-164.
+
+## D-172 Productivity is turned on by a host command; the app only explains it
+- **Date:** 2026-12-25
+- **Status:** the owner approved the command and the message; the details are from `docs/design/productivity-setup-plan.md`, say so to change one.
+- **Decision:**
+  1. `productivity setup` on the gateway machine adds the block, the two omp runners and the workspace folder, after showing the change and asking. It writes only a config the gateway accepts, and keeps a backup.
+  2. No socket method runs it or reads the config. The app shows the command with placeholders, not the machine's paths.
+  3. The model settings are saved in the state folder without a key and copied into the workspace home at each omp start, so the agent cannot keep a change to them.
+  4. `initialize` says `productivity: "on"` or `"off"`. While it is off the app shows the tab with the explanation, and the person can hide it.
+- **Reason:** The config decides which programs run and what the sandbox may reach. A stolen phone or token must not change that. A hidden tab told the owner nothing.
+- **Amends:** D-156 (the tab showed only when the workspace exists).

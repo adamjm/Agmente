@@ -2484,3 +2484,22 @@ Final checks, on the finished code:
 - A signature made with Apple's Security framework verified in the gateway's Go code.
 - `eventlog.test.mjs` "a permission request is logged as phones see it" failed once in an earlier run and passed in every run since: flaky, cause not proved.
 - Not run: a real iPhone, real Face ID and Secure Enclave, a camera scan, real Claude Code, Bob or omp on this code, real MCP servers, the live gateway.
+
+## 2026-12-25: productivity setup, phase 28 (T-134 to T-138)
+
+Built by Haiku agents, reviewed by a Sonnet agent, then an Opus agent. Final checks, on the finished code:
+
+| Check | Result |
+| --- | --- |
+| `scripts/check.sh` in the worktree | exit 0: Go tests, 547 of 547 wire tests, 528 `ACPClient` tests, the other Swift packages |
+| `ACPCodeTests`, iPhone 17 Pro simulator | 1,371 XCTest (1 skipped: needs a device) and 445 Swift Testing, 0 failures |
+| UI tests | `ProductivitySetupUITests` (off, copy, check again, hide, show, turned on, Today) and `AddServerConnectUITests` pass against a test gateway |
+| Real omp 19.8.11 under real `srt` 0.0.83, scripted model server on this Mac | setup, start, one answered prompt, `status` ready; the key was in no file |
+
+- T-134 to T-138: pass by the tests above.
+- omp under `srt` does not start unless the sandbox may read the folder that holds its `node_modules`: bun lists it. Stand-in programs in the tests hid this; the real run found it.
+- The Sonnet review found 14 items, 3 of them serious: a FIFO in the agent's home hung every later start; "Check again" said "Still off" when it could not reach the gateway; a new model was saved without a question. The Opus review found 13 more. The serious one: connecting again left the old connection open on the gateway, where it counted against the limit per identity. It is fixed in `ACPClientManager` for every reconnect. All were fixed but two notes about tests: `ProductivitySetupUITests` runs only when its variables are set, and the "not a socket method" test would pass for any unknown method name.
+- Fixes were removed one at a time to see a test fail: 6 of 7 did. The seventh, the home folder in another case, is refused by a second check as well.
+- Once the gateway has started with Productivity on, the old config no longer starts, because the stored workspace names the runner. To turn it off, remove only the `productivity` block (MAC-SETUP 24; tried).
+- Looked at: the off screen in light and dark, and at the largest text size.
+- Not run: a real model server, a device, the iPad column, VoiceOver, launchd, Homebrew or mise installs of omp, the live gateway.

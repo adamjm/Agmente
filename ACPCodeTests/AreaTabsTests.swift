@@ -196,3 +196,48 @@ final class AreaTabsTests: XCTestCase {
         XCTAssertEqual(AreaTabs.stored(in: defaults), .projects)
     }
 }
+
+/// The Productivity state and this device's hidden choice (28.3, contract section 6).
+final class AreaTabsProductivityStateTests: XCTestCase {
+    func testOnShowsAllThreeTabsWhetherOrNotHidden() {
+        XCTAssertEqual(AreaTabs.visible(productivity: .on, hidden: false), [.code, .projects, .productivity])
+        XCTAssertEqual(AreaTabs.visible(productivity: .on, hidden: true), [.code, .projects, .productivity],
+                       "a turned-on gateway brings the tab back by itself")
+    }
+
+    func testOffShowsTheTabUnlessThisDeviceHidIt() {
+        XCTAssertEqual(AreaTabs.visible(productivity: .off, hidden: false), [.code, .projects, .productivity])
+        XCTAssertEqual(AreaTabs.visible(productivity: .off, hidden: true), [.code, .projects])
+    }
+
+    func testUnknownShowsNoWorkspaceTabAsBefore() {
+        XCTAssertEqual(AreaTabs.visible(productivity: .unknown, hidden: false), [.code, .projects])
+        XCTAssertEqual(AreaTabs.visible(productivity: .unknown, hidden: true), [.code, .projects])
+    }
+
+    func testTheOldRuleIsUnchanged() {
+        XCTAssertEqual(AreaTabs.visible(hasProductivity: true), [.code, .projects, .productivity])
+        XCTAssertEqual(AreaTabs.visible(hasProductivity: false), [.code, .projects])
+    }
+
+    func testTheHiddenChoiceIsKeptPerServerAndCanBeCleared() throws {
+        let suite = "areatabs-hidden-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let one = UUID()
+        let two = UUID()
+
+        XCTAssertFalse(AreaTabs.isProductivityHidden(serverId: one, in: defaults))
+        AreaTabs.setProductivityHidden(true, serverId: one, in: defaults)
+        XCTAssertTrue(AreaTabs.isProductivityHidden(serverId: one, in: defaults))
+        XCTAssertFalse(AreaTabs.isProductivityHidden(serverId: two, in: defaults), "another server is not hidden")
+
+        AreaTabs.setProductivityHidden(true, serverId: one, in: defaults)
+        AreaTabs.setProductivityHidden(false, serverId: one, in: defaults)
+        XCTAssertFalse(AreaTabs.isProductivityHidden(serverId: one, in: defaults))
+
+        AreaTabs.setProductivityHidden(true, serverId: two, in: defaults)
+        AreaTabs.forgetProductivityHidden(serverId: two, in: defaults)
+        XCTAssertFalse(AreaTabs.isProductivityHidden(serverId: two, in: defaults), "a removed server forgets its choice")
+    }
+}

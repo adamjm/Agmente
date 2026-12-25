@@ -477,6 +477,15 @@ Contract: `docs/design/goals-build-plan.md`. Decisions D-163 to D-169. Built by 
 - [x] **27.2** App: status dots, titles, tokens, type, touch sizes, one badge, one inbox, one new-session sheet, landscape. Closes T-133. Done 2026-12-25 (RESULTS).
 - [x] **27.3** Sonnet critical review and fixes, full checks, Opus final review and fixes, RESULTS. Depends: all. Done 2026-12-25 (RESULTS).
 
+## Phase 28: productivity setup (approved 2026-12-25)
+
+Contract: `docs/design/productivity-setup-plan.md`. Decision D-172.
+
+- [x] **28.1** Gateway: `productivity setup` and `status`. Closes T-134, T-135, T-136. Done 2026-12-25 (RESULTS).
+- [x] **28.2** Gateway: model settings at each start, `productivity` in `initialize`. Closes T-137. Done 2026-12-25 (RESULTS).
+- [x] **28.3** App: the "Productivity is off" screen, the tab and the Settings row. Closes T-138. Done 2026-12-25 (RESULTS).
+- [x] **28.4** Sonnet critical review and fixes, full checks, Opus final review and fixes, RESULTS. Depends: 28.1 to 28.3. Done 2026-12-25 (RESULTS).
+
 ## Design alignment (D-152, 2026-12-24)
 
 Plan: `docs/design/design-alignment-plan.md`.

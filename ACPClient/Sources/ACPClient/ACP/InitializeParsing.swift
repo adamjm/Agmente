@@ -27,15 +27,46 @@ public struct GatewayInfo: Equatable, Sendable {
     public let runners: [GatewayRunner]
     /// The runner a new project gets when none is chosen. Nil when the gateway does not say.
     public let defaultRunner: String?
+    /// Whether Productivity is turned on at the gateway (`_meta["acpcode/gateway"].productivity`, D-138).
+    public let productivityState: GatewayProductivityState
 
-    public init(version: String, extensions: [String], runners: [GatewayRunner] = [], defaultRunner: String? = nil) {
+    /// `productivityState` is the field's value (`"on"` or `"off"`, else nil). The `productivity` extension
+    /// alone means on, and it wins over a field that says off.
+    public init(
+        version: String,
+        extensions: [String],
+        runners: [GatewayRunner] = [],
+        defaultRunner: String? = nil,
+        productivityState: GatewayProductivityState? = nil
+    ) {
         self.version = version
         self.extensions = extensions
         self.runners = runners
         self.defaultRunner = defaultRunner
+        self.productivityState = GatewayProductivityState.resolve(field: productivityState, extensions: extensions)
     }
 
     public func supports(_ name: String) -> Bool { extensions.contains(name) }
+}
+
+/// Whether the gateway's Productivity is on, off, or not known because the gateway is older (28.3).
+public enum GatewayProductivityState: String, Equatable, Sendable {
+    case on
+    case off
+    case unknown
+
+    /// The value of the `productivity` field: only `"on"` and `"off"` count; anything else is nil.
+    public static func field(_ raw: String?) -> GatewayProductivityState? {
+        guard let raw, raw == "on" || raw == "off" else { return nil }
+        return GatewayProductivityState(rawValue: raw)
+    }
+
+    /// The extension wins: a gateway that lists `productivity` is on, whatever its field says. Without it, the
+    /// field decides; with neither, the state is unknown.
+    public static func resolve(field: GatewayProductivityState?, extensions: [String]) -> GatewayProductivityState {
+        if extensions.contains("productivity") { return .on }
+        return field ?? .unknown
+    }
 }
 
 public struct ACPInitializeResult: Equatable, Sendable {
@@ -108,7 +139,9 @@ public enum ACPInitializeParser {
                 return runner
             } ?? []
             let defaultRunner = meta["defaultRunner"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-            gateway = GatewayInfo(version: version, extensions: names, runners: runners, defaultRunner: defaultRunner)
+            let productivity = GatewayProductivityState.field(meta["productivity"]?.stringValue)
+            gateway = GatewayInfo(version: version, extensions: names, runners: runners, defaultRunner: defaultRunner,
+                                  productivityState: productivity)
         }
 
         return ACPInitializeResult(
