@@ -42,6 +42,21 @@ struct JSONRPCFormatter {
         if let dict = json as? [String: Any] {
             var result: [String: Any] = [:]
             for (key, value) in dict {
+                // A file's bytes (files/read, files/upload) are never logged, however short (FR-86).
+                if key == "contentBase64", let text = value as? String {
+                    result[key] = "…(file content not logged, \(text.utf8.count) characters)"
+                    continue
+                }
+                // The phone's own MCP servers in a session request: names and values of headers and variables.
+                if key == "headers" || key == "env", let pairs = value as? [Any], !pairs.isEmpty {
+                    result[key] = "…(\(pairs.count) not logged)"
+                    continue
+                }
+                // An MCP server entry holds header values and environment values, typed by the person (D-163).
+                if key == "entry", let text = value as? String {
+                    result[key] = "…(MCP entry not logged, \(text.utf8.count) characters)"
+                    continue
+                }
                 result[key] = truncateBase64InJSON(value)
             }
             return result

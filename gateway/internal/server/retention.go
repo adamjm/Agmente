@@ -31,6 +31,11 @@ const (
 // retentionSweep runs one pass. A store error is audited and returned; a mapping that cannot be
 // read keeps its items, so a damaged file never deletes cached data.
 func (s *Server) retentionSweep(ctx context.Context, now time.Time) error {
+	if s.eventRetentionDue(now) {
+		if _, err := s.eventRetentionSweep(ctx, now); err != nil {
+			return err
+		}
+	}
 	cutoff := now.Add(-runSessionRetention)
 	sids, err := s.store.RunSessionsEndedBefore(ctx, cutoff)
 	if err != nil {

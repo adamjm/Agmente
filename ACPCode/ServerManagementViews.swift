@@ -30,11 +30,21 @@ struct AddServerView: View {
     @State private var pendingValidation: ValidatedServerConfiguration?
     @State private var showingSummaryOverlay = false
     @State private var hasAttemptedSave = false
+    @State private var showScanner = false
+    @State private var showAdvanced: Bool
+    /// The saved server that the scanned code's address already belongs to (PLAN 27.1).
+    @State private var pairingMatch: ACPServerConfiguration?
+    /// True while a scanned code will replace `pairingMatch`'s token instead of adding a second server.
+    @State private var replaceChosen = false
 
     let editingServer: ACPServerConfiguration?
     let initialServerType: ServerType?
     let onValidate: (String, String, String, String, String, String, String, ServerType, ServerSecurityInput) async -> Result<ValidatedServerConfiguration, Error>
     let onInsert: (ValidatedServerConfiguration) -> Void
+    /// The servers the device already has, so a scanned code can find one with the same address.
+    let existingServers: [ACPServerConfiguration]
+    /// Saves a validated configuration over an existing server (the replace-token choice).
+    let onUpdateExisting: ((UUID, ValidatedServerConfiguration) -> Void)?
     /// Git credentials (D-105): shown in the Edit form only when the gateway is connected and this is its server.
     private let showsGitCredentials: Bool
     @StateObject private var gitCredentials: GatewayGitCredentialsModel
@@ -45,12 +55,27 @@ struct AddServerView: View {
         onValidate: @escaping (String, String, String, String, String, String, String, ServerType, ServerSecurityInput) async -> Result<ValidatedServerConfiguration, Error>,
         onInsert: @escaping (ValidatedServerConfiguration) -> Void,
         gitCredentialsClient: (() -> GatewayClient?)? = nil,
-        gitCredentialsScheme: String = "wss"
+        gitCredentialsScheme: String = "wss",
+        existingServers: [ACPServerConfiguration] = [],
+        onUpdateExisting: ((UUID, ValidatedServerConfiguration) -> Void)? = nil
     ) {
         self.editingServer = editingServer
         self.initialServerType = initialServerType
         self.onValidate = onValidate
         self.onInsert = onInsert
+        self.existingServers = existingServers
+        self.onUpdateExisting = onUpdateExisting
+        let identity = editingServer.flatMap { ClientIdentityStore.shared.load(serverId: $0.id) }
+        _showAdvanced = State(initialValue: AddServerAdvancedRules.hasValue(
+            scheme: editingServer?.scheme ?? "wss",
+            localOnly: editingServer?.localOnly ?? false,
+            spkiPins: editingServer?.spkiPins ?? "",
+            hasClientIdentity: identity != nil,
+            workingDirectory: editingServer?.workingDirectory ?? "",
+            cfAccessClientId: editingServer?.cfAccessClientId ?? "",
+            cfAccessClientSecret: editingServer?.cfAccessClientSecret ?? "",
+            serverType: editingServer?.serverType ?? initialServerType ?? .acp
+        ))
         self.showsGitCredentials = editingServer != nil && gitCredentialsClient != nil
         _gitCredentials = StateObject(wrappedValue: GatewayGitCredentialsModel(
             clientProvider: gitCredentialsClient ?? { nil },
@@ -61,7 +86,7 @@ struct AddServerView: View {
         _scheme = State(initialValue: editingServer?.scheme ?? "wss")
         _localOnly = State(initialValue: editingServer?.localOnly ?? false)
         _spkiPins = State(initialValue: editingServer?.spkiPins ?? "")
-        _clientIdentity = State(initialValue: editingServer.flatMap { ClientIdentityStore.shared.load(serverId: $0.id) })
+        _clientIdentity = State(initialValue: identity)
         _host = State(initialValue: editingServer?.host ?? "")
         _token = State(initialValue: editingServer?.token ?? "")
         _cfAccessClientId = State(initialValue: editingServer?.cfAccessClientId ?? "")
@@ -103,55 +128,28 @@ struct AddServerView: View {
 
     @ViewBuilder
     private var formSections: some View {
+        if editingServer == nil {
+            Section {
+                Button {
+                    showScanner = true
+                } label: {
+                    Label("Scan code", systemImage: "qrcode.viewfinder")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .accessibilityIdentifier("AddServerScanButton")
+            } footer: {
+                Text("Scan the code your computer shows. Or fill in the address and token below.")
+            }
+        }
+
         Section {
-            TextField("Display name", text: $name)
+            TextField("Name", text: $name)
                 .focused($focusedField, equals: .name)
                 .accessibilityIdentifier("ServerNameField")
         }
 
         Section {
-            Picker("Server Type", selection: $serverType) {
-                Text("ACP")
-                    .tag(ServerType.acp)
-                    .accessibilityIdentifier("ServerTypeACP")
-                    .accessibilityLabel("ACP")
-                Text("Codex")
-                    .tag(ServerType.codexAppServer)
-                    .accessibilityIdentifier("ServerTypeCodex")
-                    .accessibilityLabel("Codex App Server")
-            }
-            .accessibilityIdentifier("ServerTypePicker")
-        } footer: {
-            Text(serverType.description)
-                .font(.footnote)
-                .foregroundStyle(ForkColor.textSecondary)
-        }
-
-        Section {
-            Toggle("Local only", isOn: $localOnly)
-                .tint(ForkColor.buttonPrimary)
-                .accessibilityIdentifier("LocalOnlyToggle")
-                .onChange(of: localOnly) { newValue in
-                    if !newValue && !Self.plaintextOffered(localOnly: false) { scheme = "wss" }
-                }
-
-            Picker("Protocol", selection: $scheme) {
-                if Self.plaintextOffered(localOnly: localOnly) || scheme == "ws" {
-                    Text("ws").tag("ws")
-                }
-                Text("wss").tag("wss")
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("ProtocolPicker")
-
-            if localOnly {
-                Text("Local only: this server can reach only this device and your local network. With ws://, the token is sent unencrypted on that network.")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .accessibilityIdentifier("LocalOnlyWarning")
-            }
-
-            TextField("Host", text: $host)
+            TextField("Address", text: $host)
 #if os(iOS)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -161,132 +159,185 @@ struct AddServerView: View {
                 .focused($focusedField, equals: .host)
                 .accessibilityIdentifier("HostField")
 
-            SecureField("Bearer token (optional)", text: $token)
+            SecureField("Token (optional)", text: $token)
 #if os(iOS)
                 .textInputAutocapitalization(.never)
 #endif
                 .disableAutocorrection(true)
                 .focused($focusedField, equals: .token)
+        } footer: {
+            Text("The address is your computer's name or IP address, with a port if it has one.")
+        }
+
+        if let match = pairingMatch {
+            Section {
+                Toggle("Replace the token of \(match.name)", isOn: $replaceChosen)
+                    .accessibilityIdentifier("PairingReplaceToggle")
+            } footer: {
+                Text("A server at \(match.host) already exists. Turn this off to add a second server for the same address.")
+            }
         }
 
         Section {
-            TextField("Certificate pins (optional)", text: $spkiPins, axis: .vertical)
-#if os(iOS)
-                .textInputAutocapitalization(.never)
-#endif
-                .disableAutocorrection(true)
-                .font(.footnote.monospaced())
-                .accessibilityIdentifier("SPKIPinsField")
-            if let clientIdentity {
-                HStack {
-                    Label(ClientIdentityStore.summary(of: clientIdentity), systemImage: "person.badge.key")
-                    Spacer()
-                    Button("Remove", role: .destructive) {
-                        self.clientIdentity = nil
-                        clientIdentityChanged = true
+            DisclosureGroup(isExpanded: $showAdvanced) {
+                Toggle("Local only", isOn: $localOnly)
+                    .tint(ForkColor.buttonPrimary)
+                    .accessibilityIdentifier("LocalOnlyToggle")
+                    .onChange(of: localOnly) { newValue in
+                        if !newValue && !Self.plaintextOffered(localOnly: false) { scheme = "wss" }
                     }
-                    .accessibilityIdentifier("RemoveClientCertificateButton")
-                }
-            } else {
-                Button("Import client certificate (.p12)") { showIdentityImporter = true }
-                    .accessibilityIdentifier("ImportClientCertificateButton")
-            }
-        } header: {
-            Text("Security")
-        } footer: {
-            Text("Pins: base64 SHA-256 of a certificate's public key, one per line. A pin is checked in addition to normal certificate trust. The client certificate is stored in the Keychain on this device only; its passphrase is not stored.")
-        }
-        .fileImporter(isPresented: $showIdentityImporter, allowedContentTypes: [.pkcs12]) { result in
-            guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                errorMessage = "The certificate file could not be read."
-                showError = true
-                return
-            }
-            pendingP12 = data
-            p12Passphrase = ""
-            showPassphrasePrompt = true
-        }
-        .alert("Certificate passphrase", isPresented: $showPassphrasePrompt) {
-            SecureField("Passphrase", text: $p12Passphrase)
-            Button("Import") { importPendingIdentity() }
-            Button("Cancel", role: .cancel) { pendingP12 = nil; p12Passphrase = "" }
-        }
 
-        Section {
-            TextField("Working directory", text: $workingDirectory)
-#if os(iOS)
-                .textInputAutocapitalization(.never)
-#endif
-                .disableAutocorrection(true)
-                .focused($focusedField, equals: .workingDirectory)
-        } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(workingDirectoryHelpText)
+                Picker("Connection", selection: $scheme) {
+                    if Self.plaintextOffered(localOnly: localOnly) || scheme == "ws" {
+                        Text("ws").tag("ws")
+                    }
+                    Text("wss").tag("wss")
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("ProtocolPicker")
+
+                Text("wss is encrypted and is the right choice for a gateway on the internet. ws is not encrypted and is only for a server on your own network that is marked Local only.")
                     .font(.footnote)
                     .foregroundStyle(ForkColor.textSecondary)
-                if isWorkingDirectoryEmpty, serverType == .codexAppServer {
-                    Text("Leave blank if you do not want a default working directory.")
+
+                if localOnly {
+                    Text("Local only: this server can reach only this device and your local network. With ws://, the token is sent unencrypted on that network.")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("LocalOnlyWarning")
+                }
+
+                TextField("Certificate pins (optional)", text: $spkiPins, axis: .vertical)
+#if os(iOS)
+                    .textInputAutocapitalization(.never)
+#endif
+                    .disableAutocorrection(true)
+                    .font(.footnote.monospaced())
+                    .accessibilityIdentifier("SPKIPinsField")
+                Text("Pins: base64 SHA-256 of a certificate's public key, one per line. A pin is checked in addition to normal certificate trust. Leave this empty unless you were told to use it.")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+
+                if let clientIdentity {
+                    HStack {
+                        Label(ClientIdentityStore.summary(of: clientIdentity), systemImage: "person.badge.key")
+                        Spacer()
+                        Button("Remove", role: .destructive) {
+                            self.clientIdentity = nil
+                            clientIdentityChanged = true
+                        }
+                        .accessibilityIdentifier("RemoveClientCertificateButton")
+                    }
+                } else {
+                    Button("Import client certificate (.p12)") { showIdentityImporter = true }
+                        .accessibilityIdentifier("ImportClientCertificateButton")
+                }
+                Text("The client certificate is stored in the Keychain on this device only; its passphrase is not stored.")
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+
+                Picker("Agent type", selection: $serverType) {
+                    Text("ACP")
+                        .tag(ServerType.acp)
+                        .accessibilityIdentifier("ServerTypeACP")
+                        .accessibilityLabel("ACP")
+                    Text("Codex")
+                        .tag(ServerType.codexAppServer)
+                        .accessibilityIdentifier("ServerTypeCodex")
+                        .accessibilityLabel("Codex App Server")
+                }
+                .accessibilityIdentifier("ServerTypePicker")
+                Text(serverType.description)
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+
+                TextField("Working directory", text: $workingDirectory)
+#if os(iOS)
+                    .textInputAutocapitalization(.never)
+#endif
+                    .disableAutocorrection(true)
+                    .focused($focusedField, equals: .workingDirectory)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(workingDirectoryHelpText)
+                        .font(.footnote)
+                        .foregroundStyle(ForkColor.textSecondary)
+                    if isWorkingDirectoryEmpty, serverType == .codexAppServer {
+                        Text("Leave blank if you do not want a default working directory.")
+                            .font(.footnote)
+                            .foregroundStyle(ForkColor.textSecondary)
+                    }
+                    if hasAttemptedSave && isWorkingDirectoryEmpty && !allowsEmptyWorkingDirectory {
+                        Label("A working directory is required for the agent to operate safely.", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.footnote)
+                    }
+                    if hasAttemptedSave && isWorkingDirectoryRoot {
+                        Label("Using root (/) as working directory is dangerous and may crash the agent.", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.footnote)
+                    }
+                    Link(destination: URL(string: "https://agmente.halliharp.com/docs/guides/local-agent")!) {
+                        Label("Need help? View the setup guide", systemImage: "questionmark.circle")
+                    }
+                    .font(.footnote)
+                }
+
+                if showsGitCredentials {
+                    NavigationLink {
+                        GatewayGitCredentialsView(model: gitCredentials)
+                    } label: {
+                        HStack {
+                            Label("Git credentials", systemImage: "key")
+                            Spacer()
+                            Text("\(gitCredentials.credentials.count)")
+                                .foregroundStyle(ForkColor.textSecondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityIdentifier("gitCredentialsRow")
+                    .accessibilityLabel("Git credentials, \(gitCredentials.credentials.count) saved")
+                    .task { await gitCredentials.load() }
+                    Text("Tokens for private HTTPS repositories. Each token goes to your Mac once and cannot be read back.")
                         .font(.footnote)
                         .foregroundStyle(ForkColor.textSecondary)
                 }
-                if hasAttemptedSave && isWorkingDirectoryEmpty && !allowsEmptyWorkingDirectory {
-                    Label("A working directory is required for the agent to operate safely.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.footnote)
-                }
-                if hasAttemptedSave && isWorkingDirectoryRoot {
-                    Label("Using root (/) as working directory is dangerous and may crash the agent.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.footnote)
-                }
-                Link(destination: URL(string: "https://agmente.halliharp.com/docs/guides/local-agent")!) {
-                    Label("Need help? View the setup guide", systemImage: "questionmark.circle")
-                }
-                .font(.footnote)
-            }
-        }
 
-        if showsGitCredentials {
-            Section {
-                NavigationLink {
-                    GatewayGitCredentialsView(model: gitCredentials)
-                } label: {
-                    HStack {
-                        Label("Git credentials", systemImage: "key")
-                        Spacer()
-                        Text("\(gitCredentials.credentials.count)")
-                            .foregroundStyle(ForkColor.textSecondary)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityIdentifier("gitCredentialsRow")
-                .accessibilityLabel("Git credentials, \(gitCredentials.credentials.count) saved")
-                .task { await gitCredentials.load() }
-            } header: {
-                Text("Git")
-            } footer: {
-                Text("Tokens for private HTTPS repositories. Each token goes to your Mac once and cannot be read back.")
-            }
-        }
-
-        Section {
-            DisclosureGroup("Cloudflare Access", isExpanded: $showCloudflareAccess) {
-                TextField("Client ID", text: $cfAccessClientId)
+                DisclosureGroup("Cloudflare Access", isExpanded: $showCloudflareAccess) {
+                    TextField("Client ID", text: $cfAccessClientId)
 #if os(iOS)
-                    .textInputAutocapitalization(.never)
+                        .textInputAutocapitalization(.never)
 #endif
-                    .disableAutocorrection(true)
-                    .focused($focusedField, equals: .cfAccessClientId)
+                        .disableAutocorrection(true)
+                        .focused($focusedField, equals: .cfAccessClientId)
 
-                SecureField("Client Secret", text: $cfAccessClientSecret)
+                    SecureField("Client Secret", text: $cfAccessClientSecret)
 #if os(iOS)
-                    .textInputAutocapitalization(.never)
+                        .textInputAutocapitalization(.never)
 #endif
-                    .disableAutocorrection(true)
-                    .focused($focusedField, equals: .cfAccessClientSecret)
+                        .disableAutocorrection(true)
+                        .focused($focusedField, equals: .cfAccessClientSecret)
+                }
+            } label: {
+                // On the label only: on the group it would replace the identifiers of the controls inside.
+                Text("Advanced").accessibilityIdentifier("AdvancedDisclosure")
+            }
+            .fileImporter(isPresented: $showIdentityImporter, allowedContentTypes: [.pkcs12]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url) else {
+                    errorMessage = "The certificate file could not be read."
+                    showError = true
+                    return
+                }
+                pendingP12 = data
+                p12Passphrase = ""
+                showPassphrasePrompt = true
+            }
+            .alert("Certificate passphrase", isPresented: $showPassphrasePrompt) {
+                SecureField("Passphrase", text: $p12Passphrase)
+                Button("Import") { importPendingIdentity() }
+                Button("Cancel", role: .cancel) { pendingP12 = nil; p12Passphrase = "" }
             }
         }
 
@@ -336,6 +387,9 @@ struct AddServerView: View {
                     .padding(.horizontal, 20)
                     .transition(.scale)
                 }
+            }
+            .sheet(isPresented: $showScanner) {
+                PairingScanSheet { code in applyPairing(code) }
             }
             .navigationTitle(editingServer == nil ? "Add Server" : "Edit Server")
             .toolbar {
@@ -410,6 +464,7 @@ private extension AddServerView {
         guard !isSaving else { return }
         focusedField = nil
         hasAttemptedSave = true
+        if isWorkingDirectoryRoot { showAdvanced = true }
 
         if isWorkingDirectoryEmpty && !allowsEmptyWorkingDirectory {
             return
@@ -461,6 +516,8 @@ private extension AddServerView {
                     }
                     errorMessage = error.localizedDescription
                     showError = true
+                    // A failed save opens Advanced when a value there may be the cause.
+                    if advancedHasValue { showAdvanced = true }
                 }
             }
         }
@@ -522,9 +579,63 @@ private extension AddServerView {
 
     func acknowledgeAndInsert() {
         guard let validation = pendingValidation else { return }
-        onInsert(validation)
+        insertValidated(validation)
         hideSummaryOverlay()
         dismiss()
+    }
+
+    /// Saves over the replaced server when the person chose to replace its token, else adds a server.
+    func insertValidated(_ validation: ValidatedServerConfiguration) {
+        if let target = replacementTarget, let onUpdateExisting {
+            onUpdateExisting(target.id, validation)
+        } else {
+            onInsert(validation)
+        }
+    }
+
+    var replacementTarget: ACPServerConfiguration? {
+        replaceChosen ? pairingMatch : nil
+    }
+
+    var advancedHasValue: Bool {
+        AddServerAdvancedRules.hasValue(
+            scheme: scheme,
+            localOnly: localOnly,
+            spkiPins: spkiPins,
+            hasClientIdentity: clientIdentity != nil,
+            workingDirectory: workingDirectory,
+            cfAccessClientId: cfAccessClientId,
+            cfAccessClientSecret: cfAccessClientSecret,
+            serverType: serverType
+        )
+    }
+
+    /// Fills the form from a code the person confirmed. A server with the same address keeps all of its
+    /// own settings, and only its token changes (when the person keeps the replace choice on).
+    func applyPairing(_ code: PairingCode) {
+        let plan = PairingFormPlan.make(code, existing: existingServers)
+        let match = plan.existingServerId.flatMap { id in existingServers.first { $0.id == id } }
+        pairingMatch = match
+        replaceChosen = match != nil
+        if let match {
+            name = match.name
+            spkiPins = match.spkiPins
+            workingDirectory = match.workingDirectory
+            cfAccessClientId = match.cfAccessClientId
+            cfAccessClientSecret = match.cfAccessClientSecret
+            serverType = match.serverType
+            clientIdentity = ClientIdentityStore.shared.load(serverId: match.id)
+            showCloudflareAccess = !match.cfAccessClientId.isEmpty
+        } else {
+            name = plan.name
+        }
+        // A paired gateway is always wss and never Local only (FR-11).
+        scheme = plan.scheme
+        localOnly = plan.localOnly
+        host = plan.host
+        token = plan.token
+        hasAttemptedSave = false
+        showAdvanced = advancedHasValue
     }
 }
 
@@ -581,7 +692,7 @@ private struct ServerSummaryOverlay: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Review agent limitations")
                         .font(.title3.weight(.semibold))
-                    Text("Before inserting \(displayName), confirm what this server reports supporting.")
+                    Text("Before adding \(displayName), check what this server reports supporting.")
                         .font(.subheadline)
                         .foregroundStyle(ForkColor.textSecondary)
                 }

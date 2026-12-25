@@ -21,7 +21,7 @@ type pushJob struct {
 
 // isRunEvent says whether an event is about a routine run (D-149), which has no session.
 func isRunEvent(e push.Event) bool {
-	return e == push.ActionsWaiting || e == push.RunFailed
+	return e == push.ActionsWaiting || e == push.RunFailed || e == push.RunMissed
 }
 
 // pushDelivery is the APNs sender and its queue (D-053).

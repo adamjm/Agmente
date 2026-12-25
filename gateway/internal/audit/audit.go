@@ -32,6 +32,8 @@ type Fields struct {
 	Source, Grant            string // a connector prompt: source "claude" and the grant id (D-096)
 	Scope                    string // the token's scope on the line (scope.go)
 	Credential, Host         string // git credential profile id and its host (D-105); never a token
+	Slug                     string // an agent folder name (D-165); a name, never a path
+	Count, Version           int    // agent_imported: tool count and routine version (D-165)
 }
 
 // Who identifies one connection in every line it writes.
@@ -94,6 +96,9 @@ func (l *Logger) Log(event string, f Fields) {
 	str("path", f.Path)
 	str("credential", f.Credential)
 	str("host", f.Host)
+	str("slug", f.Slug)
+	num("count", f.Count, f.Count != 0)
+	num("version", f.Version, f.Version != 0)
 	if f.FolderCreated {
 		buf = append(buf, `,"folderCreated":true`...)
 	}

@@ -20,10 +20,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"acpcode/gateway/internal/audit"
+	"acpcode/gateway/internal/harness"
 	"acpcode/gateway/internal/jsonv"
 	"acpcode/gateway/internal/mcpclient"
 	"acpcode/gateway/internal/mcpservers"
@@ -36,6 +38,9 @@ import (
 
 // proxyServerName is the name the agent sees the proxy under. omp names its tools mcp__gw_<tool>.
 const proxyServerName = "gw"
+
+// sessionMode is the proxy mode of an ordinary coding session (proxy.MintMode).
+const sessionMode = toolrules.ModeSession
 
 var (
 	errWorkspaceProxy = errors.New("the productivity proxy is not running")
@@ -64,20 +69,23 @@ type workspaceMCP struct {
 // is present, so without the block no port opens (D-138). A port that cannot be taken is audited and
 // leaves the proxy off, so the workspace agent does not start; the gateway still starts.
 func (s *Server) startWorkspaceMCP() error {
-	pc := s.cfg.Productivity
-	if pc == nil {
+	// The productivity block always configures the proxy (its port may be 0, an ephemeral one in tests).
+	port := s.proxyPort()
+	if s.cfg.Productivity == nil && port == 0 {
 		return nil
 	}
 	w := &workspaceMCP{s: s, keys: map[string]string{}, owners: map[string]*projectAgent{}, slots: map[string]*upstreamSlot{}, heldSession: map[string]heldRef{}}
 	w.proxy = proxy.New(storeCatalogue{st: s.store}, proxy.Options{Audit: w.audit, Gate: heldGate{w: w}, Queue: runQueue{s: s}, Result: w.heldResult})
-	url, err := w.proxy.Start(net.JoinHostPort("127.0.0.1", strconv.Itoa(pc.ProxyPort)))
+	url, err := w.proxy.Start(net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		// The gateway keeps serving its other projects. Without the proxy no workspace agent starts
 		// (workspaceAgentFiles refuses), and no session gets an MCP server.
 		s.audit.Log("workspace_proxy_failed", audit.Fields{Reason: "listen"})
 		return nil
 	}
-	w.url = url
+	// The proxy listens on 127.0.0.1, but the agent is given the name: an srt MCP URL must say
+	// localhost (D-122), and loopbackHost accepts it as the Host header.
+	w.url = strings.Replace(url, "http://127.0.0.1:", "http://localhost:", 1)
 	s.wsMCP = w
 	return nil
 }
@@ -124,7 +132,7 @@ func (c storeCatalogue) Rules(ctx context.Context, serverID string) (map[string]
 	for _, t := range list {
 		out[t.Name] = toolrules.Tool{
 			ServerID: serverID, Name: t.Name, Class: toolrules.Class(t.Class), Rule: toolrules.Rule(t.Rule),
-			SchemaHash: t.SchemaHash, ReviewedHash: t.ReviewedHash,
+			Reversible: t.Reversible, SchemaHash: t.SchemaHash, ReviewedHash: t.ReviewedHash, OwnerOff: t.OwnerOff,
 		}
 	}
 	return out, nil
@@ -219,7 +227,8 @@ func (s *Server) upstreamOptions() upstream.Options {
 	if cfg.Productivity != nil {
 		deny = append(deny, cfg.Productivity.Workspace)
 	}
-	return upstream.Options{StateDir: cfg.StateDir, Srt: cfg.Runner.SRT, AllowRead: cfg.Runner.AllowRead, DenyRoots: deny}
+	sb := cfg.SandboxRunner()
+	return upstream.Options{StateDir: cfg.StateDir, Srt: sb.SRT, AllowRead: sb.AllowRead, DenyRoots: deny}
 }
 
 // proxyFingerprint covers an entry and its secrets, so a change to either makes a new client.
@@ -288,6 +297,53 @@ func (w *workspaceMCP) mint(a *projectAgent, key string, ids []string) (string, 
 	defer w.mu.Unlock()
 	w.owners[key] = a
 	return w.proxy.Mint(key, servers), kept
+}
+
+// mintAskWrites is mint for a session whose writes are held (proxy.MintAskWrites).
+func (w *workspaceMCP) mintAskWrites(a *projectAgent, key string, ids []string) (string, []string) {
+	servers, kept := w.servers(ids)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.owners[key] = a
+	return w.proxy.MintAskWrites(key, servers), kept
+}
+
+// askWritesMetaKey in a session/new's _meta asks for a session whose writes are held. Anyone may set
+// it, since it only tightens. It never reaches the agent.
+const askWritesMetaKey = "acpcode/askWrites"
+
+// takeAskWrites removes the key from _meta and reports whether it was true.
+func takeAskWrites(params *jsonv.Value) bool {
+	meta := params.Get("_meta")
+	if meta == nil || meta.Kind != jsonv.Object {
+		return false
+	}
+	v, ok := meta.Obj[askWritesMetaKey]
+	if !ok {
+		return false
+	}
+	delete(meta.Obj, askWritesMetaKey)
+	keys := meta.Keys[:0]
+	for _, k := range meta.Keys {
+		if k != askWritesMetaKey {
+			keys = append(keys, k)
+		}
+	}
+	meta.Keys = keys
+	return v.Kind == jsonv.Bool && v.B
+}
+
+// bindSession binds an accepted session/new's key, and stores the held-writes mark. A mark that
+// cannot be stored ends the session's token: a later load could not tell it must hold.
+func (s *Server) bindSession(sid, key string) {
+	s.wsMCP.bind(sid, key)
+	if !s.wsMCP.proxy.AsksWrites(key) {
+		return
+	}
+	if err := s.store.MarkAskSession(context.Background(), sid); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "ask_session"})
+		s.wsMCP.revoke(sid)
+	}
 }
 
 // keyFor is the proxy key of a session, made and kept on first use.
@@ -405,7 +461,13 @@ func (s *Server) workspaceMCPForRequest(a *projectAgent, method, sid string, par
 	}
 	dropEnabledIDs(params)
 	key := s.wsMCP.newKey()
-	token, kept := s.wsMCP.mint(a, key, want)
+	var token string
+	var kept []string
+	if takeAskWrites(params) {
+		token, kept = s.wsMCP.mintAskWrites(a, key, want)
+	} else {
+		token, kept = s.wsMCP.mint(a, key, want)
+	}
 	a.wsKey = key
 	params.Set("mcpServers", gatewayEntry(s.wsMCP.url, token))
 	return kept, true
@@ -437,7 +499,18 @@ func (s *Server) workspaceLoadList(a *projectAgent, sid string) *jsonv.Value {
 		s.audit.Log("store_error", audit.Fields{Reason: "session_mcp"})
 		ids = nil
 	}
-	token, _ := s.wsMCP.mint(a, s.wsMCP.keyFor(sid), ids)
+	ask, err := s.store.IsAskSession(context.Background(), sid)
+	if err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "ask_session"})
+		s.wsMCP.revoke(sid)
+		return emptyList()
+	}
+	var token string
+	if ask {
+		token, _ = s.wsMCP.mintAskWrites(a, s.wsMCP.keyFor(sid), ids)
+	} else {
+		token, _ = s.wsMCP.mint(a, s.wsMCP.keyFor(sid), ids)
+	}
 	return gatewayEntry(s.wsMCP.url, token)
 }
 
@@ -453,6 +526,11 @@ func (s *Server) workspaceAgentFiles(p store.Project) ([]string, []string, error
 	a, err := agentFor(s.cfg, p)
 	if err != nil {
 		return nil, nil, err
+	}
+	if s.harnessOfRunner(p.Runner) == harness.Claude {
+		// Claude Code takes no overlay and no omp version: its options come with each session request
+		// (FR-103), and a start is allowed only with a proved probe (workspaceStartRefusal).
+		return a.Command, nil, nil
 	}
 	omp, err := s.resolveOmp(a.Command[0])
 	if err != nil {
@@ -504,8 +582,7 @@ func (s *Server) workspaceProxyNames() ([]string, error) {
 			return nil, err
 		}
 		for _, t := range tools {
-			rule := toolrules.Rule(t.Rule)
-			if (rule == toolrules.RuleRuns || rule == toolrules.RuleAsks) &&
+			if rule := toolrules.Effective(toRulesTool(t), ""); (rule == toolrules.RuleRuns || rule == toolrules.RuleAsks) &&
 				t.ReviewedHash != "" && t.ReviewedHash == t.SchemaHash {
 				names = append(names, toolrules.ProxyName(e.Name, t.Name))
 			}

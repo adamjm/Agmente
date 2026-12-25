@@ -26,6 +26,19 @@ struct NewAssistantSessionView: View {
                         .forkPageRow()
                 }
             }
+            if model.runnerChoices.count >= 2 {
+                NewSessionSection(header: NewSessionCopy.agentHeader, content: {
+                    NewSessionRunnerPicker(runners: model.runnerChoices, selection: Binding(
+                        get: { model.runnerId ?? model.runnerChoices[0].id },
+                        set: { model.chooseRunner($0) }
+                    ), identifier: "assistantRunner")
+                }, footer: {
+                    VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                        Text(NewSessionCopy.agentFooter)
+                        ProjectIsolationNote(runners: model.runnerChoices)
+                    }
+                })
+            }
             Section {
                 HStack(spacing: ForkSpacing.s12) {
                     Image(systemName: "sparkles")
@@ -42,7 +55,7 @@ struct NewAssistantSessionView: View {
                 .accessibilityElement(children: .combine)
                 .forkCardRow(.only)
             }
-            Section {
+            NewSessionSection(header: NewSessionCopy.mcpHeader, content: {
                 if model.isLoading && !model.hasLoaded {
                     ProgressView("Loading tools")
                         .forkCardRow(.only)
@@ -67,9 +80,9 @@ struct NewAssistantSessionView: View {
                     .disabled(!server.isReachable)
                     .forkCardRow(ForkCardPosition(index: index, count: model.servers.count))
                 }
-            } header: {
-                ForkSectionHeader(title: "Tools")
-            }
+            }, footer: {
+                Text(NewSessionCopy.mcpWorkspace)
+            })
             Section {
                 sandboxRow(title: "Files", detail: NewAssistantSessionModel.filesDetail, value: "Limited", symbol: "folder")
                     .forkCardRow(ForkCardPosition(index: 0, count: 3))
@@ -85,6 +98,7 @@ struct NewAssistantSessionView: View {
                     }
                 }
                     .tint(ForkColor.buttonPrimary)
+                .disabled(!model.shellAllowed)
                 .forkCardRow(ForkCardPosition(index: 2, count: 3))
             } header: {
                 ForkSectionHeader(title: "Sandbox")
@@ -98,7 +112,10 @@ struct NewAssistantSessionView: View {
         }
         .forkCardList()
         .navigationTitle("New session")
-        .task { await model.load() }
+        .task {
+            model.setRunnerChoices(BuilderAvailability.shared.productivityRunners)
+            await model.load()
+        }
         .refreshable { await model.load() }
         .confirmationDialog(
             NewAssistantSessionModel.shellConfirmationTitle,

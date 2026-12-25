@@ -47,24 +47,6 @@ extension ProdIconRow where Extra == EmptyView {
 }
 
 /// Shared pieces for the productivity screens. Status is always a glyph plus a word (D-103).
-struct ProdPill: View {
-    let text: String
-    let glyph: String
-    var tone: ForkTone = .neutral
-
-    var body: some View {
-        Label(text, systemImage: glyph)
-            .labelStyle(.titleAndIcon)
-            .font(ForkType.pill)
-            .padding(.horizontal, ForkSpacing.s8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(ForkColor.toneFill(tone)))
-            .foregroundStyle(ForkColor.tone(tone))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(text)
-    }
-}
-
 extension ProdFlag {
     var glyph: String {
         switch self {

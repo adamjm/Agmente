@@ -66,6 +66,13 @@ func TestSchema8ProjectsGetNoRunnerUntilTheBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropItems(t, s.db)
+	if _, err := s.db.Exec(`DROP TABLE device_key_nonces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE device_keys`); err != nil {
+		t.Fatal(err)
+	}
+	dropOwnerOff(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 8`); err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +83,8 @@ func TestSchema8ProjectsGetNoRunnerUntilTheBackfill(t *testing.T) {
 	}
 	defer s.Close()
 	var version int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
-		t.Fatalf("schema version = %d, %v; want 17", version, err)
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 24 {
+		t.Fatalf("schema version = %d, %v; want 24", version, err)
 	}
 	if n, err := s.AssignUnsetRunners(ctx, "bob"); err != nil || n != 1 {
 		t.Fatalf("backfill = %d, %v; want the one old project", n, err)

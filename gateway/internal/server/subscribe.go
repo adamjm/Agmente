@@ -133,6 +133,11 @@ func (s *Server) subscribe(c *client, id, params *jsonv.Value) {
 		}
 		after = n
 	}
+	tail, rerr := tailParams(params, after)
+	if rerr != nil {
+		reply(nil, rerr)
+		return
+	}
 	pid, err := s.store.SessionProject(c.ctx, sid)
 	if err != nil {
 		reply(nil, &rpcError{Code: rpcInternal, Message: "cannot read sessions"})
@@ -142,10 +147,20 @@ func (s *Server) subscribe(c *client, id, params *jsonv.Value) {
 		reply(nil, invalidParams("unknown session"))
 		return
 	}
+	if tail > 0 {
+		s.subscribeTail(c, id, sid, pid, tail)
+		return
+	}
 
 	ctx, cancel := context.WithCancel(c.ctx)
 	sub := &subscription{c: c, sid: sid, cancel: cancel, replaying: true, project: pid}
 	s.evMu.Lock()
+	if s.isDeleting(sid) { // the session is being deleted: nothing is registered (delete_mark.go)
+		s.evMu.Unlock()
+		cancel()
+		reply(nil, unknownSessionError())
+		return
+	}
 	head, err := s.store.HeadSeq(ctx, sid)
 	if err != nil {
 		s.evMu.Unlock()
@@ -260,6 +275,11 @@ func (s *Server) reopenLive(a *projectAgent, c *client, id *jsonv.Value, sid, me
 	s.audit.Log("reopen_answered", with(c.who, audit.Fields{Method: method, Project: a.id}))
 
 	s.evMu.Lock()
+	if s.isDeleting(sid) { // the session is being deleted: a reopen is refused as unknown (delete_mark.go)
+		s.evMu.Unlock()
+		c.send(rpcErrorResponse(id, unknownSessionError()))
+		return
+	}
 	set := s.subs[sid]
 	if old := set[c]; old != nil && !old.plain {
 		c.send(resp)

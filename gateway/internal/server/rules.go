@@ -68,7 +68,7 @@ func toReviewCount(tools []store.Tool) int {
 func toToolrule(t store.Tool) toolrules.Tool {
 	return toolrules.Tool{
 		ServerID: t.ServerID, Name: t.Name, Class: toolrules.Class(t.Class), Rule: toolrules.Rule(t.Rule),
-		SchemaHash: t.SchemaHash, ReviewedHash: t.ReviewedHash,
+		Reversible: t.Reversible, SchemaHash: t.SchemaHash, ReviewedHash: t.ReviewedHash, OwnerOff: t.OwnerOff,
 	}
 }
 
@@ -77,6 +77,7 @@ type ruleInput struct {
 	Name         string
 	Rule         string
 	Class        string // "" keeps the stored class
+	Reversible   *bool  // nil keeps the stored flag
 	ReviewedHash string // the schema hash the owner saw; needed for runs and asks
 	hasReviewed  bool   // false is allowed for off only: nothing is newly reviewed
 }
@@ -115,9 +116,17 @@ func buildRuleChanges(stored map[string]store.Tool, in []ruleInput) ([]store.Rul
 			}
 			class = r.Class
 		}
-		if err := toolrules.ValidateSet(toolrules.Tool{Class: toolrules.Class(class)}, toolrules.Rule(r.Rule)); err != nil {
+		// A class change clears the flag unless the same change states it (the store does the same).
+		reversible := t.Reversible && class == t.Class
+		if r.Reversible != nil {
+			reversible = *r.Reversible
+		}
+		if err := toolrules.ValidateSet(toolrules.Tool{Class: toolrules.Class(class), Reversible: reversible}, toolrules.Rule(r.Rule)); err != nil {
 			if errors.Is(err, toolrules.ErrSendCannotRun) {
 				return nil, &rpcError{Code: rpcRefused, Message: "a send tool cannot be set to runs", Data: map[string]string{"reason": "send_cannot_run"}}
+			}
+			if errors.Is(err, toolrules.ErrIrreversibleRuns) {
+				return nil, &rpcError{Code: rpcRefused, Message: "an irreversible tool cannot be set to runs", Data: map[string]string{"reason": "irreversible_runs"}}
 			}
 			return nil, &rpcError{Code: rpcRefused, Message: "this rule is not allowed for this tool", Data: map[string]string{"reason": "rule_refused"}}
 		}
@@ -131,7 +140,11 @@ func buildRuleChanges(stored map[string]store.Tool, in []ruleInput) ([]store.Rul
 		} else if toolrules.Rule(r.Rule) != toolrules.RuleOff {
 			return nil, &rpcError{Code: rpcRefused, Message: "send the reviewedHash of the definition that was read", Data: map[string]string{"reason": "review_required"}}
 		}
-		out = append(out, store.RuleChange{Name: r.Name, Rule: r.Rule, Class: r.Class, ReviewedHash: reviewed})
+		// The flag is turned on only for the definition the owner reviewed, also with rule off.
+		if r.Reversible != nil && *r.Reversible && !t.Reversible && reviewed != t.SchemaHash {
+			return nil, &rpcError{Code: rpcRefused, Message: "send the reviewedHash of the definition that was read", Data: map[string]string{"reason": "review_required"}}
+		}
+		out = append(out, store.RuleChange{Name: r.Name, Rule: r.Rule, Class: r.Class, ReviewedHash: reviewed, Reversible: r.Reversible})
 	}
 	return out, nil
 }
@@ -139,12 +152,18 @@ func buildRuleChanges(stored map[string]store.Tool, in []ruleInput) ([]store.Rul
 // serveRules answers the productivity info and the MCP tool-rule methods. handled is false for any
 // other method, and for every method when the productivity block is absent (method not found).
 func (s *Server) serveRules(ctx context.Context, who audit.Who, method string, params *jsonv.Value) (any, *rpcError, bool) {
+	// The tool rules serve whenever the MCP proxy is configured, with either block (D-168); the
+	// productivity info needs the block.
 	switch method {
-	case "_acpcode/productivity/info", "_acpcode/mcp/rules/list", "_acpcode/mcp/rules/get", "_acpcode/mcp/rules/set":
+	case "_acpcode/productivity/info":
+		if s.cfg.Productivity == nil {
+			return nil, nil, false
+		}
+	case "_acpcode/mcp/rules/list", "_acpcode/mcp/rules/get", "_acpcode/mcp/rules/set":
+		if !s.proxyConfigured() {
+			return nil, nil, false
+		}
 	default:
-		return nil, nil, false
-	}
-	if s.cfg.Productivity == nil {
 		return nil, nil, false
 	}
 	if who.Scope != config.ScopeFull {
@@ -202,9 +221,13 @@ func (s *Server) rulesList(ctx context.Context) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the MCP server list"}
 	}
-	routines, err := s.store.ListRoutines(ctx)
-	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot read routines"}
+	// The routines part is empty without the productivity block: routines exist only with it.
+	var routines []store.Routine
+	if s.cfg.Productivity != nil {
+		routines, err = s.store.ListRoutines(ctx)
+		if err != nil {
+			return nil, &rpcError{Code: rpcInternal, Message: "cannot read routines"}
+		}
 	}
 	out := make([]rulesServerJSON, 0, len(entries))
 	for _, e := range entries {
@@ -261,9 +284,10 @@ type ruleToolJSON struct {
 	SchemaHash  string `json:"schemaHash"`
 	Class       string `json:"class"`
 	Rule        string `json:"rule"`
-	Reviewed    bool   `json:"reviewed"` // reviewed as it is now
-	Changed     bool   `json:"changed"`  // reviewed before, and the schema has changed since
-	New         bool   `json:"new"`      // never reviewed
+	Reversible  bool   `json:"reversible"` // the owner says a call can be undone; false makes runs asks
+	Reviewed    bool   `json:"reviewed"`   // reviewed as it is now
+	Changed     bool   `json:"changed"`    // reviewed before, and the schema has changed since
+	New         bool   `json:"new"`        // never reviewed
 }
 
 // rulesGet answers _acpcode/mcp/rules/get {serverId}: the server's revision and its tools.
@@ -283,7 +307,7 @@ func (s *Server) rulesGet(ctx context.Context, params *jsonv.Value) (any, *rpcEr
 	out := make([]ruleToolJSON, 0, len(tools))
 	for _, t := range tools {
 		out = append(out, ruleToolJSON{
-			Name: t.Name, Title: t.Title, Class: t.Class, Rule: t.Rule,
+			Name: t.Name, Title: t.Title, Class: t.Class, Rule: t.Rule, Reversible: t.Reversible,
 			Description: t.Description, InputSchema: t.InputSchema, SchemaHash: t.SchemaHash,
 			Reviewed: t.ReviewedHash != "" && t.ReviewedHash == t.SchemaHash,
 			Changed:  t.ReviewedHash != "" && t.ReviewedHash != t.SchemaHash,
@@ -331,6 +355,13 @@ func (s *Server) rulesSet(ctx context.Context, who audit.Who, method string, par
 		if r.Rule, ok = item.Get("rule").StringValue(); !ok {
 			return nil, &rpcError{Code: rpcInvalidParams, Message: "rule must be runs, asks or off"}
 		}
+		if !item.Get("reversible").IsNull() {
+			if item.Get("reversible").Kind != jsonv.Bool {
+				return nil, &rpcError{Code: rpcInvalidParams, Message: "reversible must be true or false"}
+			}
+			v := item.Get("reversible").B
+			r.Reversible = &v
+		}
 		if !item.Get("class").IsNull() {
 			if r.Class, ok = item.Get("class").StringValue(); !ok {
 				return nil, &rpcError{Code: rpcInvalidParams, Message: "class must be read, change or send"}
@@ -365,6 +396,8 @@ func (s *Server) rulesSet(ctx context.Context, who audit.Who, method string, par
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown tool", Data: map[string]string{"reason": "unknown_tool"}}
 	case errors.Is(err, store.ErrNotReviewed):
 		return nil, &rpcError{Code: rpcRefused, Message: "the tool changed since it was read", Data: map[string]string{"reason": "changed"}}
+	case errors.Is(err, store.ErrIrreversible):
+		return nil, &rpcError{Code: rpcRefused, Message: "an irreversible tool cannot be set to runs", Data: map[string]string{"reason": "irreversible_runs"}}
 	case errors.Is(err, store.ErrRuleRefused):
 		return nil, &rpcError{Code: rpcRefused, Message: "a send tool cannot be set to runs", Data: map[string]string{"reason": "send_cannot_run"}}
 	case err != nil:

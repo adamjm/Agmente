@@ -106,9 +106,22 @@ final class ProductivityRoutineZoneTests: XCTestCase {
         XCTAssertNil(zone.nextDaylightSavingTimeTransition)
     }
 
+    /// 08:00 on 26 December in Sydney is still the 25th in the editor's own calendar.
+    @MainActor
+    func testANewOnceDateIsTodayWhereTheRoutineRuns() throws {
+        let sydney = try XCTUnwrap(TimeZone(identifier: "Australia/Sydney"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T21:00:00Z"))
+        let shown = RoutineScheduleEditor.today(in: sydney, now: now)
+        XCTAssertEqual(RoutineScheduleRules.editorCalendar.component(.day, from: shown), 26)
+        XCTAssertTrue(RoutineScheduleEditor.gaps(including: 45).contains(45), "a gap set on the Mac is shown, not blank")
+    }
+
     @MainActor
     func testTheEditorsPickerShowsTheStoredWallClock() async throws {
-        let editor = RoutineScheduleEditor(days: [1], times: ["02:30"], zone: awayZone) { _, _ in true }
+        let routine = ProdRoutine(id: "r1", name: "Check", scheduleText: "", days: [1], times: ["02:30"],
+                                  isEnabled: true, pausedReason: nil, nextRun: nil, lastRuns: [], problem: nil,
+                                  signInHelp: nil, serverIds: [], timeZone: awayZone)
+        let editor = RoutineScheduleEditor(routine: routine) { _ in true }
         let host = UIHostingController(rootView: editor)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = host
@@ -117,6 +130,8 @@ final class ProductivityRoutineZoneTests: XCTestCase {
         var picker: UIDatePicker?
         for _ in 0..<40 where picker == nil {
             try await Task.sleep(nanoseconds: 50_000_000)
+            // A simulator left in landscape turns the window, and a list builds no row below the fold.
+            window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
             window.layoutIfNeeded()
             picker = Self.firstDatePicker(in: window)
         }

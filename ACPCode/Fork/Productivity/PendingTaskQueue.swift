@@ -79,6 +79,17 @@ final class PendingTaskQueue: ObservableObject {
         persist()
     }
 
+    /// Holds every task that was waiting to be sent, with the reason on each. A held task is never sent; the person
+    /// removes it. A task that already has a reason keeps it.
+    func hold(reason: String) {
+        reloadIfUnread()
+        guard items.contains(where: { $0.refusal == nil }) else { return }
+        for index in items.indices where items[index].refusal == nil {
+            items[index].refusal = reason
+        }
+        persist()
+    }
+
     /// Sends each item that has no refusal yet, once, in order. A connection error stops the pass and keeps the rest.
     /// A refusal keeps its item with the reason. A call made while a pass runs waits for that pass.
     func flush(_ service: any ProductivityService) async -> FlushOutcome {
@@ -94,7 +105,8 @@ final class PendingTaskQueue: ObservableObject {
         var outcome = FlushOutcome()
         let ids = items.filter { $0.refusal == nil }.map(\.id)
         for id in ids {
-            guard let item = items.first(where: { $0.id == id }) else { continue }
+            // Read again: an item held while an earlier one was on its way is not sent.
+            guard let item = items.first(where: { $0.id == id }), item.refusal == nil else { continue }
             do {
                 _ = try await service.addTask(title: item.title, clientId: item.id)
                 items.removeAll { $0.id == id }
@@ -126,13 +138,16 @@ final class PendingTaskQueue: ObservableObject {
 
     private func persist() {
         guard let fileURL else { return }
-        if unread {
-            guard let stored = Self.load(from: fileURL) else { return }
-            items = stored + items.filter { item in !stored.contains { $0.id == item.id } }
-            unread = false
-        }
+        reloadIfUnread()
+        guard !unread else { return }
         guard let data = try? JSONEncoder().encode(items) else { return }
         try? ProductivityFileStore.write(data, to: fileURL)
+    }
+
+    private func reloadIfUnread() {
+        guard unread, let stored = Self.load(from: fileURL) else { return }
+        items = stored + items.filter { item in !stored.contains { $0.id == item.id } }
+        unread = false
     }
 
     /// Nil when the file exists but cannot be read now.

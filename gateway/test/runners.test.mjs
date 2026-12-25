@@ -18,7 +18,12 @@ test('initialize lists the runners and the default, and a project names its runn
     const { ws } = await connect(gw.url, auth());
     const init = await rpc(ws, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
     const info = init.result._meta['acpcode/gateway'];
-    assert.deepEqual(info.runners, [{ id: 'alpha', name: 'alpha' }, { id: 'beta', name: 'Beta agent' }]);
+    // D-167: each runner says its isolation and whether it may run in the workspace.
+    assert.deepEqual(info.runners, [
+      // mcpProxy (D-168) is false: no proxy port is configured in this test.
+      { id: 'alpha', name: 'alpha', isolation: 'none', productivity: false, mcpProxy: false },
+      { id: 'beta', name: 'Beta agent', isolation: 'none', productivity: false, mcpProxy: false },
+    ]);
     assert.equal(info.defaultRunner, 'alpha');
 
     const alphaPath = gw.dirs.project;

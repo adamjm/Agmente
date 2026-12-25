@@ -22,11 +22,11 @@ extension AppViewModel {
     }
 
     /// `gatewayInfos` is published and is set in the same step as the server's "initialize applied" flag,
-    /// so a view that watches this value sees it change when the answer arrives.
+    /// so a view that watches this value sees it change when the answer arrives. Until then the phone's copy
+    /// of the gateway's identity does not count: a link waits for the server's own answer.
     var selectedProductivityReadiness: ProductivityReadiness {
-        if selectedGatewayHasProductivity { return .available }
         // No server, or a Codex server: there is no workspace to wait for.
-        guard let server = selectedServerViewModel, !server.hasAppliedInitializeResult else { return .unavailable }
-        return .unknown
+        if let server = selectedServerViewModel, !server.hasAppliedInitializeResult { return .unknown }
+        return selectedGatewayHasProductivity ? .available : .unavailable
     }
 }

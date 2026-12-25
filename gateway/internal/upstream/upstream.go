@@ -80,13 +80,14 @@ func Connect(entry mcpservers.Entry, secrets mcpservers.Secrets, opts Options) (
 
 // plan is a checked stdio server, ready to start.
 type plan struct {
-	entry mcpservers.Entry
-	state string   // the state folder, where the settings files go
-	argv  []string // command and its arguments
-	env   []string // the whole environment of the process (no gateway variables)
-	home  string   // the server's own HOME and working folder for a sandboxed server
-	dir   string   // working directory
-	srt   string   // srt command, for "srt" only
+	entry   mcpservers.Entry
+	state   string   // the state folder, where the settings files go
+	argv    []string // command and its arguments
+	env     []string // the whole environment of the process (no gateway variables)
+	home    string   // the server's own HOME and working folder for a sandboxed server
+	dir     string   // working directory
+	toolDir string   // an agent tool folder (D-165), "" for any other server
+	srt     string   // srt command, for "srt" only
 
 	cmdPath   string   // the command with its links followed
 	envValues []string // the entry's environment values, to check
@@ -110,13 +111,17 @@ func prepare(entry mcpservers.Entry, secrets mcpservers.Secrets, opts Options) (
 	if strings.Contains(entry.Command, "=") {
 		return nil, errors.New("the MCP server command must not contain \"=\"")
 	}
-	denied := resolvedRoots(opts.DenyRoots, opts.StateDir)
+	denied, err := deniedRoots(entry, opts)
+	if err != nil {
+		return nil, err
+	}
 	p := &plan{
-		entry:  entry,
-		state:  opts.StateDir,
-		argv:   append([]string{entry.Command}, secrets.Args...),
-		home:   filepath.Join(opts.StateDir, "mcp-home", entry.ID),
-		denied: denied,
+		toolDir: entry.ToolDir,
+		entry:   entry,
+		state:   opts.StateDir,
+		argv:    append([]string{entry.Command}, secrets.Args...),
+		home:    filepath.Join(opts.StateDir, "mcp-home", HomeName(entry.ID, entry.ToolDir)),
+		denied:  denied,
 		// srt's own write paths are shared by every sandbox, the agent's included.
 		writable: append(append([]string{}, denied...), "/tmp/claude", "/private/tmp/claude"),
 	}
@@ -332,6 +337,9 @@ func (p *plan) launch(_ context.Context) (mcpclient.Stdio, error) {
 	if err := p.check(); err != nil {
 		return mcpclient.Stdio{}, err
 	}
+	if err := p.verifyTool(); err != nil {
+		return mcpclient.Stdio{}, err
+	}
 	var cmd *exec.Cmd
 	var settings string
 	if p.srt != "" {
@@ -400,20 +408,30 @@ func writeSettings(p *plan) (string, error) {
 	s.Network.AllowedDomains = uniq(p.entry.AllowedDomains)
 	s.Network.DeniedDomains = []string{}
 	home := pathForms(p.home)
-	s.Filesystem.DenyRead = uniq(existing(append(append([]string{}, p.denied...),
+	denied := p.denied
+	if p.toolDir != "" {
+		// p.denied lists the state folder's children for an agent tool. The sandbox denies the whole
+		// folder, so that a file made later (a temporary copy of the secrets, a new database file) is
+		// denied too. The tool's own folder and home are allowed again below.
+		denied = append(append([]string{}, p.denied...), pathForms(p.state)...)
+	}
+	s.Filesystem.DenyRead = uniq(existing(append(append([]string{}, denied...),
 		homeDir(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders")))
 	// An allowed read wins over a denied one, so a path that holds a root or the user's home would
 	// open it again: such a path is left out.
-	protected := append(append([]string{}, p.denied...), pathForms(homeDir())...)
+	protected := append(append([]string{}, denied...), pathForms(homeDir())...)
 	allow := append(append(append([]string{}, home...), pathForms(p.argv[0])...), p.cmdPath)
+	if p.toolDir != "" {
+		allow = append(allow, pathForms(p.toolDir)...) // every file of the tool, not only its entry
+	}
 	for _, path := range p.argvPaths() {
-		if !overlaps(path, protected, p.denied) {
+		if !overlaps(path, protected, denied) {
 			allow = append(allow, path)
 		}
 	}
 	for _, path := range p.extraRead {
 		for _, f := range pathForms(path) {
-			if !overlaps(f, protected, p.denied) {
+			if !overlaps(f, protected, denied) {
 				allow = append(allow, f)
 			}
 		}

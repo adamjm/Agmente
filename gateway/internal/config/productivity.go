@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"acpcode/gateway/internal/harness"
 	"acpcode/gateway/internal/jsonv"
 )
 
@@ -17,16 +18,17 @@ import (
 // one with the shell), the local proxy port, and the working-day settings. Nil when the block is
 // absent: the feature is off and nothing else changes.
 type Productivity struct {
-	Workspace             string `json:"workspace"`   // links followed, strictly inside a project root
-	Runner                string `json:"runner"`      // the omp runner without the shell
-	ShellRunner           string `json:"shellRunner"` // the omp runner that may run shell commands
-	ProxyPort             int    `json:"proxyPort"`
-	Timezone              string `json:"timezone"`     // IANA name, loaded with time.LoadLocation
-	WorkingStart          string `json:"workingStart"` // "HH:MM", 24-hour
-	WorkingEnd            string `json:"workingEnd"`   // "HH:MM", 24-hour, after WorkingStart
-	EarlyBefore           string `json:"earlyBefore"`  // "HH:MM"
-	RefreshSeconds        int    `json:"refreshSeconds"`
-	ProposalRetentionDays int    `json:"proposalRetentionDays"`
+	Workspace             string   `json:"workspace"`         // links followed, strictly inside a project root
+	Runner                string   `json:"runner"`            // the omp runner without the shell
+	ShellRunner           string   `json:"shellRunner"`       // the omp runner that may run shell commands
+	Runners               []string `json:"runners,omitempty"` // more workspace runners, each a known harness (D-164); see harness.Detect
+	ProxyPort             int      `json:"proxyPort"`
+	Timezone              string   `json:"timezone"`     // IANA name, loaded with time.LoadLocation
+	WorkingStart          string   `json:"workingStart"` // "HH:MM", 24-hour
+	WorkingEnd            string   `json:"workingEnd"`   // "HH:MM", 24-hour, after WorkingStart
+	EarlyBefore           string   `json:"earlyBefore"`  // "HH:MM"
+	RefreshSeconds        int      `json:"refreshSeconds"`
+	ProposalRetentionDays int      `json:"proposalRetentionDays"`
 }
 
 // Upper bounds, so later arithmetic on these values cannot overflow a time.Duration (a retention
@@ -37,7 +39,7 @@ const (
 )
 
 var productivityKeys = map[string]bool{
-	"workspace": true, "runner": true, "shellRunner": true, "proxyPort": true, "timezone": true,
+	"workspace": true, "runner": true, "shellRunner": true, "runners": true, "proxyPort": true, "timezone": true,
 	"workingHours": true, "earlyBefore": true, "refreshSeconds": true, "proposalRetentionDays": true,
 }
 
@@ -106,6 +108,15 @@ func validateProductivity(v *jsonv.Value, in productivityCheck) (*Productivity, 
 			ok = false
 			return
 		}
+		// The workspace runs only under the srt sandbox, with local binding for the model proxy (D-138).
+		// Each runner is checked on its own block (D-167).
+		if r.Runner.Kind != "srt" {
+			add("productivity.%s: runner \"%s\" needs runner.kind \"srt\" (the omp runners run only under the sandbox)", key, id)
+			ok = false
+		} else if !r.Runner.AllowLocalBinding {
+			add("productivity.%s: runner \"%s\" needs runner.allowLocalBinding true (omp reaches its model proxy on localhost)", key, id)
+			ok = false
+		}
 		regions := append([]string{in.stateDir}, in.roots...)
 		if bin := r.Command[0]; bin != "omp" && (!filepath.IsAbs(bin) || inAny(bin, regions)) {
 			add("productivity.%s: the omp command must be \"omp\" or an absolute path outside the project roots and the state folder (an agent could replace it)", key)
@@ -132,13 +143,34 @@ func validateProductivity(v *jsonv.Value, in productivityCheck) (*Productivity, 
 		ok = false
 	}
 
-	// The workspace runs only under the srt sandbox, with local binding for the model proxy (D-138).
-	if in.runner.Kind != "srt" {
-		add("productivity needs runner.kind \"srt\" (the omp runners run only under the sandbox)")
-		ok = false
-	} else if !in.runner.AllowLocalBinding {
-		add("productivity needs runner.allowLocalBinding true (omp reaches its model proxy on localhost)")
-		ok = false
+	// runners: more workspace runners (D-164). Each is a srt runner with local binding, its command
+	// must name a known harness, and the same path rules as the omp runners apply. Bob is refused.
+	if list := v.Get("runners"); !list.IsNull() {
+		if list.Kind != jsonv.Array {
+			add("productivity.runners must be a list of runner ids")
+			ok = false
+		}
+		seen := map[string]bool{}
+		for _, item := range list.Arr {
+			id, isStr := item.StringValue()
+			if !isStr || id == "" {
+				add("productivity.runners must hold runner ids (strings)")
+				ok = false
+				continue
+			}
+			if seen[id] {
+				add("productivity.runners names runner \"%s\" twice", id)
+				ok = false
+				continue
+			}
+			seen[id] = true
+			if msg := checkWorkspaceRunner(id, in); msg != "" {
+				add("%s", msg)
+				ok = false
+				continue
+			}
+			p.Runners = append(p.Runners, id)
+		}
 	}
 
 	// proxyPort: a port that no other listener uses.
@@ -300,4 +332,34 @@ func clockMinutes(s string) int {
 	fmt.Sscanf(h, "%d", &hh)
 	fmt.Sscanf(m, "%d", &mm)
 	return hh*60 + mm
+}
+
+// checkWorkspaceRunner checks one runner of productivity.runners. It returns the problem, or "".
+func checkWorkspaceRunner(id string, in productivityCheck) string {
+	r, found := findRunner(in.runners, id)
+	if !found {
+		return fmt.Sprintf("productivity.runners names runner \"%s\", which the config does not list", id)
+	}
+	if _, err := harness.Detect(r.Command); err != nil {
+		return fmt.Sprintf("productivity.runners: runner \"%s\": %s", id, err)
+	}
+	if r.Runner.Kind != "srt" {
+		return fmt.Sprintf("productivity.runners: runner \"%s\" needs runner.kind \"srt\" (workspace runners run only under the sandbox)", id)
+	}
+	if !r.Runner.AllowLocalBinding {
+		return fmt.Sprintf("productivity.runners: runner \"%s\" needs runner.allowLocalBinding true (the harness reaches its model proxy on localhost)", id)
+	}
+	regions := append([]string{in.stateDir}, in.roots...)
+	if bin := r.Command[0]; filepath.IsAbs(bin) && inAny(bin, regions) {
+		return fmt.Sprintf("productivity.runners: runner \"%s\": the command must lie outside the project roots and the state folder (an agent could replace it)", id)
+	}
+	if r.SecretsFile != "" && inAny(r.SecretsFile, in.roots) {
+		return fmt.Sprintf("productivity.runners: runner \"%s\": the secretsFile must lie outside the project roots", id)
+	}
+	for _, path := range r.AllowRead {
+		if in.stateDir != "" && (holds(path, in.stateDir) || holds(in.stateDir, path)) {
+			return fmt.Sprintf("productivity.runners: runner \"%s\": allowRead must not contain or lie inside the state folder", id)
+		}
+	}
+	return ""
 }

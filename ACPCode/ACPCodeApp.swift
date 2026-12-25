@@ -9,6 +9,8 @@ struct ACPCodeApp: App {
     init() {
         // One process-wide AppViewModel, created at launch. The root view and the App Intents use this instance.
         _ = ForkProcessModel.shared
+        // Files the person opened in an earlier run do not stay on the phone (FR-86, D-166).
+        FileDownloader.clearAtLaunchOnce()
     }
     let persistenceController = PersistenceController.shared
 

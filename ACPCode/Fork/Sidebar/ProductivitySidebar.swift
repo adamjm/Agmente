@@ -26,7 +26,7 @@ struct ProductivitySidebar: View {
             }
             row(.routines, "Routines", "arrow.triangle.2.circlepath", "productivityRoutines") {
                 if let failedRoutines, failedRoutines > 0 {
-                    ProdPill(text: "\(failedRoutines) failed", glyph: "exclamationmark.triangle", tone: .error)
+                    ForkBadge(text: "\(failedRoutines) failed", glyph: "exclamationmark.triangle", tone: .error)
                 }
             }
             row(.tools, "Tools", "wrench.and.screwdriver", "productivityTools") { EmptyView() }
@@ -37,7 +37,7 @@ struct ProductivitySidebar: View {
                     .padding(.top, 12)
                 ForEach(recent) { session in
                     Button { openSession(session.sessionId) } label: {
-                        SidebarSessionRow(title: session.title ?? "New Chat",
+                        SidebarSessionRow(title: session.title ?? SessionTitle.untitled,
                                           status: ForkStatusKind(session.status),
                                           unread: session.unread,
                                           isHighlighted: session.status == .running,

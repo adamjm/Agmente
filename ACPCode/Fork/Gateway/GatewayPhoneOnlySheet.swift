@@ -27,7 +27,7 @@ struct GatewayPhoneOnlySheet: View {
                             ForEach(records) { record in
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(record.title ?? "New Chat")
+                                        Text(record.title ?? SessionTitle.untitled)
                                             .lineLimit(1)
                                         if let cwd = record.cwd {
                                             Text(cwd)
@@ -41,7 +41,7 @@ struct GatewayPhoneOnlySheet: View {
                                     Button("Remove", role: .destructive) {
                                         pendingRemoval = record
                                     }
-                                    .accessibilityLabel("Remove \(record.title ?? "New Chat") from this phone")
+                                    .accessibilityLabel("Remove \(record.title ?? SessionTitle.untitled) from this phone")
                                     .accessibilityIdentifier("gatewayPhoneOnlyRemove.\(record.sessionId)")
                                 }
                             }

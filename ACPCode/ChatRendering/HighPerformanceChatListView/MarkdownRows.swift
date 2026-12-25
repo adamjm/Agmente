@@ -30,6 +30,10 @@ class MarkdownRowView: BaseRowView {
         self?.renderedPlainText
     })
 
+    private lazy var textElement = RenderedTextElement(container: backgroundCard, textView: markdownView) { [weak self] in
+        self?.renderedPlainText
+    }
+
     init(style: MarkdownStyle) {
         self.style = style
         super.init(frame: .zero)
@@ -57,7 +61,9 @@ class MarkdownRowView: BaseRowView {
         backgroundCard.addSubview(showMoreButton)
 
         copyController.attachContextMenu(to: backgroundCard)
-        copyController.attachAccessibility(to: markdownView)
+        copyController.attachAccessibility(to: textElement)
+        // The text first, then what the markdown view itself offers (buttons in code blocks).
+        backgroundCard.accessibilityElements = [textElement, markdownView, showMoreButton]
     }
 
     /// `onShowMore` is non-nil when the text is a cut prefix of a long entry. The row then shows "Show more".
@@ -166,6 +172,12 @@ final class ThoughtRowView: BaseRowView {
         contentContainer.clipsToBounds = true
         contentContainer.addSubview(markdownView)
         contentContainer.addSubview(showMoreButton)
+        contentContainer.accessibilityElements = [
+            RenderedTextElement(container: contentContainer, textView: markdownView) { [weak self] in
+                self?.markdownView.textView.attributedText.string
+            },
+            markdownView, showMoreButton,
+        ]
 
         rowContainer.addSubview(chip)
         chip.addSubview(iconView)

@@ -7,12 +7,15 @@ import ACPClient
 // gateway and a fake record access. Nothing touches the network or Core Data.
 
 private final class DeleteFakeGateway: GatewayCalling, @unchecked Sendable {
-    var calls: [(method: String, params: ACP.Value?)] = []
+    /// A refresh makes two calls at once, so the list is locked.
+    private let lock = NSLock()
+    private var recorded: [(method: String, params: ACP.Value?)] = []
+    var calls: [(method: String, params: ACP.Value?)] { lock.withLock { recorded } }
     var results: [String: ACP.Value] = [:]
     var errors: [String: Error] = [:]
 
     func gatewayCall(method: String, params: ACP.Value?) async throws -> ACP.Value {
-        calls.append((method, params))
+        lock.withLock { recorded.append((method, params)) }
         if let error = errors[method] { throw error }
         return results[method] ?? .null
     }
@@ -65,7 +68,7 @@ final class GatewaySessionDeleteTests: XCTestCase {
     func testAnUntitledSessionIsAskedAboutAsNewChat() async {
         let (actions, _) = await makeActions(DeleteFakeGateway())
         actions.requestDelete(sessionId: "s1", title: nil)
-        XCTAssertEqual(actions.deletion?.title, "New Chat")
+        XCTAssertEqual(actions.deletion?.title, "New chat")
     }
 
     func testConfirmingDeletesOnTheGatewayThenRemovesThePhonesCopy() async throws {

@@ -21,10 +21,66 @@ enum TodayRows {
         }
     }
 
-    /// "Needs approval, email, Reply to Priya Nair, She needs a call time by noon".
+    /// Shown in place of the argument preview when the arguments have not been read yet.
+    static let argumentsNotLoaded = "Arguments are not loaded. Open it to see them."
+
+    /// The real arguments, one per line, as "to: priya@example.com". Who receives it comes first, because the
+    /// gateway's keys arrive sorted and "bcc, body, cc" would otherwise push "to" out of sight. Then other arguments
+    /// up to three lines in all, then "and N more". Hidden characters are marked. A value with line breaks shows them as
+    /// real lines, and its later lines are indented under the key, so a line of a value cannot pose as an argument of
+    /// its own. The assistant's note is never used here.
+    static func argumentPreview(_ proposal: ProdProposal) -> String {
+        guard !proposal.arguments.isEmpty else { return argumentsNotLoaded }
+        let recipients = proposal.arguments.filter { isRecipient($0.key) }
+        let others = proposal.arguments.filter { !isRecipient($0.key) }
+        let shownRecipients = recipients.prefix(previewRecipientLimit)
+        let shownOthers = others.prefix(max(0, 3 - shownRecipients.count))
+        var lines = shownRecipients.map { previewLine($0, limit: 300) } + shownOthers.map { previewLine($0, limit: 60) }
+        let more = proposal.arguments.count - lines.count
+        if more > 0 {
+            let unseen = recipients.count - shownRecipients.count
+            lines.append(unseen > 0 ? "and \(more) more, including \(unseen) recipients" : "and \(more) more")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static let previewRecipientLimit = 8
+    private static let previewRecipientKeys: Set<String> = [
+        "to", "cc", "bcc", "reply-to", "replyto", "recipient", "recipients", "invites", "invitees", "attendees", "guests",
+    ]
+
+    /// "to", "to[0]", "message.cc" and "attendees[1].email" all name someone who receives it.
+    private static func isRecipient(_ key: String) -> Bool {
+        key.lowercased().split(separator: ".").contains { part in
+            previewRecipientKeys.contains(String(part.prefix { $0 != "[" }))
+        }
+    }
+
+    private static func previewLine(_ argument: ProdProposal.Argument, limit: Int) -> String {
+        let value = argument.value
+        let cut = value.count > limit ? String(value.prefix(limit)) + "…" : value
+        return "\(oneLine(argument.key)): \(valueLines(cut))"
+    }
+
+    /// A value over several lines, one per line of the preview. Each later line is indented four spaces under the
+    /// key. Blank lines at the end are dropped. Hidden characters are still marked.
+    static func valueLines(_ text: String) -> String {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { ProposalReviewModel.visible(String($0)) }
+        while lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\n    ")
+    }
+
+    /// Untrusted text on one line, with hidden characters marked.
+    static func oneLine(_ text: String) -> String {
+        ProposalReviewModel.visible(text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .joined(separator: " ⏎ "))
+    }
+
+    /// "Needs approval, email, Reply to Priya Nair, to: priya@example.com, body: Hi, Assistant's note: She needs a call time".
     static func approvalLabel(_ proposal: ProdProposal) -> String {
-        var parts = ["Needs approval", approvalKindWord(kind: proposal.kind), proposal.title]
-        if !proposal.summary.isEmpty { parts.append(proposal.summary) }
+        var parts = ["Needs approval", approvalKindWord(kind: proposal.kind), proposal.title, argumentPreview(proposal)]
+        if !proposal.summary.isEmpty { parts.append("\(assistantNoteHeading): \(ProposalReviewModel.visible(proposal.summary))") }
         return parts.joined(separator: ", ")
     }
 
@@ -129,6 +185,9 @@ struct TodayApprovalRow: Identifiable, Equatable {
     let id: String
     let glyph: String
     let title: String
+    /// The argument preview. Always the arguments, never the note.
+    let preview: String
+    /// The assistant's note, plain. Empty when there is none.
     let summary: String
     let accessibilityLabel: String
 
@@ -136,6 +195,7 @@ struct TodayApprovalRow: Identifiable, Equatable {
         id = proposal.id
         glyph = TodayRows.approvalGlyph(kind: proposal.kind)
         title = proposal.title
+        preview = TodayRows.argumentPreview(proposal)
         summary = proposal.summary
         accessibilityLabel = TodayRows.approvalLabel(proposal)
     }

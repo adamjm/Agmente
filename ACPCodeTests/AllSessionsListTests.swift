@@ -105,7 +105,7 @@ struct AllSessionsListTests {
         #expect(codex?.connectionName == "Connection")
         #expect(codex?.builder == .codex)
         #expect(codex?.isSelectedServer == false)
-        #expect(codex?.title == AllSessionsList.untitledTitle)
+        #expect(codex?.title.hasPrefix(SessionTitle.untitled) == true)
     }
 
     @Test func accessibilityIdentifierNamesServerAndSession() {

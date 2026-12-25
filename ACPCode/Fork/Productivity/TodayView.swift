@@ -22,16 +22,20 @@ struct TodayView: View {
     private let cache: ProductivityCache?
     private let serverId: String?
     private let onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)?
+    private let onOpenSession: ((String) -> Void)?
 
     /// `onStartSession` opens the session and sends it the composer's text. Without it, Return keeps the draft.
+    /// `onOpenSession` opens the session that "Plan it" starts in the Upcoming segment.
     /// `cache`, `serverId` and `queueURL` keep the last answer and the queued tasks on the phone for this server.
     init(service: any ProductivityService,
          onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)? = nil,
-         cache: ProductivityCache? = nil, serverId: String? = nil, queueURL: URL? = nil) {
+         cache: ProductivityCache? = nil, serverId: String? = nil, queueURL: URL? = nil,
+         onOpenSession: ((String) -> Void)? = nil) {
         self.service = service
         self.cache = cache
         self.serverId = serverId
         self.onStartSession = onStartSession
+        self.onOpenSession = onOpenSession
         _model = StateObject(wrappedValue: TodayModel(service: service, cache: cache, serverId: serverId,
                                                       queue: PendingTaskQueues.shared(for: queueURL)))
     }
@@ -68,7 +72,7 @@ struct TodayView: View {
                     todayList
                 }
             case .upcoming:
-                UpcomingView(service: service, cache: cache, serverId: serverId)
+                UpcomingView(service: service, cache: cache, serverId: serverId, onOpenSession: onOpenSession)
             }
             // Outside the switch, so the draft survives a change of segment. Offline, nothing can be sent from here.
             if !model.isOffline {
@@ -85,7 +89,7 @@ struct TodayView: View {
                 NavigationLink {
                     RoutinesView(service: service)
                 } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                    Image(systemName: "calendar.badge.clock")
                 }
                 .accessibilityLabel("Routines")
             }
@@ -250,11 +254,7 @@ struct TodayView: View {
                             VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                                 Text(verbatim: row.title)
                                     .font(ForkType.rowTitle)
-                                if !row.summary.isEmpty {
-                                    Text(verbatim: row.summary)
-                                        .font(ForkType.rowMeta)
-                                        .foregroundStyle(ForkColor.textSecondary)
-                                }
+                                ProposalPreviewLines(preview: row.preview, note: row.summary)
                             }
                         }
                         .accessibilityElement(children: .ignore)
@@ -362,10 +362,10 @@ struct TodayView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if event.isTentative {
-                ProdPill(text: "Not set", glyph: "questionmark.circle")
+                ForkBadge(text: "Not set", glyph: "questionmark.circle")
             }
             ForEach(event.flags, id: \.self) { flag in
-                ProdPill(text: flag.rawValue, glyph: flag.glyph, tone: .approval)
+                ForkBadge(text: flag.rawValue, glyph: flag.glyph, tone: .approval)
             }
         }
         .accessibilityElement(children: .ignore)

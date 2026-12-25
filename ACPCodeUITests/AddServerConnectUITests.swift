@@ -51,6 +51,9 @@ final class AddServerConnectUITests: XCTestCase {
         nameField.tap()
         nameField.typeText("Gateway A")
 
+        // The protocol, local-only and agent type controls are under Advanced (PLAN 27.1).
+        let advancedGroup = app.buttons["Advanced"]
+        if advancedGroup.waitForExistence(timeout: 3), !app.switches["LocalOnlyToggle"].exists { advancedGroup.tap() }
         let localOnly = app.switches["LocalOnlyToggle"]
         if localOnly.waitForExistence(timeout: 5), (localOnly.value as? String) != "1" {
             localOnly.tap()
@@ -66,7 +69,7 @@ final class AddServerConnectUITests: XCTestCase {
         hostField.tap()
         hostField.typeText(hostPort)
 
-        let tokenField = app.secureTextFields["Bearer token (optional)"]
+        let tokenField = app.secureTextFields["Token (optional)"]
         XCTAssertTrue(tokenField.waitForExistence(timeout: 5), "token field missing")
         tokenField.tap()
         tokenField.typeText(token)

@@ -8,9 +8,12 @@ struct RoutineReviewView: View {
     private let routineId: String
     private let gate: any ProductivityGate
     @State private var editingSchedule = false
+    @State private var changingWithAgent = false
     @State private var editingLimits = false
     @State private var showingTools = false
     @State private var showingFiles = false
+    /// An agent that can run commands, waiting for the person's answer (fix 1). Nothing is saved until "Use it".
+    @State private var pendingShellRunner: String?
     /// Held here so leaving the rehearsal and coming back does not rehearse again.
     @StateObject private var rehearsal: RehearsalModel
 
@@ -40,7 +43,20 @@ struct RoutineReviewView: View {
         }
         .navigationTitle(model.routine?.name ?? "Routine")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await model.loadShellRunner()
+        }
+        .toolbar {
+            if BuilderAvailability.shared.offered, model.routine != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Change with an agent") { changingWithAgent = true }
+                }
+            }
+        }
+        .sheet(isPresented: $changingWithAgent) {
+            BuilderStartSheet(routineId: model.routine?.id) { changingWithAgent = false }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -53,7 +69,8 @@ struct RoutineReviewView: View {
                     }
                     .buttonStyle(.plain)
                     .forkHitTarget()
-                    .forkCardRow()
+                    .forkCardRow(BuilderAvailability.shared.productivityRunners.isEmpty ? .only : .first)
+                    runnerRow(routine)
                 }
 
                 if !model.warnings.isEmpty {
@@ -155,8 +172,8 @@ struct RoutineReviewView: View {
                 RoutineFilesView(service: service, routineId: routineId, gate: gate)
             }
             .sheet(isPresented: $editingSchedule) {
-                RoutineScheduleEditor(days: routine.days, times: routine.times, zone: routine.timeZone) { days, times in
-                    await model.saveSchedule(days: days, times: times)
+                RoutineScheduleEditor(routine: routine) { schedule in
+                    await model.saveSchedule(schedule)
                 }
             }
             .sheet(isPresented: $editingLimits) { limitsEditor }
@@ -213,6 +230,70 @@ struct RoutineReviewView: View {
         let detail = parts.isEmpty ? "None" : parts.joined(separator: ", ")
         return ProdIconRow(glyph: rule.routineGlyph, tone: rule == .runs ? .ok : rule == .asks ? .approval : .error,
                            title: title, detail: detail)
+    }
+
+    private func showsCommandsLine(_ routine: ProdRoutine) -> Bool {
+        RoutineRunnerRules.showsReviewLine(current: routine.runner, shellId: model.shellRunnerId)
+    }
+
+    /// The agent of the routine: a menu with two or more productivity agents, else the one name (plan 26.3).
+    /// The agent that can run commands says so in its label, and choosing it asks first (fix 1).
+    @ViewBuilder private func runnerRow(_ routine: ProdRoutine) -> some View {
+        let runners = BuilderAvailability.shared.productivityRunners
+        let shellId = model.shellRunnerId
+        if runners.count >= 2 {
+            Picker("Agent", selection: Binding(
+                get: { routine.runner ?? "" },
+                set: { id in
+                    guard !id.isEmpty else { return }
+                    switch RoutineRunnerRules.action(chosen: id, current: routine.runner, shellId: shellId) {
+                    case .save: Task { _ = await model.saveRunner(id) }
+                    case .confirm: pendingShellRunner = id
+                    case .unchanged: break
+                    }
+                }
+            )) {
+                if routine.runner == nil { Text("Standard").tag("") }
+                ForEach(runners, id: \.id) { runner in
+                    if runner.id == shellId {
+                        Text(RoutineRunnerRules.label(name: runner.name, id: runner.id, shellId: shellId)).tag(runner.id)
+                    } else {
+                        RunnerIsolationLabel(runner: runner).tag(runner.id)
+                    }
+                }
+            }
+            .accessibilityIdentifier("routineRunner")
+            .forkCardRow(showsCommandsLine(routine) ? .middle : .last)
+            .confirmationDialog(RoutineRunnerRules.confirmTitle, isPresented: Binding(
+                get: { pendingShellRunner != nil },
+                set: { if !$0 { pendingShellRunner = nil } }
+            ), titleVisibility: .visible) {
+                Button(RoutineRunnerRules.useButton) {
+                    if let id = pendingShellRunner { Task { _ = await model.saveRunner(id) } }
+                    pendingShellRunner = nil
+                }
+                Button("Cancel", role: .cancel) { pendingShellRunner = nil }
+            } message: {
+                Text(RoutineRunnerRules.confirmText)
+            }
+            if RoutineRunnerRules.showsReviewLine(current: routine.runner, shellId: shellId) {
+                Text(RoutineRunnerRules.reviewLine)
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.tone(.approval))
+                    .accessibilityIdentifier("routineRunnerCommandsLine")
+                    .forkCardRow(.last)
+            }
+        } else if let runner = runners.first(where: { $0.id == routine.runner }) ?? runners.first {
+            LabeledContent("Agent", value: RoutineRunnerRules.label(name: runner.name, id: runner.id, shellId: shellId))
+                .accessibilityIdentifier("routineRunnerName")
+                .forkCardRow(showsCommandsLine(routine) ? .middle : .last)
+            if RoutineRunnerRules.showsReviewLine(current: routine.runner, shellId: shellId) {
+                Text(RoutineRunnerRules.reviewLine)
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.tone(.approval))
+                    .forkCardRow(.last)
+            }
+        }
     }
 
     private func saveLimits(expiry: Int? = nil, runMinutes: Int? = nil, maxActions: Int? = nil) {

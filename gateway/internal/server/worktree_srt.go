@@ -19,6 +19,7 @@ package server
 // toward another repository: it would have to write inside that repository.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,46 @@ func linkedGitDirs(path string) (gitDir, common string, ok bool) {
 	return gitDir, common, true
 }
 
+// recordedGitDirs is linkedGitDirs for a worktree project the gateway made, and only when its link
+// still names a worktree folder of its parent's own .git. The project's agent writes the .git file
+// and could otherwise name any folder. An ordinary project gets nothing.
+func recordedGitDirs(p store.Project) (gitDir, common string, ok bool) {
+	// The child is <parent>-<runner>-<8 hex> on the branch acpcode/<runner>/<8 hex> (worktree.go).
+	rest, found := strings.CutPrefix(p.Branch, "acpcode/")
+	if p.ParentID == "" || !found {
+		return "", "", false
+	}
+	parent, found := strings.CutSuffix(p.Path, "-"+strings.ReplaceAll(rest, "/", "-"))
+	if !found {
+		return "", "", false
+	}
+	own := filepath.Join(parent, ".git")
+	if info, err := os.Lstat(own); err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	want, err := filepath.EvalSymlinks(own)
+	if err != nil {
+		return "", "", false
+	}
+	gitDir, common, ok = linkedGitDirs(p.Path)
+	if !ok || common != want {
+		return "", "", false
+	}
+	return gitDir, common, true
+}
+
+// trustedGitLayout reports whether the project's .git is what the gateway may push from: for a
+// worktree project the recorded link, for any other a real folder or nothing at all. A .git file or
+// link the agent put there would choose the repository, and so the remote.
+func trustedGitLayout(p store.Project) bool {
+	if p.ParentID != "" {
+		_, _, ok := recordedGitDirs(p)
+		return ok
+	}
+	info, err := os.Lstat(filepath.Join(p.Path, ".git"))
+	return errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir())
+}
+
 // worktreeAccess widens the settings of a worktree project (see the file comment). It does nothing
 // for an ordinary project, and nothing for a folder whose `.git` is not a trustworthy link.
 func worktreeAccess(p store.Project, s *srtSettings) {
@@ -117,9 +158,9 @@ func worktreeAccess(p store.Project, s *srtSettings) {
 			s.Filesystem.AllowWrite = append(s.Filesystem.AllowWrite, f)
 		}
 	}
-	if gitDir, common, ok := linkedGitDirs(p.Path); ok {
+	if gitDir, common, ok := recordedGitDirs(p); ok {
 		s.Filesystem.AllowRead = append(s.Filesystem.AllowRead, pathForms(common)...)
-		s.Filesystem.AllowWrite = append(s.Filesystem.AllowWrite, pathForms(gitDir)...)
+		s.Filesystem.AllowWrite = append(s.Filesystem.AllowWrite, gitDir)
 		names := []string{"objects", "refs", "logs", "packed-refs", "packed-refs.lock"}
 		if s.Filesystem.AllowGitConfig {
 			// Only the gateway's own git commands (git init, the push neutralizer) may write the
@@ -127,7 +168,13 @@ func worktreeAccess(p store.Project, s *srtSettings) {
 			names = append(names, "config", "config.lock")
 		}
 		for _, name := range names {
-			s.Filesystem.AllowWrite = append(s.Filesystem.AllowWrite, pathForms(filepath.Join(common, name))...)
+			// An agent can write here: a symbolic link put in place of one of these is never
+			// followed, or it would open its target.
+			path := filepath.Join(common, name)
+			if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			s.Filesystem.AllowWrite = append(s.Filesystem.AllowWrite, path)
 		}
 	}
 	s.Filesystem.AllowRead = uniq(s.Filesystem.AllowRead)

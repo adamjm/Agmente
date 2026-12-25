@@ -145,12 +145,13 @@ func (s *Server) newGatewayCall(who audit.Who) *gatewayCall {
 	gc := &gatewayCall{s: s, answers: make(chan *jsonv.Value, 4), done: make(chan struct{})}
 	ctx := context.WithValue(s.pushCtx, acceptedKey{}, acceptFunc(func(turnID string) { gc.accepted = turnID }))
 	gc.c = &client{
-		who:     who,
-		ctx:     ctx,
-		out:     make(chan []byte, clientQueueMessages),
-		done:    make(chan struct{}),
-		drained: make(chan struct{}, 1),
-		limit:   2*s.cfg.Limits.MaxMessageBytes + 1<<20,
+		who:      who,
+		internal: true,
+		ctx:      ctx,
+		out:      make(chan []byte, clientQueueMessages),
+		done:     make(chan struct{}),
+		drained:  make(chan struct{}, 1),
+		limit:    2*s.cfg.Limits.MaxMessageBytes + 1<<20,
 	}
 	go gc.pump()
 	return gc

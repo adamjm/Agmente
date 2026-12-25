@@ -54,9 +54,7 @@ struct SidebarSessionRow: View {
             indicatorView
 
             if let isConnected {
-                Circle()
-                    .fill(isConnected ? ServerColour.connectedDot : ServerColour.offlineDot)
-                    .frame(width: 9, height: 9)
+                ConnectionDot(state: isConnected ? .connected : .offline)
                     .accessibilityHidden(true)
             }
         }

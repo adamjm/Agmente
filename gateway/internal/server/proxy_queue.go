@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -22,7 +23,6 @@ import (
 
 // Fixed texts the agent is told. They never name the arguments.
 const (
-	msgProposalStored   = "This action is stored for the owner's approval. It has not run."
 	msgProposalRecorded = "This action is recorded only. In a rehearsal nothing runs, and this record can never run."
 )
 
@@ -51,8 +51,10 @@ func (s *Server) queueRunCall(ctx context.Context, c proxy.Call, rehearsal bool)
 		return "", errors.New("the run has no expiry for its actions")
 	}
 
-	// The routine may have narrowed this tool to off (FR-60). An unknown value counts as off.
-	if n, ok := run.Narrow[c.ServerID+"/"+c.Tool]; ok && n != string(toolrules.RuleAsks) {
+	// The routine may have narrowed this tool to off (FR-60). An unknown value counts as off. A
+	// narrowing of runs narrows nothing: the tool may since have become asks (an irreversible tool),
+	// and its call is then stored for approval.
+	if n, ok := run.Narrow[c.ServerID+"/"+c.Tool]; ok && n != string(toolrules.RuleAsks) && n != string(toolrules.RuleRuns) {
 		s.audit.Log("proposal_refused", audit.Fields{Reason: "narrowed_off"})
 		return "", errors.New("the routine does not allow this tool")
 	}
@@ -92,7 +94,7 @@ func (s *Server) queueRunCall(ctx context.Context, c proxy.Call, rehearsal bool)
 	}
 	s.noteChanged(changedProposals)
 
-	event, msg := "proposal_stored", msgProposalStored
+	event, msg := "proposal_stored", fmt.Sprintf("This action is stored for the owner's approval (proposal %s). It has not run.", p.ID)
 	if rehearsal {
 		event, msg = "proposal_recorded", msgProposalRecorded
 	}

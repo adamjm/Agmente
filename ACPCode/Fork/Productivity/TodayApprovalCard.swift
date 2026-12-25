@@ -29,11 +29,7 @@ struct TodayApprovalCard: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: ForkSpacing.s4) {
                         Text(verbatim: ProposalReviewModel.visible(row.title)).font(ForkType.rowTitle)
-                        if !row.summary.isEmpty {
-                            Text(verbatim: ProposalReviewModel.visible(row.summary))
-                                .font(ForkType.rowMeta)
-                                .foregroundStyle(ForkColor.textSecondary)
-                        }
+                        ProposalPreviewLines(preview: row.preview, note: row.summary)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")

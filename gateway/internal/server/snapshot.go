@@ -30,6 +30,7 @@ const (
 	snapshotStartBudget = 20 * time.Second // the prompt waits at most this long for the start snapshot
 	snapshotEndBudget   = 30 * time.Second
 	turnDiffWait        = 35 * time.Second
+	snapshotHashBatch   = 1000 // paths per hash-object call (buildSnapshot)
 )
 
 var treeID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -64,6 +65,33 @@ func commonGitDir(p store.Project, out []byte) string {
 
 // takeSnapshot records the project's current files as a tree and returns its id.
 func (s *Server) takeSnapshot(ctx context.Context, p store.Project) (string, error) {
+	tree, _, err := s.takeSnapshotStats(ctx, p)
+	return tree, err
+}
+
+// treeStageError marks a failure to build the tree (update-index or write-tree). From the cache it
+// may mean a hash the object store no longer holds, so the snapshot is taken again without it.
+type treeStageError struct{ err error }
+
+func (e *treeStageError) Error() string { return e.err.Error() }
+func (e *treeStageError) Unwrap() error { return e.err }
+
+// takeSnapshotStats takes a snapshot and reports how many files were hashed (the rest came from the
+// cache). When the tree cannot be built from the cache, the cache is dropped and the full snapshot is
+// taken once (phase 23, D-036).
+func (s *Server) takeSnapshotStats(ctx context.Context, p store.Project) (string, int, error) {
+	tree, hashed, err := s.buildSnapshot(ctx, p, true)
+	var stage *treeStageError
+	if errors.As(err, &stage) {
+		s.snapHashes.drop(p.ID)
+		tree, hashed, err = s.buildSnapshot(ctx, p, false)
+	}
+	return tree, hashed, err
+}
+
+// buildSnapshot makes one snapshot. With useCache, a file whose stamp is unchanged keeps its cached
+// hash; every hash it reads goes back into the cache (see snapshot_cache.go).
+func (s *Server) buildSnapshot(ctx context.Context, p store.Project, useCache bool) (string, int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
@@ -84,15 +112,15 @@ func (s *Server) takeSnapshot(ctx context.Context, p store.Project) (string, err
 	wg.Wait()
 	for i, res := range []gitResult{cached, others, deleted, gitDirRes} {
 		if errs[i] != nil {
-			return "", errs[i]
+			return "", 0, errs[i]
 		}
 		if res.Truncated {
-			return "", errors.New("the file list is too long for a snapshot")
+			return "", 0, errors.New("the file list is too long for a snapshot")
 		}
 	}
 	gitDir := commonGitDir(p, gitDirRes.Out)
 	if !filepath.IsAbs(gitDir) {
-		return "", errors.New("unexpected git directory")
+		return "", 0, errors.New("unexpected git directory")
 	}
 
 	gone := map[string]bool{}
@@ -120,6 +148,7 @@ func (s *Server) takeSnapshot(ctx context.Context, p store.Project) (string, err
 	// Only regular files go in. A symlink would be hashed as the file it points to, and a pipe
 	// would block the hash; the gateway looks at the type itself, without opening anything.
 	var files, modes []string
+	var stamps []fileStamp
 	for _, rel := range paths {
 		info, err := os.Lstat(filepath.Join(p.Path, rel))
 		if err != nil || !info.Mode().IsRegular() {
@@ -129,24 +158,46 @@ func (s *Server) takeSnapshot(ctx context.Context, p store.Project) (string, err
 		if info.Mode()&0o111 != 0 {
 			mode = "100755"
 		}
-		files, modes = append(files, rel), append(modes, mode)
+		files, modes, stamps = append(files, rel), append(modes, mode), append(stamps, stampOf(info))
 	}
 
 	if err := os.MkdirAll(filepath.Join(s.snapshotDir(p), "objects"), 0o700); err != nil {
-		return "", err
+		return "", 0, err
 	}
-	hashes := [][]byte{}
-	if len(files) > 0 {
-		res, err := s.runGit(ctx, p, s.snapshotEnv(p, gitDir), []byte(strings.Join(files, "\n")+"\n"), "hash-object", "--no-filters", "-w", "--stdin-paths")
+	hashes := make([]string, len(files))
+	var misses []int
+	for i, rel := range files {
+		if useCache {
+			if h, ok := s.snapHashes.get(p.ID, rel, stamps[i]); ok {
+				hashes[i] = h
+				continue
+			}
+		}
+		misses = append(misses, i)
+	}
+	// hash-object runs in batches: one call over 10,000 new files takes about 7 s on a Mac, past the
+	// 5 s limit of a git call (runGit). Each batch is about 0.1 s for 1,000 new files.
+	for from := 0; from < len(misses); from += snapshotHashBatch {
+		batch := misses[from:min(from+snapshotHashBatch, len(misses))]
+		var names strings.Builder
+		for _, i := range batch {
+			names.WriteString(files[i] + "\n")
+		}
+		res, err := s.runGit(ctx, p, s.snapshotEnv(p, gitDir), []byte(names.String()), "hash-object", "--no-filters", "-w", "--stdin-paths")
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		if res.Truncated {
-			return "", errors.New("the hash list is too long for a snapshot")
+			return "", 0, errors.New("the hash list is too long for a snapshot")
 		}
-		hashes = bytes.Fields(res.Out)
-		if len(hashes) != len(files) {
-			return "", fmt.Errorf("hash-object returned %d ids for %d files", len(hashes), len(files))
+		fresh := bytes.Fields(res.Out)
+		if len(fresh) != len(batch) {
+			return "", 0, fmt.Errorf("hash-object returned %d ids for %d files", len(fresh), len(batch))
+		}
+		hashedAt := time.Now()
+		for j, i := range batch {
+			hashes[i] = string(fresh[j])
+			s.snapHashes.put(p.ID, files[i], stamps[i], hashes[i], hashedAt)
 		}
 	}
 	var info bytes.Buffer
@@ -155,23 +206,23 @@ func (s *Server) takeSnapshot(ctx context.Context, p store.Project) (string, err
 	}
 	var rnd [6]byte
 	if _, err := s.rand.Read(rnd[:]); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	index := filepath.Join(s.snapshotDir(p), "index-"+hex.EncodeToString(rnd[:]))
 	defer os.Remove(index)
 	env := s.snapshotEnv(p, gitDir, "GIT_INDEX_FILE="+index)
 	if _, err := s.runGit(ctx, p, env, info.Bytes(), "update-index", "-z", "--index-info"); err != nil {
-		return "", err
+		return "", 0, &treeStageError{err}
 	}
 	res, err := s.runGit(ctx, p, env, nil, "write-tree")
 	if err != nil {
-		return "", err
+		return "", 0, &treeStageError{err}
 	}
 	tree := strings.TrimSpace(string(res.Out))
 	if !treeID.MatchString(tree) {
-		return "", errors.New("unexpected tree id")
+		return "", 0, &treeStageError{errors.New("unexpected tree id")}
 	}
-	return tree, nil
+	return tree, len(misses), nil
 }
 
 // turnSnapshots tracks the end snapshots that are still being taken.

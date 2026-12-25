@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { auth, connect, gatewayCommand, rpc, sleep, spawnGateway, startGateway } from './helpers.mjs';
 import { INTENT_TOKEN, productivityConfig } from './workspace-helpers.mjs';
 
@@ -75,7 +76,7 @@ async function setup(overrides = {}, { env = {}, configFn = productivityConfig }
   await admin(gw, ['mcp-server', 'sync', id]);
   const listing = await admin(gw, ['tool-rule', 'list', id]);
   const reviewed = (tool) => listing.split('\n').find((l) => l.includes(`"${tool}"`)).match(/schema=(\S+)/)[1];
-  await admin(gw, ['tool-rule', 'set', id, 'read_mail', '--rule', 'runs', '--class', 'read', '--reviewed', reviewed('read_mail')]);
+  await admin(gw, ['tool-rule', 'set', id, 'read_mail', '--rule', 'runs', '--class', 'read', '--reversible', 'yes', '--reviewed', reviewed('read_mail')]);
   await admin(gw, ['tool-rule', 'set', id, 'send_mail', '--rule', 'asks', '--class', 'send', '--reviewed', reviewed('send_mail')]);
   const ws = (await connect(gw.url, auth())).ws;
   const made = await rpc(ws, 'session/new', { cwd: gw.dirs.workspace, mcpServers: [] });
@@ -404,6 +405,36 @@ test('after a restart a held call of the old gateway cannot be answered or repla
     ws.close();
   } finally {
     await next?.stop();
+    await s.stop();
+  }
+});
+
+// The gateway refuses to set auto-approve in the workspace (workspace-guard.test.mjs). This forces
+// both switches on in the database, as an old or hand-edited row would have them (FR-59, D-142).
+test('auto-approve on the project and the session has no effect on a held call or an agent request', async () => {
+  const s = await setup();
+  try {
+    const db = new DatabaseSync(join(s.gw.dirs.base, 'state', 'gateway.db'));
+    db.exec('PRAGMA busy_timeout = 5000');
+    assert.equal(db.prepare('UPDATE projects SET auto_approve = 1 WHERE kind = ?').run('productivity').changes, 1);
+    assert.equal(db.prepare('UPDATE sessions SET auto_approve = 1 WHERE session_id = ?').run(s.sid).changes, 1);
+    db.close();
+
+    const pending = postProxy(s.url, s.token, sendCall(20));
+    const held = await waitApproval(s.ws);
+    assert.deepEqual(s.mcp.calls, [], 'a held call ran before the owner answered');
+    await rpc(s.ws, '_acpcode/approvals/answer', { approvalId: held.approvalId, optionId: 'reject_once' });
+    assert.equal((await (await pending).json()).result.isError, true);
+    assert.deepEqual(s.mcp.calls, [], 'a rejected held call ran');
+
+    // The agent's own permission request goes through the auto-approve path: it must wait too.
+    const turn = rpc(s.ws, 'session/prompt', { sessionId: s.sid, prompt: [{ type: 'text', text: '[permission] go' }] });
+    const asked = await waitApproval(s.ws);
+    assert.equal(asked.sessionId, s.sid);
+    await rpc(s.ws, '_acpcode/approvals/answer', { approvalId: asked.approvalId, cancelled: true });
+    await turn;
+    assert.ok(!JSON.stringify(s.gw.audit).includes('approval_auto'), 'an approval was answered automatically');
+  } finally {
     await s.stop();
   }
 });

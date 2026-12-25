@@ -47,29 +47,109 @@ var ErrWidens = errors.New("widens_rules")
 // ErrUnknownTool is returned when a narrowing names a tool the list does not hold.
 var ErrUnknownTool = errors.New("unknown_tool")
 
-// ScheduleSpec is the owner's schedule: weekdays 1 (Monday) to 7 (Sunday) and
-// up to four HH:MM times, in the routine's own time zone (stored separately).
+// ScheduleSpec is the owner's schedule (D-169). Days and times are a weekly schedule, the only kind
+// before D-169, and its JSON is unchanged. The other kinds use the keys ParseSchedule lists for them.
+// Times are HH:MM in the routine's own time zone (stored separately).
 type ScheduleSpec struct {
-	Days  []int    `json:"days"`
-	Times []string `json:"times"`
+	Days         []int    `json:"days,omitempty"`
+	Times        []string `json:"times,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
+	EveryMinutes int      `json:"everyMinutes,omitempty"`
+	From         string   `json:"from,omitempty"`
+	To           string   `json:"to,omitempty"`
+	MonthDays    []int    `json:"monthDays,omitempty"`
+	Date         string   `json:"date,omitempty"`
+	Time         string   `json:"time,omitempty"`
 }
 
-// ParseSchedule decodes and checks a schedule. Unknown keys, trailing data,
-// and every rule of schedule.New are refused. Days and times are sorted.
+// scheduleKeys are every key a schedule may hold, and the keys each kind uses. A weekly schedule
+// is one with no kind.
+var (
+	scheduleKeys = []string{"days", "times", "kind", "everyMinutes", "from", "to", "monthDays", "date", "time"}
+	kindKeys     = map[string][]string{
+		schedule.KindInterval: {"days", "kind", "everyMinutes", "from", "to"},
+		schedule.KindMonthly:  {"kind", "monthDays", "times"},
+		schedule.KindOnce:     {"kind", "date", "time"},
+	}
+)
+
+// ParseSchedule decodes and checks a schedule. Unknown keys, a key that another kind uses, trailing
+// data, and every rule of schedule.Validate are refused. The result is the normal form: a weekly
+// schedule has no kind, and days and times are sorted.
 func ParseSchedule(raw []byte) (ScheduleSpec, error) {
 	var s ScheduleSpec
-	if err := strictDecode(raw, &s, "days", "times"); err != nil {
+	if err := strictDecode(raw, &s, scheduleKeys...); err != nil {
 		return ScheduleSpec{}, fmt.Errorf("schedule: %w", err)
 	}
-	// schedule.New owns the rules for days and times. A fixed zone stands in
-	// for the routine's own zone, which is checked where it is stored.
-	checked, err := schedule.New(s.Days, s.Times, time.UTC)
+	if err := checkKindKeys(s); err != nil {
+		return ScheduleSpec{}, err
+	}
+	in := schedule.Schedule{
+		Kind: s.Kind, Days: s.Days, Times: s.Times, Every: s.EveryMinutes, From: s.From, To: s.To,
+		MonthDays: s.MonthDays, Date: s.Date, Location: time.UTC,
+	}
+	if s.Kind == schedule.KindOnce {
+		in.Times = []string{s.Time}
+	}
+	// schedule.NewOf owns the rules. A fixed zone stands in for the routine's own zone, which is
+	// checked where it is stored.
+	checked, err := schedule.NewOf(in)
 	if err != nil {
 		return ScheduleSpec{}, err
 	}
-	s.Days = checked.Days
-	s.Times = checked.Times
-	return s, nil
+	return specOf(checked), nil
+}
+
+// checkKindKeys refuses a key the schedule's kind does not use. The check reads the set fields, so
+// an empty list counts as absent.
+func checkKindKeys(s ScheduleSpec) error {
+	allowed, ok := kindKeys[s.Kind]
+	if !ok {
+		allowed = []string{"days", "times"} // weekly, and an unknown kind (refused by schedule.Validate)
+	}
+	present := map[string]bool{
+		"days": len(s.Days) > 0, "times": len(s.Times) > 0, "everyMinutes": s.EveryMinutes != 0,
+		"from": s.From != "", "to": s.To != "", "monthDays": len(s.MonthDays) > 0,
+		"date": s.Date != "", "time": s.Time != "",
+	}
+	for _, key := range scheduleKeys {
+		if present[key] && !slices.Contains(allowed, key) && key != "kind" {
+			return fmt.Errorf("schedule: %s is not a key of the %s schedule", key, kindName(s.Kind))
+		}
+	}
+	return nil
+}
+
+func kindName(kind string) string {
+	if kind == "" {
+		return schedule.KindWeekly
+	}
+	return kind
+}
+
+// specOf is a checked schedule as the normal form of ScheduleSpec.
+func specOf(c schedule.Schedule) ScheduleSpec {
+	switch c.Kind {
+	case schedule.KindInterval:
+		return ScheduleSpec{Kind: c.Kind, Days: c.Days, EveryMinutes: c.Every, From: c.From, To: c.To}
+	case schedule.KindMonthly:
+		return ScheduleSpec{Kind: c.Kind, MonthDays: c.MonthDays, Times: c.Times}
+	case schedule.KindOnce:
+		return ScheduleSpec{Kind: c.Kind, Date: c.Date, Time: c.Times[0]}
+	}
+	return ScheduleSpec{Days: c.Days, Times: c.Times}
+}
+
+// Build turns the schedule into a checked schedule in the routine's zone.
+func (s ScheduleSpec) Build(loc *time.Location) (schedule.Schedule, error) {
+	in := schedule.Schedule{
+		Kind: s.Kind, Days: s.Days, Times: s.Times, Every: s.EveryMinutes, From: s.From, To: s.To,
+		MonthDays: s.MonthDays, Date: s.Date, Location: loc,
+	}
+	if s.Kind == schedule.KindOnce {
+		in.Times = []string{s.Time}
+	}
+	return schedule.NewOf(in)
 }
 
 // LimitsSpec bounds a run and its stored actions (D-148, plan 6.10).

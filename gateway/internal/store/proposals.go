@@ -262,7 +262,7 @@ func (s *Store) EditProposal(ctx context.Context, id, shownHash string, newArgs 
 		return StoredProposal{}, err
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE proposals SET args_json = ?, args_hash = ?, revision = ?
+		`UPDATE proposals SET args_json = ?, args_hash = ?, revision = ?, summary = '', tentative = ''
 		 WHERE id = ? AND state = ? AND revision = ? AND args_hash = ?`,
 		string(next.Args), next.ArgsHash, next.Revision,
 		id, string(proposals.Pending), cur.Revision, cur.ArgsHash)
@@ -279,6 +279,8 @@ func (s *Store) EditProposal(ctx context.Context, id, shownHash string, newArgs 
 		return StoredProposal{}, err
 	}
 	cur.Proposal = next
+	// The run's note described the arguments it sent, not the owner's.
+	cur.Summary, cur.Tentative = "", ""
 	return cur, nil
 }
 

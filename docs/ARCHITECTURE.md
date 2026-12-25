@@ -174,6 +174,18 @@ Each runner entry may carry `secretsFile`, `allowedDomains` and `allowRead` (D-1
 - **Claude Code runner.** `claude-agent-acp` runs the `claude` CLI. Its file holds `ANTHROPIC_AUTH_TOKEN` (the secret), and the non-secret `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` and `CLAUDE_CODE_EXECUTABLE`. Under srt it may reach only `model-gateway.example.com`.
 - **Bob next to it.** Bob's key and hosts stay in Bob's entry. A runner does not see another runner's secrets file or hosts.
 
+### 2.10 Bottom tab bar (phase 16, not built)
+
+Plan: `docs/design/area-tab-bar-plan.md`, D-156. App only.
+
+```
+tap a tab ─▶ save navigationPath for the old tab ─▶ restore the new tab's path (Productivity: Today)
+serverSessionId changes ─▶ tab = productivity if the session's project is the workspace, else code
+                         ─▶ update that tab's path only
+```
+
+A tab switch sends nothing to the agent and answers no approval. Reopening a session uses the normal open path (subscribe, D-039).
+
 ### 2.11 Productivity area (phases 10 to 15, in part)
 
 - **Workspace and proxy.** A workspace session runs `omp` under `srt` and gets one MCP server, the gateway proxy, with a per-session token on loopback. The proxy applies each tool's rule. Upstream URLs and secrets stay in the gateway (D-139, D-140).
@@ -185,6 +197,24 @@ Each runner entry may carry `secretsFile`, `allowedDomains` and `allowRead` (D-1
 - **App.** When the gateway cannot be reached, the app shows its protected copy with its age and offers no approval. New tasks wait in a queue. After a cold launch with no connection the area is not shown (open).
 
 Trust: results from upstream tools and notes written by a model are untrusted text. The app shows a note as plain text, marked as the assistant's.
+
+### 2.12 Files, one MCP list, builder and harness proof (phases 22 to 27)
+
+Contract: `docs/design/goals-build-plan.md`. Decisions D-163 to D-169.
+
+```
+Phone ─files/list, files/read, artifacts/list─▶ Gateway: path rules of D-063, no secret content ─▶ chunks on the same socket
+Phone ─mcp/servers/put (signed)─▶ device key check ─▶ mcp-servers.json, mcp-secrets.json ─▶ tool catalogue, new tools unreviewed
+Coding session on host or srt ─▶ one server "gw" ─▶ proxy ─▶ rule: Off hidden · Runs passes · Asks or unreviewed held for the owner
+Agents project ─▶ any runner writes <slug>/ ─▶ builder/check (hash) ─▶ builder/import (same hash) ─▶ new routine version, off
+                                                     tools: device signature ─▶ read-only copy under <stateDir>/agent-tools/<hash>
+```
+
+- **Files.** The bytes go to the app and are never served as a page, so any file type can be read. A file that changes between chunks is refused, not mixed.
+- **Which runners use the proxy.** Kind `host`, and `srt` with `allowLocalBinding`. Containers cannot reach the gateway's loopback, so they still get the entry itself, with its secrets. If the proxy is configured but not running, a session gets no gateway server.
+- **Agent tools.** The code is hashed again before each start and runs under `srt` with an empty HOME. A changed file does not start.
+- **Isolation.** Each runner can have its own kind. Runners in one project still share its folder and HOME, so the weakest one sets the level for the project.
+- **Harness proof.** A workspace harness other than omp starts only while a probe record in which every cell passed matches the installed binary.
 
 ## 3. Trust boundaries
 

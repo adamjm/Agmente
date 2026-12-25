@@ -186,7 +186,8 @@ struct TodayRowsLabelTests {
                                     summary: "She needs a call time by noon", toolName: "send_message",
                                     verb: .sendReply, arguments: [], argsHash: "h", whatRuns: "",
                                     expires: base)
-        #expect(TodayRows.approvalLabel(proposal) == "Needs approval, email, Reply to Priya Nair, She needs a call time by noon")
+        // The arguments are read out first; the note is labelled as the assistant's and never stands in for them.
+        #expect(TodayRows.approvalLabel(proposal) == "Needs approval, email, Reply to Priya Nair, Arguments are not loaded. Open it to see them., Assistant's note: She needs a call time by noon")
         #expect(TodayRows.approvalGlyph(kind: "email") == "envelope")
     }
 
@@ -194,7 +195,7 @@ struct TodayRowsLabelTests {
         let proposal = ProdProposal(id: "p9", kind: "calendar", title: "Move Design sync", summary: "",
                                     toolName: "update_event", verb: .moveEvent, arguments: [], argsHash: "h",
                                     whatRuns: "", expires: base)
-        #expect(TodayRows.approvalLabel(proposal) == "Needs approval, calendar, Move Design sync")
+        #expect(TodayRows.approvalLabel(proposal) == "Needs approval, calendar, Move Design sync, Arguments are not loaded. Open it to see them.")
     }
 
     @Test func approvalsHeadingCarriesTheCount() {
@@ -266,6 +267,8 @@ struct TodayRowsLabelTests {
         let row = TodayApprovalRow(proposal)
         #expect(row.id == "p3")
         #expect(row.glyph == "checkmark.circle")
-        #expect(row.accessibilityLabel == "Needs approval, task, Add 2 follow-up tasks, From notes")
+        #expect(row.accessibilityLabel == "Needs approval, task, Add 2 follow-up tasks, Arguments are not loaded. Open it to see them., Assistant's note: From notes")
+        #expect(row.preview == "Arguments are not loaded. Open it to see them.")
+        #expect(row.summary == "From notes")
     }
 }

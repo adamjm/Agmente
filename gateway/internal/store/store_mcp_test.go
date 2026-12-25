@@ -66,6 +66,13 @@ func TestSchemaV8AddsSessionMCPToAVersion7Database(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropItems(t, s.db)
+	if _, err := s.db.Exec(`DROP TABLE device_key_nonces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE device_keys`); err != nil {
+		t.Fatal(err)
+	}
+	dropOwnerOff(t, s.db)
 	if _, err := s.db.Exec(`PRAGMA user_version = 7`); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +88,7 @@ func TestSchemaV8AddsSessionMCPToAVersion7Database(t *testing.T) {
 		t.Fatalf("the table is missing after the migration: %v", err)
 	}
 	var version int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 17 {
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 24 {
 		t.Fatalf("version = %d, %v", version, err)
 	}
 }

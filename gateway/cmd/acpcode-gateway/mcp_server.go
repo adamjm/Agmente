@@ -7,23 +7,20 @@ package main
 // change needs no restart.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/config"
 	"acpcode/gateway/internal/mapping"
 	"acpcode/gateway/internal/mcpservers"
+	"acpcode/gateway/internal/server"
 	"acpcode/gateway/internal/store"
 	"acpcode/gateway/internal/upstream"
 )
@@ -61,31 +58,34 @@ func mcpServerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		return printJSON(stdout, stderr, map[string]any{"servers": list})
 	case rest[0] == "put" && len(rest) == 1:
-		in, err := readEntry(stdin)
+		data, err := io.ReadAll(io.LimitReader(stdin, mcpservers.MaxEntryBytes+1))
+		if err != nil {
+			fmt.Fprintln(stderr, "cannot read the entry on stdin")
+			return 1
+		}
+		sub, err := mcpservers.ParseSubmitted(data)
 		if err != nil {
 			fmt.Fprintln(stderr, "the entry on stdin is not one JSON object, repeats a key, or has a field the list does not have")
 			return 1
 		}
-		// A change to what runs (transport, URL, command, arguments, sandbox, domains) forgets the
-		// server's tool rules before the list changes, so a changed server starts all Off (FR-55).
-		// Forgetting first is the safe order: if the list write then fails, the rules are only stricter.
-		if in.ID != "" {
-			if old, _, err := lib.Resolve([]string{in.ID}); err == nil && len(old) == 1 && runChanged(old[0], in) {
-				if !forgetRules(cfg, in.ID, stderr) {
-					return 1
-				}
-				// A server leaving the sandbox must not load files it wrote while inside it.
-				if old[0].Entry.SandboxMode() == "srt" && in.Sandbox == "none" {
-					if err := os.RemoveAll(filepath.Join(cfg.StateDir, "mcp-home", in.ID)); err != nil {
-						fmt.Fprintln(stderr, "cannot empty the server's home folder")
-						return 1
-					}
-				}
-			}
-		}
-		entry, err := lib.Put(in)
+		// The host command and the signed socket method share one lock and one plan (D-163). A change to
+		// what runs forgets the server's rules first (FR-55), in the same locked step.
+		txn, unlock, err := lib.Begin()
 		if err != nil {
 			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		entry, err := server.ApplyMCPPut(txn, sub, func(id string) error {
+			if !forgetRules(cfg, id, stderr) {
+				return errForgetRules
+			}
+			return nil
+		}, cfg.StateDir)
+		unlock()
+		if err != nil {
+			if !errors.Is(err, errForgetRules) {
+				fmt.Fprintln(stderr, err.Error())
+			}
 			return 1
 		}
 		logger.Log("mcp_server_put", audit.Fields{Reason: "id=" + entry.ID})
@@ -96,17 +96,24 @@ func mcpServerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			fmt.Fprint(stderr, mcpServerUsage)
 			return 2
 		}
-		if entries, err := lib.Entries(); err == nil && slices.ContainsFunc(entries, func(e mcpservers.Entry) bool { return e.ID == id }) {
-			if !forgetRules(cfg, id, stderr) {
-				return 1
-			}
+		txn, unlock, err := lib.Begin()
+		if err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		_, known := txn.Full(id)
+		if known && !forgetRules(cfg, id, stderr) {
+			unlock()
+			return 1
 		}
 		// The server's productivity mapping goes with it, even when the list no longer holds it (D-145).
 		if err := mapping.Delete(mapping.Dir(cfg.StateDir), id); err != nil {
+			unlock()
 			fmt.Fprintln(stderr, "cannot delete the server's mapping")
 			return 1
 		}
-		found, err := lib.Delete(id)
+		found, err := txn.Delete(id)
+		unlock()
 		if err != nil {
 			fmt.Fprintln(stderr, err.Error())
 			return 1
@@ -132,72 +139,8 @@ func mcpServerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	return 2
 }
 
-// readEntry reads one entry. encoding/json matches keys without case and lets a later one win, so
-// a repeated key ("sandbox" and "Sandbox") or a second value is refused: what was written is what
-// is stored.
-func readEntry(stdin io.Reader) (mcpservers.Input, error) {
-	var in mcpservers.Input
-	data, err := io.ReadAll(io.LimitReader(stdin, maxEntryBytes+1))
-	if err != nil || len(data) > maxEntryBytes || !json.Valid(data) {
-		return in, errors.New("not one JSON value")
-	}
-	if err := uniqueKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
-		return in, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	err = dec.Decode(&in)
-	return in, err
-}
-
-// uniqueKeys walks one valid JSON value and refuses an object with two keys that differ at most by
-// case.
-func uniqueKeys(dec *json.Decoder) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	open, ok := tok.(json.Delim)
-	if !ok {
-		return nil
-	}
-	var seen []string
-	for dec.More() {
-		if open == '{' {
-			key, err := dec.Token()
-			if err != nil {
-				return err
-			}
-			name, _ := key.(string)
-			if slices.ContainsFunc(seen, func(s string) bool { return strings.EqualFold(s, name) }) {
-				return errors.New("a key is repeated")
-			}
-			seen = append(seen, name)
-		}
-		if err := uniqueKeys(dec); err != nil {
-			return err
-		}
-	}
-	_, err = dec.Token()
-	return err
-}
-
-// runChanged is true when the new entry would run something else than the stored one: a different
-// transport, URL, command, sandbox, allowed domains, arguments or environment (NODE_OPTIONS or a
-// server address can change what runs). Headers and
-// the display fields do not change what runs, so they keep the rules.
-func runChanged(old mcpservers.Full, in mcpservers.Input) bool {
-	if old.Entry.Transport != in.Transport || old.Entry.URL != in.URL || old.Entry.Command != in.Command {
-		return true
-	}
-	if old.Entry.SandboxMode() != (mcpservers.Entry{Sandbox: in.Sandbox}).SandboxMode() {
-		return true
-	}
-	if !slices.Equal(old.Entry.AllowedDomains, in.AllowedDomains) {
-		return true
-	}
-	return !slices.Equal(old.Secrets.Args, in.Args) || !slices.Equal(old.Secrets.Env, in.Env)
-}
+// errForgetRules is a failure to forget a server's tool rules; forgetRules has said why on stderr.
+var errForgetRules = errors.New("cannot forget the server's tool rules")
 
 // openStore opens the gateway's database in the state folder.
 func openStore(cfg *config.Config) (*store.Store, error) {
@@ -226,7 +169,8 @@ func upstreamOptions(cfg *config.Config) upstream.Options {
 	if cfg.Productivity != nil {
 		deny = append(deny, cfg.Productivity.Workspace)
 	}
-	return upstream.Options{StateDir: cfg.StateDir, Srt: cfg.Runner.SRT, AllowRead: cfg.Runner.AllowRead, DenyRoots: deny}
+	sb := cfg.SandboxRunner()
+	return upstream.Options{StateDir: cfg.StateDir, Srt: sb.SRT, AllowRead: sb.AllowRead, DenyRoots: deny}
 }
 
 // syncServers connects to each server (or the one named), lists its tools and records them in the
@@ -262,22 +206,9 @@ func syncServers(cfg *config.Config, lib *mcpservers.Library, only string, stdou
 			code = 1
 			continue
 		}
-		c, err := upstream.Connect(full[0].Entry, full[0].Secrets, upstreamOptions(cfg))
-		if err != nil {
-			fmt.Fprintf(stderr, "%s: %s\n", e.Name, err.Error())
-			code = 1
-			continue
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		tools, err := c.ListTools(ctx)
+		inputs, listed, err := server.ListCatalogue(ctx, upstreamOptions(cfg), full[0]) // the same listing the socket uses
 		cancel()
-		_ = c.Close()
-		if err != nil {
-			fmt.Fprintf(stderr, "%s: %s\n", e.Name, err.Error())
-			code = 1
-			continue
-		}
-		inputs, err := upstream.ToolInputs(tools)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %s\n", e.Name, err.Error())
 			code = 1
@@ -293,11 +224,11 @@ func syncServers(cfg *config.Config, lib *mcpservers.Library, only string, stdou
 		if e.Transport == "stdio" {
 			where = "sandbox " + e.SandboxMode()
 		}
-		fmt.Fprintf(stdout, "%q (%s): %d tools listed, %d new (Off until reviewed)\n", e.Name, where, len(tools), added)
+		fmt.Fprintf(stdout, "%q (%s): %d tools listed, %d new (Off until reviewed)\n", e.Name, where, listed, added)
 		for _, t := range inputs {
 			fmt.Fprintf(stdout, "  tool %q\n", t.Name)
 		}
-		logger.Log("mcp_server_synced", audit.Fields{Reason: fmt.Sprintf("id=%s tools=%d new=%d", e.ID, len(tools), added)})
+		logger.Log("mcp_server_synced", audit.Fields{Reason: fmt.Sprintf("id=%s tools=%d new=%d", e.ID, listed, added)})
 	}
 	return code
 }

@@ -10,6 +10,8 @@ struct GatewayNewSessionChoice: Equatable {
     var worktree: Bool
     /// The session's auto-approve (D-128): nil is "Use project setting" (inherit), true is On, false is Off.
     var autoApprove: Bool? = nil
+    /// The model and mode picked in the sheet (goals plan 23.3). Sent after `session/new`, never in the request.
+    var controls: RunnerControlChoice? = nil
 
     /// What a session without a runner choice sends: the project's runner, no worktree, the project's setting.
     static let projectDefault = GatewayNewSessionChoice(runner: nil, worktree: false, autoApprove: nil)

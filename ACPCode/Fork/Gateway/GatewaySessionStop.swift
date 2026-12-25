@@ -34,7 +34,7 @@ enum GatewayStopRules {
         sessions
             .filter { $0.projectId == projectId && $0.sessionId != sessionId && canStopTurn($0.status) }
             .sorted { $0.sessionId < $1.sessionId }
-            .map { GatewayStopCandidate(sessionId: $0.sessionId, title: $0.title ?? "New Chat", status: $0.status) }
+            .map { GatewayStopCandidate(sessionId: $0.sessionId, title: $0.title ?? SessionTitle.untitled, status: $0.status) }
     }
 
     /// The decision for an agent stop after the person confirmed. `shown` is the list they confirmed, and `now` is

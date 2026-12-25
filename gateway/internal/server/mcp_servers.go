@@ -34,11 +34,15 @@ func (s *Server) serveMCPServers(ctx context.Context, who audit.Who, method stri
 			return nil, &rpcError{Code: rpcInternal, Message: "cannot read the MCP server list"}, true
 		}
 		return map[string]any{"servers": list}, nil, true
-	case "_acpcode/mcp/servers/put", "_acpcode/mcp/servers/delete":
-		// The list is the Mac admin's: it is changed with `acpcode-gateway mcp-server` on the host,
-		// never through a socket (D-107). Every socket client is refused, the phone included.
-		s.audit.Log("mcp_refused", with(who, audit.Fields{Method: method, Reason: "admin_only"}))
-		return nil, &rpcError{Code: rpcRefused, Message: "the MCP server list is changed on the gateway host", Data: map[string]any{"reason": "admin_only"}}, true
+	case "_acpcode/mcp/servers/put":
+		result, rerr := s.mcpAdminPut(ctx, who, params) // signed (D-163)
+		return result, rerr, true
+	case "_acpcode/mcp/servers/delete":
+		result, rerr := s.mcpAdminDelete(ctx, who, params) // signed (D-163)
+		return result, rerr, true
+	case "_acpcode/mcp/servers/test":
+		result, rerr := s.mcpServerTest(ctx, who, params)
+		return result, rerr, true
 	case "_acpcode/mcp/servers/setEnabled":
 		result, rerr := s.setSessionMCP(ctx, who, params)
 		return result, rerr, true
@@ -260,9 +264,20 @@ func (s *Server) mcpForRequest(a *projectAgent, method, sid string, params *json
 		}
 		return s.workspaceMCPForRequest(a, method, sid, params) // the proxy is the only server (FR-53)
 	}
+	if s.codeProxyMissing(a) {
+		if method == "session/new" {
+			dropEnabledIDs(params)
+		}
+		s.audit.Log("mcp_refused", a.fields(audit.Fields{Method: method, Reason: "proxy_unavailable"}))
+		params.Set("mcpServers", s.mergeMCP(a, mcpKept(params), nil))
+		return nil, false
+	}
 	if method != "session/new" {
 		params.Set("mcpServers", s.loadMCPLocked(a, sid, mcpKept(params)))
 		return nil, false
+	}
+	if s.codeProxyOn(a) && len(s.codeServers(s.codeSessionIDs(a, params))) > 0 {
+		return s.codeSessionNew(a, params) // the proxy, not the entries (D-168)
 	}
 	given, ok := enabledIDsValue(params)
 	var want []string
@@ -286,6 +301,13 @@ func (s *Server) loadMCPLocked(a *projectAgent, sid string, own *jsonv.Value) *j
 			return emptyList()
 		}
 		return s.workspaceLoadList(a, sid)
+	}
+	if s.codeProxyMissing(a) {
+		s.audit.Log("mcp_refused", a.fields(audit.Fields{Method: "session/load", Reason: "proxy_unavailable"}))
+		return s.mergeMCP(a, own, nil)
+	}
+	if s.codeProxyOn(a) {
+		return s.codeLoadList(a, sid, own) // the proxy, not the entries (D-168)
 	}
 	ids, err := s.store.SessionMCP(context.Background(), sid)
 	if err != nil {

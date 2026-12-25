@@ -73,8 +73,7 @@ final class DrawerExplorationUITests: XCTestCase {
         if emptyAdd.waitForExistence(timeout: 3) {
             emptyAdd.tap()
         } else {
-            openConnectionMenu(named: nameA)
-            app.buttons["addACPServerMenuAction"].tap()
+            openAddServerFromSettings()
         }
         let addedA = addServer(name: nameA, host: hostA, token: tokens.a, flow: "F2")
         record("F2", addedA, "gateway A saved and connected (home or drawer control visible)")
@@ -160,9 +159,9 @@ final class DrawerExplorationUITests: XCTestCase {
         record("F4", elements(prefix: "gatewaySession.").count == rowsAfterProjectSession + 1, "drawer lists the drawer-created session once")
 
         // F5: second connection B. Create a session there, then go back to A and look at the all-sessions list.
-        openConnectionMenu(named: nameA)
-        app.buttons["addACPServerMenuAction"].tap()
+        openAddServerFromSettings()
         let addedB = addServer(name: nameB, host: hostB, token: tokens.b, flow: "F5")
+        closeSettings()
         record("F5", addedB, "gateway B saved and connected")
         shot("15_gateway_b_connected")
         openDrawer()
@@ -174,9 +173,7 @@ final class DrawerExplorationUITests: XCTestCase {
         sendPrompt(promptGamma, flow: "F5", shotName: "16_session_answered_on_b")
         returnHome()
 
-        openConnectionMenu(named: nameB)
-        let switchToA = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", nameA)).firstMatch
-        if switchToA.waitForExistence(timeout: 5) { switchToA.tap() } else { note("F5", "FAIL no menu item for gateway A") }
+        useConnection(host: hostA)
         _ = waitForAny([element("sidebarProjectsRow"), app.buttons["drawerMenuButton"]], timeout: 45)
         pause(1)
         openDrawer()
@@ -254,6 +251,9 @@ final class DrawerExplorationUITests: XCTestCase {
         }
         replaceText(in: nameField, with: name)
 
+        // The protocol, local-only and agent type controls are under Advanced (PLAN 27.1).
+        let advancedGroup = app.buttons["Advanced"]
+        if advancedGroup.waitForExistence(timeout: 3), !app.switches["LocalOnlyToggle"].exists { advancedGroup.tap() }
         let localOnly = app.switches["LocalOnlyToggle"]
         if localOnly.waitForExistence(timeout: 3), (localOnly.value as? String) != "1" {
             localOnly.tap()
@@ -390,15 +390,37 @@ final class DrawerExplorationUITests: XCTestCase {
     }
 
     /// Opens the principal connection menu (the navigation title button that shows `currentName`).
-    private func openConnectionMenu(named currentName: String) {
-        let byNav = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS %@", currentName)).firstMatch
-        if byNav.waitForExistence(timeout: 4) {
-            byNav.tap()
-        } else {
-            let anywhere = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", currentName)).firstMatch
-            if anywhere.waitForExistence(timeout: 3) { anywhere.tap() } else { note("MENU", "FAIL no connection menu for \(currentName)") }
-        }
-        pause(0.6)
+    /// Opens Settings from the drawer: adding and switching connections is there (D-113).
+    private func openSettings() {
+        openDrawer()
+        let row = app.buttons["Settings and connections"].firstMatch
+        if row.waitForExistence(timeout: 5) { row.tap() } else { note("MENU", "FAIL no Settings row in the drawer") }
+        record("MENU", app.buttons["settingsCloseButton"].waitForExistence(timeout: 10), "Settings opens from the drawer")
+    }
+
+    private func openAddServerFromSettings() {
+        openSettings()
+        app.buttons["settingsAddConnection"].firstMatch.tap()
+    }
+
+    private func closeSettings() {
+        let close = app.buttons["settingsCloseButton"]
+        if close.waitForExistence(timeout: 5) { close.tap() }
+        pause(0.8)
+    }
+
+    /// Selects the connection with this address in Settings, then closes Settings.
+    private func useConnection(host: String) {
+        openSettings()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'settingsConnection.' AND label CONTAINS %@", host)).firstMatch
+        record("MENU", row.waitForExistence(timeout: 8), "Settings lists the connection at \(host)")
+        row.tap()
+        let use = app.buttons["settingsUseConnection"]
+        record("MENU", use.waitForExistence(timeout: 8), "the connection offers Use")
+        use.tap()
+        pause(1)
+        if !app.buttons["settingsCloseButton"].exists { app.navigationBars.buttons.element(boundBy: 0).tap() }
+        closeSettings()
     }
 
     private func scrollToBottom() {

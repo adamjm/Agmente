@@ -2424,3 +2424,63 @@ Built by haiku agents, reviewed by sonnet agents. The docs were written by the c
 - Built: `gateway_note` and its notes in the app; the changed notification and screen reload; server health; Later paging (the app does not page); offline cache and queue on Today, Upcoming and Tasks; productivity push taps.
 - Not built: `productivity/source` and `plan`, `doneAt`, messages, notes on proposals, a `today` push.
 - Not verified: any screen by eye, a device, a real MCP server or real omp run with `gateway_note`. A cold launch with the gateway unreachable shows no productivity area.
+
+## 2026-12-24 Sandbox limits probe (agent builder, task 17.1, partial)
+
+Command: `SRT_BIN=... OMP_BIN=... BUN_DIR=... node gateway/scripts/probe-sandbox-limits.mjs`. macOS 27.3, srt 0.0.83, omp 19.8.11. Scripted model and fake MCP server. Only omp was run. Built by a haiku agent, re-run and corrected by a sonnet agent.
+
+| What | Result |
+| --- | --- |
+| srt `allowedDomains: localhost:PORT`, no local binding | Other ports blocked (HTTP, CONNECT, SOCKS, direct). `::1`, UDP, Unix sockets, any listen refused |
+| omp turn with that setting and `NO_PROXY` emptied | PASS. With srt's default `NO_PROXY` the prompt timed out |
+| srt `allowLocalBinding` (what the Mac runner uses) | Every loopback port and a `0.0.0.0` listen open |
+| Exec limit with the srt CLI | FAIL, srt has none. It works only by rewriting srt's generated profile |
+| A second `sandbox-exec` around or inside srt | `Operation not permitted` |
+| The allowed bun under an exec limit | Cannot start other programs; still runs any JavaScript and FFI |
+| Apple events to Mail only; launchd prompt | Not run, need the owner at the Mac |
+| Bob, Claude Code, remote IMAP, the Mac's LAN address, Keychain | Not tested |
+
+PLAN 17.1 stays open and says to stop and report: 17.2 onward is not built.
+
+## 2026-12-24 Bottom tab bar (PLAN 16.1 to 16.5, T-84, T-85)
+
+`xcodebuild -project ACPCode.xcodeproj -scheme ACPCode -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled NO -only-testing:ACPCodeTests test`: 1112 XCTest (1 skipped, 0 failures) and 381 Swift Testing, pass. Five mutations of the tab model each failed a test. The `ContentView` wiring has no unit test.
+
+T-85 on iPhone 17 Pro (test gateway) and iPad Air 13-inch (sample data): draft kept across a tab switch, bar hidden with the keyboard, stored tab restored after relaunch, a cold-launch workspace link selects Productivity, tabs at the foot of the iPad column. Not checked: VoiceOver, waiting-count badges, a live reconnect, plain ACP or Codex servers on screen, macOS, a device. T-85 is partial.
+
+## 2026-12-25 Open items, parts of the agent builder, final review
+
+Built by Haiku agents, reviewed by Sonnet agents, then one Opus review of everything since 6e0ef8c.
+
+- `scripts/check.sh`: exit 0, "All checks passed."
+- `npm test --prefix gateway`: 467 of 467. `go test ./... -race -count=1`: pass. `gofmt -l` lists only `internal/server/session_list_test.go`, unchanged.
+- `swift test` in `ACPClient`: 465 XCTest and 10 Swift Testing, 0 failures.
+- `xcodebuild ... -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:ACPCodeTests -parallel-testing-enabled NO test`: 1172 XCTest (1 skipped, 0 failures) and 398 Swift Testing, 0 failures.
+- Migration: copies of schema 14 to 17 databases opened at schema 21 with row counts kept and integrity checks clean.
+- Seen once or twice under load, not since: `TestTenThousandEventsWriteAndReplay` over its 1 s limit under `-race` (NFR-6 is measured without it).
+- 17.1 (part): the probe table above. Not run: Bob, Claude Code, Apple events, launchd.
+- Not verified: a device, real MCP servers, real Bob or Claude on the planning flow, the screens changed in this entry.
+
+## 2026-12-25: goals build, phases 22 to 27
+
+Final checks, on the finished code:
+
+| Check | Result |
+| --- | --- |
+| `gofmt`, `go vet`, `go test ./...` with `ACPCODE_TEST_SRT` (real `srt` 0.0.83) | pass, all packages |
+| Wire suite, two halves side by side | 539 of 539 |
+| `swift test --package-path ACPClient` | 519 of 519 |
+| `ACPCodeTests`, iPhone 17 Pro simulator | 1,353 XCTest (1 skipped: file protection, needs a device) and 445 Swift Testing, 0 failures |
+| `scripts/check.sh` in an identical copy (here it would replace the binary the live gateway starts from) | exit 0, 539 of 539 wire tests |
+| UI tests | `AddServerConnectUITests`, `SettingsExplorationUITests` (8) and `DrawerExplorationUITests` pass against demo gateways |
+
+- T-112 to T-132: pass by the Go, wire and app tests above, with these limits. T-131 used a stand-in for Claude Code, not the real one. T-132 did not scan a code with a camera.
+- T-133: simulator pass on iPhone 17 Pro, light and dark, default and largest text, on a demo gateway with a fake agent. Walked: first run, add server, projects, files and previews, new session, an approval, created files, builder start to import, rehearsal, schedule, device enrolment, a signed MCP server, its test and tool rules. It found about 20 defects, all fixed but the one under "Known and left". The worst: a session started from the builder opened out of sight, and a refused Face ID on import said nothing. Not looked at: VoiceOver by ear, iPad with the last fixes. Screenshots are not kept in the repository.
+- UI tests, first run in this build. They found four things. (1) The controls under "Advanced" in Add Server could not be found by a test, and (2) neither could the drawer rows of other connections: an identifier on the group hid theirs. (3) A server that answers without encryption gave a raw system error; it now says what to do. (4) VoiceOver could not read an agent's reply, because the markdown library gives accessibility nothing; each reply and thought now has an element with its words and "Copy message". (2) and (4) were there before this build. Three test steps were out of date and now follow the current screens; no check was removed.
+- Known and left: with an approvals or grouping button present, the drawer's header has no room for the server's name and shows "…". iOS still offers "Save Password?" for a server token.
+- Performance: session index with 500,000 events, p95 212.7 ms before, 1.18 ms after (NFR-25). Snapshot of 10,000 unchanged files: 14.7 s first, 0.27 s second, 0 hashed (NFR-26).
+- Reviews: the first review made two rounds and found 20 defects, 1 critical and several high. The final review found 30 more, 6 high. All fixed (D-170, D-171).
+- Sandbox, live under `srt` 0.0.83: an agent could move a project's `.git` away and put its own in place, so its hooks ran at the owner's next git command. It could also widen its own write access with a made-up worktree link. Both were in the code before this build. Fixed; the tests fail when the fix is removed.
+- A signature made with Apple's Security framework verified in the gateway's Go code.
+- `eventlog.test.mjs` "a permission request is logged as phones see it" failed once in an earlier run and passed in every run since: flaky, cause not proved.
+- Not run: a real iPhone, real Face ID and Secure Enclave, a camera scan, real Claude Code, Bob or omp on this code, real MCP servers, the live gateway.

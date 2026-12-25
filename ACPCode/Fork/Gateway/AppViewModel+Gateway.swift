@@ -29,6 +29,7 @@ extension AppViewModel {
               let server = selectedServerViewModel,
               server.isGatewayServer,
               event.sessionId == sessionId else { return } // another session: opening it subscribes again
+        if server.holdGatewayEvent(sessionId: event.sessionId, seq: event.seq, params: params) { return }
 
         switch server.acceptGatewayEvent(sessionId: event.sessionId, seq: event.seq) {
         case .duplicate:
@@ -40,6 +41,9 @@ extension AppViewModel {
             break
         }
 
+        // Rows built from this event take ids from its seq, so a reload of the same history keeps them (23.5).
+        sessionViewModel?.beginGatewayEvent(seed: "\(event.sessionId)#\(event.seq)")
+        defer { sessionViewModel?.endGatewayEvent() }
         switch event.action {
         case .sessionUpdate(let updateParams):
             handleChatUpdate(updateParams)

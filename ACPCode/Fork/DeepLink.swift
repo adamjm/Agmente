@@ -55,6 +55,14 @@ enum DeepLink: Equatable {
         }
     }
 
+    /// A pairing code (`acpcode-pair:`) is never a link. The app does not register that scheme, and a link
+    /// that reaches it changes nothing: the code is scanned or pasted in the add-server form (PLAN 27.1, D-041).
+    static func isPairingCodeLink(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == PairingCode.scheme
+    }
+
+    static let pairingLinkNotice = "Pairing codes are scanned or pasted in the app. This link did nothing."
+
     static func isValidSessionId(_ id: String) -> Bool {
         !id.isEmpty
             && id.count <= maxSessionIdLength
@@ -63,13 +71,13 @@ enum DeepLink: Equatable {
     }
 
     /// The page a productivity push opens (D-149, `push.BuildRun`). The gateway sends `event` only, with
-    /// `actions_waiting` for proposals that need the owner (Approvals) and `run_failed` for a routine
-    /// that did not run (Routines). Any other event, or a missing or non-text one, is not a productivity push.
+    /// `actions_waiting` for proposals that need the owner (Approvals), and `run_failed` or `run_missed` for a
+    /// routine that did not run (Routines). Any other event, or a missing or non-text one, is not a productivity push.
     static func fromProductivityPush(userInfo: [AnyHashable: Any]) -> DeepLink? {
         guard let event = userInfo["event"] as? String else { return nil }
         switch event {
         case "actions_waiting": return .productivity(.approvals)
-        case "run_failed": return .productivity(.routines)
+        case "run_failed", "run_missed": return .productivity(.routines)
         default: return nil
         }
     }

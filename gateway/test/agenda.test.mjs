@@ -104,7 +104,7 @@ async function register(gw, mcp, name, rules) {
   const listing = await admin(gw, ['tool-rule', 'list', id]);
   const reviewed = (tool) => listing.split('\n').find((l) => l.includes(`"${tool}"`)).match(/schema=(\S+)/)[1];
   for (const [tool, [rule, cls]] of Object.entries(rules)) {
-    await admin(gw, ['tool-rule', 'set', id, tool, '--rule', rule, '--class', cls, '--reviewed', reviewed(tool)]);
+    await admin(gw, ['tool-rule', 'set', id, tool, '--rule', rule, '--class', cls, ...(rule === 'off' ? [] : ['--reversible', 'yes']), '--reviewed', reviewed(tool)]);
   }
   return id;
 }
@@ -243,6 +243,23 @@ test('act: one upstream call per clientId; a rule that is off is refused with no
 
   const unknown = await rpc(ws, '_acpcode/productivity/act', { action: 'task_done', serverId: id, itemId: 'nope', clientId: '8b3e4d5c-6f70-4b82-9ca3-b4c5d6e7f809' });
   assert.equal(unknown.error?.code, -32602, JSON.stringify(unknown));
+  ws.close();
+}));
+
+test('act: a tool the owner has not marked reversible is not called by a tap (FR-83)', withGateway(async ({ gw, mcp }) => {
+  const id = await register(gw, mcp, 'calendar', {
+    list_events: ['runs', 'read'], list_tasks: ['runs', 'read'], create_task: ['asks', 'change'], complete_task: ['asks', 'change'],
+  });
+  await admin(gw, ['mcp-server', 'mapping', 'put', id], JSON.stringify(MAPPING));
+  const listing = await admin(gw, ['tool-rule', 'list', id]);
+  const hash = listing.split('\n').find((l) => l.includes('"complete_task"')).match(/schema=(\S+)/)[1];
+  await admin(gw, ['tool-rule', 'set', id, 'complete_task', '--rule', 'asks', '--reversible', 'no', '--reviewed', hash]);
+  const { ws } = await connect(gw.url, auth());
+  const tasks = await rpc(ws, '_acpcode/productivity/tasks', {});
+  assert.equal(tasks.result.sections.find((s) => s.id === 'today').tasks[0].canComplete, false, JSON.stringify(tasks));
+  const res = await rpc(ws, '_acpcode/productivity/act', { action: 'task_done', serverId: id, itemId: 't1', clientId: '9c4f5e6d-7081-4c93-8db4-c5d6e7f80910' });
+  assert.equal(res.error?.data?.reason, 'irreversible', JSON.stringify(res));
+  assert.equal((await mcp.calls()).includes('complete_task'), false);
   ws.close();
 }));
 

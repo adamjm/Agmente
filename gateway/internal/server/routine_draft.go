@@ -547,8 +547,12 @@ func (s *Server) draftCall(d *draftState, args json.RawMessage) (string, error) 
 		s.audit.Log("draft_call", with(d.who, audit.Fields{Reason: "too_large"}))
 		return "", errors.New("the instructions are too large: nothing was saved")
 	}
-	routineMu.Lock()
-	defer routineMu.Unlock()
+	unlock, lerr := s.lockRoutines()
+	if lerr != nil {
+		s.audit.Log("draft_call", with(d.who, audit.Fields{Reason: "save_failed"}))
+		return "", errors.New(lerr.Message)
+	}
+	defer unlock()
 	r := store.Routine{
 		Name: parsed.Name, Schedule: scheduleJSON(parsed.Schedule), Timezone: s.cfg.Productivity.Timezone,
 		Limits: limitsJSON(routines.DefaultLimits()), ServerIDs: draftRoutineServers(parsed, d.chosenNames, d.chosenIDs),

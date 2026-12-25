@@ -517,7 +517,7 @@ func (s *Server) cancelAgentPermissions(a *projectAgent) []string {
 // A failure is reported, and the next start removes it again.
 func (a *projectAgent) removeAfterStop(ctx context.Context) *rpcError {
 	p := a.project()
-	rm, ok := a.s.runner.(containerRemover)
+	rm, ok := a.s.runnerFor(p.Runner).(containerRemover)
 	if !ok {
 		return nil
 	}
@@ -567,7 +567,7 @@ func (a *projectAgent) reapIfNeeded(p store.Project) {
 	if !do {
 		return
 	}
-	rm, ok := a.s.runner.(containerRemover)
+	rm, ok := a.s.runnerFor(p.Runner).(containerRemover)
 	if !ok {
 		a.setReapDone()
 		return

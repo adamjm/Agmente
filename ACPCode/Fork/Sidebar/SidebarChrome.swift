@@ -40,24 +40,33 @@ struct SidebarNewSessionRow: View {
     let onCustomDirectory: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            SidebarNavRow(title: "New session", systemImage: "plus", identifier: "newSessionButton",
-                          action: onNewSession)
-            Menu {
-                Button(action: onCustomDirectory) {
-                    Label("Custom Working Directory…", systemImage: "folder")
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                SidebarNavRow(title: "New session", systemImage: "plus", identifier: "newSessionButton",
+                              action: onNewSession)
+                Menu {
+                    Button(action: onCustomDirectory) {
+                        Label("Custom Working Directory…", systemImage: "folder")
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ForkColor.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ForkColor.textSecondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                .accessibilityLabel("New session options")
+                .accessibilityIdentifier("newSessionMenuButton")
             }
-            .accessibilityLabel("New session options")
-            .accessibilityIdentifier("newSessionMenuButton")
+            .disabled(!isConnected)
+            .opacity(isConnected ? 1 : 0.5)
+            if let reason = NewSessionHint.disabledReason(isConnected: isConnected) {
+                Text(reason)
+                    .font(.footnote)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .padding(.horizontal, 16)
+                    .accessibilityIdentifier("newSessionDisabledReason")
+            }
         }
-        .disabled(!isConnected)
-        .opacity(isConnected ? 1 : 0.5)
     }
 }

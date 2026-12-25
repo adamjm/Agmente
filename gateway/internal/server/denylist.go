@@ -138,7 +138,7 @@ func isSecretFor(extra []string, p string) bool {
 		pat = strings.ToLower(pat)
 		if !strings.Contains(pat, "/") {
 			for _, part := range parts {
-				if ok, _ := path.Match(pat, strings.ToLower(part)); ok {
+				if ok, _ := path.Match(pat, foldName(part)); ok {
 					return true
 				}
 			}
@@ -146,7 +146,7 @@ func isSecretFor(extra []string, p string) bool {
 		}
 		n := strings.Count(pat, "/") + 1 // the pattern covers a leading part of this many components
 		if len(parts) >= n {
-			if ok, _ := path.Match(pat, strings.ToLower(strings.Join(parts[:n], "/"))); ok {
+			if ok, _ := path.Match(pat, foldName(strings.Join(parts[:n], "/"))); ok {
 				return true
 			}
 		}

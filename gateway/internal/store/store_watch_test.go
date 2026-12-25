@@ -23,7 +23,8 @@ func TestProjectWatchSkipRoundTripAndSchema4Migration(t *testing.T) {
 	}
 	// Rebuild the schema 4 shape: no watch_skip column.
 	dropV11Columns(t, s.db)
-	for _, q := range []string{`DROP TABLE session_mcp`, `DROP TABLE git_credentials`, `DROP TABLE session_usage`, `ALTER TABLE projects DROP COLUMN watch_skip`, `ALTER TABLE projects DROP COLUMN auto_approve`, `ALTER TABLE projects DROP COLUMN runner`, `PRAGMA user_version = 4`} {
+	dropOwnerOff(t, s.db)
+	for _, q := range []string{`DROP TABLE device_key_nonces`, `DROP TABLE device_keys`, `DROP TABLE session_mcp`, `DROP TABLE git_credentials`, `DROP TABLE session_usage`, `ALTER TABLE projects DROP COLUMN watch_skip`, `ALTER TABLE projects DROP COLUMN auto_approve`, `ALTER TABLE projects DROP COLUMN runner`, `PRAGMA user_version = 4`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}

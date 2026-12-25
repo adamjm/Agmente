@@ -7,6 +7,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -28,6 +30,13 @@ var schemaV17 = []string{
 	`CREATE INDEX run_notes_run ON run_notes (run_id)`,
 }
 
+// schemaV20 marks a note the agent wrote as "missing" preparation (gateway_note kind "missing"). The
+// flag is "" for an ordinary note. A missing note is stored beside the ordinary ones and kept apart
+// from them when the phone reads notes.
+var schemaV20 = []string{
+	`ALTER TABLE run_notes ADD COLUMN flag TEXT NOT NULL DEFAULT ''`,
+}
+
 // RunNote is one stored note.
 type RunNote struct {
 	ID        int64
@@ -38,7 +47,11 @@ type RunNote struct {
 	ItemID    string
 	Note      string
 	Created   string
+	Flag      string // "" for an ordinary note, "missing" for missing preparation (schema 20)
 }
+
+// FlagMissing is the flag of a note that says preparation is missing for an item.
+const FlagMissing = "missing"
 
 // AddRunNote stores n unless the run already has maxPerRun notes. The count and the insert run in one
 // transaction, so two notes of one run cannot both take the last place. It reports false, and writes
@@ -57,8 +70,8 @@ func (s *Store) AddRunNote(ctx context.Context, n RunNote, maxPerRun int) (bool,
 		return false, nil
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO run_notes (run_id, routine_id, server_id, item_kind, item_id, note, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		n.RunID, n.RoutineID, n.ServerID, n.ItemKind, n.ItemID, n.Note, n.Created); err != nil {
+		`INSERT INTO run_notes (run_id, routine_id, server_id, item_kind, item_id, note, created, flag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.RunID, n.RoutineID, n.ServerID, n.ItemKind, n.ItemID, n.Note, n.Created, n.Flag); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
@@ -69,7 +82,7 @@ func (s *Store) AddRunNote(ctx context.Context, n RunNote, maxPerRun int) (bool,
 // per item.
 func (s *Store) ListRunNotes(ctx context.Context, serverID, kind string) ([]RunNote, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, run_id, routine_id, server_id, item_kind, item_id, note, created FROM run_notes
+		`SELECT id, run_id, routine_id, server_id, item_kind, item_id, note, created, flag FROM run_notes
 		 WHERE item_kind = ? AND (? = '' OR server_id = ?) ORDER BY id`, kind, serverID, serverID)
 	if err != nil {
 		return nil, err
@@ -78,12 +91,27 @@ func (s *Store) ListRunNotes(ctx context.Context, serverID, kind string) ([]RunN
 	var out []RunNote
 	for rows.Next() {
 		var n RunNote
-		if err := rows.Scan(&n.ID, &n.RunID, &n.RoutineID, &n.ServerID, &n.ItemKind, &n.ItemID, &n.Note, &n.Created); err != nil {
+		if err := rows.Scan(&n.ID, &n.RunID, &n.RoutineID, &n.ServerID, &n.ItemKind, &n.ItemID, &n.Note, &n.Created, &n.Flag); err != nil {
 			return nil, err
 		}
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// GetRunNote returns one note by its id, or nil when there is none.
+func (s *Store) GetRunNote(ctx context.Context, id int64) (*RunNote, error) {
+	var n RunNote
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, run_id, routine_id, server_id, item_kind, item_id, note, created, flag FROM run_notes WHERE id = ?`, id).
+		Scan(&n.ID, &n.RunID, &n.RoutineID, &n.ServerID, &n.ItemKind, &n.ItemID, &n.Note, &n.Created, &n.Flag)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
 }
 
 // DeleteRunNotesOfRunsEndedBefore removes the notes of every run that ended before cutoff. A run

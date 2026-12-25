@@ -142,6 +142,12 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     /// The gateway flag, or nil while it is not known yet.
     private var gatewayFlagIfApplied: Bool? { hasAppliedInitializeResult ? isGatewayServer : nil }
 
+    /// The server was edited to another endpoint: it has not answered `initialize` yet.
+    func forgetGatewayInfo() {
+        gatewayInfo = nil
+        hasAppliedInitializeResult = false
+    }
+
     func updateGatewayInfo(_ info: GatewayInfo?) {
         gatewayInfo = info
         hasAppliedInitializeResult = true
@@ -165,6 +171,66 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
 
     /// The replay span of each subscribed session (text-performance-plan P1.3).
     private var gatewayReplayWindows: [String: GatewayReplayWindow] = [:]
+
+    /// Tail replay (goals plan 23.5, part D): how much of each session's log is loaded, where its loaded events
+    /// start, and the turns before that point (added to every turn number the gateway is asked about).
+    private var gatewayTailLoads: [String: GatewayTailLoad] = [:]
+    private var gatewayFirstSeqs: [String: Int] = [:]
+    private var gatewayTurnOffsets: [String: Int] = [:]
+    /// Set by the app: applies the session state that the gateway sends before a tail (commands, mode, title, ...).
+    var onGatewayTailState: ((String, [ACP.Value]) -> Void)?
+    /// Set by the app: applies the events that arrived before the answer that says where the tail starts.
+    var onGatewayHeldEvents: (([ACP.Value]) -> Void)?
+    /// The events of a session whose tail subscribe has no answer yet. The answer carries the first `seq`, and an
+    /// event can reach the app before it: until then the event would look like a gap and be dropped.
+    private var gatewayHeldEvents: [String: [(seq: Int, params: ACP.Value)]] = [:]
+
+    /// Keeps an event that came before the tail's answer. False when the session waits for no answer.
+    func holdGatewayEvent(sessionId: String, seq: Int, params: ACP.Value?) -> Bool {
+        guard gatewayHeldEvents[sessionId] != nil, let params else { return false }
+        gatewayHeldEvents[sessionId]?.append((seq, params))
+        return true
+    }
+
+    /// Hands the held events over in order, up to the first hole. The gateway sends the rest itself.
+    private func releaseGatewayHeldEvents(_ id: String) {
+        guard let held = gatewayHeldEvents.removeValue(forKey: id) else { return }
+        var last = gatewayLastSeq(for: id)
+        var next: [ACP.Value] = []
+        for event in held.sorted(by: { $0.seq < $1.seq }) where event.seq == last + 1 {
+            next.append(event.params)
+            last = event.seq
+        }
+        if !next.isEmpty { onGatewayHeldEvents?(next) }
+    }
+
+    /// True when the gateway offers the tail replay.
+    var supportsGatewayTail: Bool { gatewayInfo?.supports("tail") == true }
+
+    /// The turns that come before the loaded part of a session. Added to a turn number before the gateway is asked.
+    func gatewayTurnOffset(for sessionId: String) -> Int {
+        gatewayTurnOffsets[sessionId] ?? 0
+    }
+
+    /// The gateway's turn number for a turn the chat shows: the chat counts from the first loaded turn, the gateway
+    /// from the first turn of its log (goals plan 23.5, part D).
+    func gatewayTurn(_ turn: Int, sessionId: String) -> Int {
+        turn + gatewayTurnOffset(for: sessionId)
+    }
+
+    /// True while older messages of the session are not loaded yet.
+    func gatewayHasEarlierHistory(_ sessionId: String) -> Bool {
+        (gatewayFirstSeqs[sessionId] ?? 1) > 1
+    }
+
+    /// "Load earlier messages": the session is replayed again with a wider tail, from the start of the log. The chat
+    /// is rebuilt by the replay (the reading position is not kept yet).
+    func loadEarlierGatewayHistory(_ id: String) {
+        guard let current = gatewayTailLoads[id], let next = GatewayTailLoad.earlier(than: current) else { return }
+        gatewayTailLoads[id] = next
+        gatewaySequences[id] = GatewaySequence()
+        subscribeToGatewaySession(id)
+    }
 
     /// The subscribe answered with `headSeq`: events up to it are history. Until the last of them is applied the
     /// session skips its per-event saves.
@@ -221,15 +287,46 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         }
         connectionManager.markSessionMaterialized(id)
         pendingSessionLoad = nil
+        // A cold open loads the last turns only, when the gateway offers the tail (goals plan 23.5, part D).
+        let tail: GatewayTailLoad? = (after == 0 && supportsGatewayTail)
+            ? (gatewayTailLoads[id] ?? .turns(GatewayTailLoad.openTurns))
+            : nil
+        gatewayHeldEvents[id] = tail == nil ? nil : []
         Task { @MainActor in
             defer {
                 // Clear the in-flight mark only if no later subscribe took it over.
                 if gatewaySubscribesInFlight[id] == ticket { gatewaySubscribesInFlight[id] = nil }
             }
             do {
-                let head = try await client.subscribe(sessionId: id, afterSeq: after)
-                gatewayReplayStarted(id, head: head)
+                let subscription = try await client.subscribe(sessionId: id, afterSeq: after, tailTurns: tail?.tailTurns)
+                // A later subscribe for this session took over: its own answer says where the log starts.
+                guard gatewaySubscribesInFlight[id] == ticket else { return }
+                if tail != nil, selectedSessionId != id {
+                    // Another session is on screen: nothing of this answer can be shown, so the next open is cold.
+                    gatewayHeldEvents[id] = nil
+                    gatewaySequences[id] = GatewaySequence()
+                    gatewayReplayWindows[id] = nil
+                    return
+                }
+                if after == 0 {
+                    // Every cold open or wider reload says where its log starts. A full load answers fromSeq 1 and
+                    // no turns before, which clears "Load earlier" (goals plan 23.5, part D).
+                    if let tail { gatewayTailLoads[id] = tail }
+                    gatewayFirstSeqs[id] = subscription.fromSeq
+                    gatewayTurnOffsets[id] = subscription.turnsBefore
+                    // Events start at fromSeq: the last one applied is the one before it.
+                    if subscription.fromSeq > 1 {
+                        gatewaySequences[id] = GatewaySequence(lastSeq: subscription.fromSeq - 1)
+                    }
+                    if !subscription.state.isEmpty {
+                        onGatewayTailState?(id, subscription.state)
+                    }
+                }
+                gatewayReplayStarted(id, head: subscription.headSeq)
+                releaseGatewayHeldEvents(id)
             } catch {
+                guard gatewaySubscribesInFlight[id] == ticket else { return }
+                gatewayHeldEvents[id] = nil
                 gatewayReplayWindows[id] = nil // no head will come: the Server Logs go back to full lines (D-131)
                 sessionViewModels[id]?.isReplayingHistory = false
                 connectionManager.markSessionUnmaterialized(id)
@@ -299,6 +396,17 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     private var pendingLocalSessionRunners: [String: String] = [:]
     /// The auto-approve a new gateway session was given on the new-session sheet (D-128). Absent means inherit.
     private var pendingLocalSessionAutoApprove: [String: Bool] = [:]
+    /// The runner a new session asked for, and the model and mode picked for it (goals plan 23.3). Kept until
+    /// `session/new` answers: the answer's models and modes are remembered, and the picks are sent after it.
+    private struct PendingSessionControls {
+        let runnerKey: String
+        let choice: RunnerControlChoice?
+    }
+    private var pendingLocalSessionControlState: [String: PendingSessionControls] = [:]
+    /// Holds the first prompt of a session until its picked model and mode are set (FR-89), by session id.
+    private var pendingControlGates: [String: SessionControlGate] = [:]
+    /// How long the first prompt waits for the picked model and mode (FR-89). Tests shorten it.
+    var controlDeadlineSeconds: TimeInterval = 10
     private var pendingLocalSessionNewCwds: [String: Bool] = [:]
     private var creatingSessionTasks: [String: Task<Void, Never>] = [:]
     // Note: Unlike AppViewModel which uses (serverId: UUID, sessionId: String)? tuple,
@@ -311,6 +419,9 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     /// Connection-related state
     private var pendingRequests: [ACP.ID: String] = [:]
     private var pendingNewSessionCwd: String?
+    /// Text for the composer of the next session this view model creates (the builder's first message). It is
+    /// placed in the draft once, and never sent.
+    var pendingFirstDraft: PendingBuilderMessage?
     private var pendingNewSessionPlaceholderId: String?
     private var pendingMultiCwdFetch: (remaining: Int, sessions: [SessionSummary])?
 
@@ -638,11 +749,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         guard let index = sessionSummaries.firstIndex(where: { $0.id == sessionId }),
               sessionSummaries[index].title == nil else { return }
 
-        let maxLength = 30
-        var title = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if title.count > maxLength {
-            title = String(title.prefix(maxLength)) + "…"
-        }
+        guard let title = SessionTitle.fromFirstPrompt(text) else { return }
 
         let existingSession = sessionSummaries[index]
         sessionSummaries[index] = SessionSummary(id: sessionId, title: title, cwd: existingSession.cwd, updatedAt: existingSession.updatedAt)
@@ -661,6 +768,72 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     /// Format prompt error for display.
     private func formatPromptError(_ error: Error) -> String {
         ACPAgentErrorText.text(for: error)
+    }
+
+    /// Sets the picked model and mode on the new session, in that order, before its first prompt (FR-89). A value the
+    /// session does not offer is not sent. A refusal is shown in the session as a notice and does not stop it. The
+    /// gate opens when the calls have answered or failed; `sendPrompt` waits on it for at most `controlDeadlineSeconds`.
+    private func applyPickedControls(_ choice: RunnerControlChoice, offered: RunnerControlMemory.Offer?, sessionId: String) {
+        let calls = RunnerControlPlan.calls(choice, offered: offered)
+        // The new session's own view model: the person may open another session before the calls answer.
+        let session = currentSessionViewModel
+        for notice in calls.notices {
+            session?.addSystemMessage(notice)
+        }
+        let gate = SessionControlGate()
+        pendingControlGates[sessionId] = gate
+        guard let service else {
+            gate.open()
+            return
+        }
+        Task { @MainActor [weak self] in
+            defer { gate.open() }
+            if let modelCall = calls.model {
+                await self?.setPickedModel(modelCall, offered: offered, sessionId: sessionId, session: session, service: service)
+            }
+            if let modeId = calls.mode {
+                do {
+                    _ = try await service.setSessionMode(ACPSessionSetModePayload(sessionId: sessionId, modeId: modeId))
+                    session?.showPickedMode(modeId, serverId: self?.id, sessionId: sessionId)
+                } catch {
+                    session?.addSystemMessage("The mode \(modeId) wasn't set. The session uses the default.")
+                }
+            }
+        }
+    }
+
+    /// Sets the model through the model config option when the runner has one (D-112), else `session/set_model`.
+    private func setPickedModel(
+        _ call: RunnerControlPlan.Calls.ModelCall,
+        offered: RunnerControlMemory.Offer?,
+        sessionId: String,
+        session: ACPSessionViewModel?,
+        service: ACPService
+    ) async {
+        switch call {
+        case .model(let modelId):
+            do {
+                _ = try await service.setSessionModel(ACPSessionSetModelPayload(sessionId: sessionId, modelId: modelId))
+                session?.applySessionModels(
+                    ACPSessionModelInfo(availableModels: offered?.models?.availableModels ?? [], currentModelId: modelId),
+                    serverId: id, sessionId: sessionId
+                )
+                SessionControlStore.update(serverId: id, sessionId: sessionId) {
+                    SessionControlPatch.setModel(modelId, in: &$0)
+                }
+            } catch {
+                session?.addSystemMessage("The model \(modelId) wasn't set. The session uses the default.")
+            }
+        case .configOption(let configId, let value):
+            do {
+                _ = try await service.setSessionConfigOption(
+                    ACPSessionSetConfigOptionPayload(sessionId: sessionId, configId: configId, value: .string(value))
+                )
+                session?.showPickedConfigValue(.string(value), configId: configId, serverId: id, sessionId: sessionId)
+            } catch {
+                session?.addSystemMessage("The model \(value) wasn't set. The session uses the default.")
+            }
+        }
     }
 
     /// Finalize pending session creation after session/new response.
@@ -682,6 +855,10 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if let parsed, !parsed.sessionId.isEmpty {
             SessionControlStore.save(response.resultValue, serverId: id, sessionId: parsed.sessionId)
         }
+        // The runner's models and modes are remembered for the next new-session sheet (goals plan 23.3).
+        let controlState = pendingLocalSessionControlState.removeValue(forKey: placeholderId)
+        let runnerKey = controlState?.runnerKey ?? ""
+        RunnerControlMemory.save(response.resultValue, serverId: id, runnerId: runnerKey)
 
         // Extract session ID from response
         let resolvedId: String
@@ -726,10 +903,15 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         connectionManager.markSessionMaterialized(resolvedId)
         lastLoadedSession = resolvedId
         setActiveSession(resolvedId, cwd: resolvedCwd, modes: modesInfo)
+        // After the migration: the placeholder's view model has taken the resolved id by now.
+        if parsed?.sessionId.isEmpty == false { prefillFirstDraft(sessionId: resolvedId) }
         currentSessionViewModel?.applySessionModels(parsed?.models, serverId: id, sessionId: resolvedId)
         // Config options were never applied for a session created in the app (fix 1, cause i).
         currentSessionViewModel?.applySessionConfigOptions(parsed?.configOptions ?? [], serverId: id, sessionId: resolvedId)
         currentSessionViewModel?.saveChatState()
+        if let picked = controlState?.choice, !picked.isEmpty {
+            applyPickedControls(picked, offered: RunnerControlMemory.offer(serverId: id, runnerId: runnerKey), sessionId: resolvedId)
+        }
 
         if resolvedId != placeholderId {
             removePlaceholderSession(placeholderId, replacedBy: resolvedId)
@@ -821,6 +1003,17 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     // - Message handling
 
     // MARK: - Session Management
+
+    /// Puts `pendingFirstDraft` into the composer of a new session, once, and only when the composer is empty.
+    private func prefillFirstDraft(sessionId: String) {
+        guard pendingFirstDraft != nil else { return }
+        if sessionViewModels[sessionId] == nil {
+            sessionViewModels[sessionId] = createSessionViewModel(for: sessionId)
+        }
+        guard let viewModel = sessionViewModels[sessionId],
+              let message = BuilderDraftPrefill.place(&pendingFirstDraft, serverId: id, into: viewModel.draft) else { return }
+        BuilderHandoff.bind(serverId: id, sessionId: sessionId, slug: message.slug)
+    }
 
     /// Set the active session and load its state.
     func setActiveSession(_ id: String, cwd: String? = nil, modes: ACPModesInfo? = nil) {
@@ -1044,7 +1237,13 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     /// Create a new session. `mcpEnabledIDs` is the gateway MCP set the new-session sheet chose (D-107).
     /// Nil sends no MCP key, so the gateway uses its defaults. `runner` is a runner id other than the
     /// project's own; nil (or empty) sends no runner key, so the project's runner is used.
-    func startNewSession(workingDirectory: String?, mcpEnabledIDs: [String]?, runner: String? = nil, autoApprove: Bool? = nil) {
+    func startNewSession(
+        workingDirectory: String?,
+        mcpEnabledIDs: [String]?,
+        runner: String? = nil,
+        autoApprove: Bool? = nil,
+        controls: RunnerControlChoice? = nil
+    ) {
         // FR-26: a gateway session starts in a registered project. A blank path is never sent as "/".
         if gatewayNewSessionBlocked(isGateway: isGatewayServer, selectedProjectPath: workingDirectory) {
             appendClosure("Pick a project on the gateway to start a session.")
@@ -1084,6 +1283,10 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if let autoApprove {
             pendingLocalSessionAutoApprove[pendingId] = autoApprove
         }
+        pendingLocalSessionControlState[pendingId] = PendingSessionControls(
+            runnerKey: controls?.runnerId ?? (runner ?? ""),
+            choice: controls
+        )
 
         pendingLocalSessions.insert(pendingId)
         setActiveSession(pendingId, cwd: sanitizedCwd)
@@ -1559,6 +1762,11 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                 appendClosure("Create or load a session first")
                 failPendingTurn("Create or load a session first")
                 return
+            }
+
+            // The picks from the new-session sheet are set before the first prompt (FR-89).
+            if let gate = pendingControlGates.removeValue(forKey: sessionId) {
+                await gate.wait(seconds: controlDeadlineSeconds)
             }
 
             // Handle session re-materialization if needed

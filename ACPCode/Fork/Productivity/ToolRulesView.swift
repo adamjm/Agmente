@@ -129,12 +129,24 @@ struct ToolRulesView: View {
                     Text(verbatim: ProposalReviewModel.visible(row.title))
                         .font(ForkType.rowTitle)
                     if let review = row.review {
-                        ProdPill(text: review, glyph: "sparkle", tone: .accent)
+                        ForkBadge(text: review, glyph: "sparkle", tone: .accent)
                     }
                 }
-                Text(verbatim: ProposalReviewModel.visible(row.name))
+                if row.name != row.title {
+                    Text(verbatim: ProposalReviewModel.visible(row.name))
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
+                }
+                if row.reportsReversible {
+                    // Runs needs this mark. Turning it on is saved with Face ID, as a rule is.
+                    Toggle("Can be undone", isOn: Binding(
+                        get: { row.reversible },
+                        set: { model.setReversible($0, for: row.name) }
+                    ))
                     .font(ForkType.rowMeta)
-                    .foregroundStyle(ForkColor.textSecondary)
+                    .disabled(model.isSaving)
+                    .accessibilityHint("Runs needs this. Saved with Face ID.")
+                }
                 if !row.definition.isEmpty || !row.schema.isEmpty {
                     // The server's own words: what a Runs or Asks rule is saved for.
                     DisclosureGroup("Definition") {

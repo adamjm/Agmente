@@ -182,6 +182,7 @@ type pushResult struct {
 // runPush runs the four steps. It returns a short reason for the audit line and, on refusal or
 // failure, the reply's error. The token is used only in step 4.
 func (s *Server) runPush(ctx context.Context, p store.Project, cred store.GitCredential, token, branch string, allowSecrets bool) (*pushResult, string, *rpcError) {
+	p = s.execProject(p) // never on the host when an isolated runner can write .git
 	home := s.projectHome(p.ID)
 	scratch, err := s.pushScratch()
 	if err != nil {
@@ -201,8 +202,11 @@ func (s *Server) runPush(ctx context.Context, p store.Project, cred store.GitCre
 		}
 		return nil, reason, &rpcError{Code: code, Message: msg}
 	}
+	if !trustedGitLayout(p) {
+		return fail("failed", "the project's .git is not the repository the gateway knows; nothing was pushed")
+	}
 	// step 1
-	out, err := s.runner.oneOff(ctx, p, home, oneOffCmd{argv: []string{"sh", "-c", pushConfigScript, "sh", branch}, vars: plain}, nil)
+	out, err := s.runnerFor(p.Runner).oneOff(ctx, p, home, oneOffCmd{argv: []string{"sh", "-c", pushConfigScript, "sh", branch}, vars: plain}, nil)
 	if err != nil {
 		return fail("failed", "cannot read the repository; nothing was pushed")
 	}
@@ -244,7 +248,7 @@ func (s *Server) runPush(ctx context.Context, p store.Project, cred store.GitCre
 		}
 	}
 	// step 2: every name in the pushed history
-	out, err = s.runner.oneOff(ctx, p, home, oneOffCmd{argv: []string{"sh", "-c", pushNamesScript, "sh", sha}, vars: plain}, nil)
+	out, err = s.runnerFor(p.Runner).oneOff(ctx, p, home, oneOffCmd{argv: []string{"sh", "-c", pushNamesScript, "sh", sha}, vars: plain}, nil)
 	if err != nil || out.Truncated {
 		return fail("failed", "cannot list the files to push; nothing was pushed")
 	}
@@ -255,7 +259,7 @@ func (s *Server) runPush(ctx context.Context, p store.Project, cred store.GitCre
 		}
 	}
 	// step 3: private key headers in the pushed tree
-	out, err = s.runner.oneOff(ctx, p, home, oneOffCmd{argv: []string{"sh", "-c", pushContentScript, "sh", sha, privateKeyHeader}, vars: plain}, nil)
+	out, err = s.runnerFor(p.Runner).oneOff(ctx, p, home, oneOffCmd{argv: []string{"sh", "-c", pushContentScript, "sh", sha, privateKeyHeader}, vars: plain}, nil)
 	if err != nil || out.Truncated {
 		return fail("failed", "cannot scan the files to push; nothing was pushed")
 	}
@@ -281,7 +285,10 @@ func (s *Server) runPush(ctx context.Context, p store.Project, cred store.GitCre
 	}
 	// step 4: the push itself, the only command with network access
 	pushEnv := append(append([]string{}, plain...), "GIT_ASKPASS="+askpass)
-	out, err = s.runner.oneOff(ctx, p, home, oneOffCmd{
+	if !trustedGitLayout(p) { // again, just before the only step with a network and the token
+		return fail("failed", "the project's .git changed; nothing was pushed")
+	}
+	out, err = s.runnerFor(p.Runner).oneOff(ctx, p, home, oneOffCmd{
 		argv:    []string{"sh", "-c", pushScript, "sh", cfg.hash, origin, sha, branch, p.Path},
 		vars:    pushEnv,
 		secrets: []string{tokenEnv + "=" + token},

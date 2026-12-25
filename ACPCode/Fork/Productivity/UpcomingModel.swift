@@ -141,6 +141,10 @@ final class UpcomingModel: ObservableObject {
     @Published private(set) var isOffline = false
     /// When the days on screen were read.
     @Published private(set) var lastAnswered: Date?
+    /// "Worth planning now" (design 6.17), from the last live read. Empty when offline.
+    @Published private(set) var worthPlanning: [ProdPlanItem] = []
+    /// The tasks whose planning session is being started, so their button shows progress.
+    @Published private(set) var startingPlans: Set<String> = []
 
     private let service: any ProductivityService
     private let cache: ProductivityCache?
@@ -197,10 +201,12 @@ final class UpcomingModel: ObservableObject {
         generation += 1
         let current = generation
         do {
-            let fresh = try await service.upcoming().sorted { $0.date < $1.date }
+            let answer = try await service.upcomingAndPlanning()
+            let fresh = answer.days.sorted { $0.date < $1.date }
             // A newer load started while this one waited: drop this answer.
             guard current == generation else { return }
             days = fresh
+            worthPlanning = answer.planning
             phase = .loaded
             reloadError = nil
             isOffline = false
@@ -213,6 +219,8 @@ final class UpcomingModel: ObservableObject {
             return
         } catch {
             guard current == generation, !Task.isCancelled else { return }
+            // Planning starts a session, so nothing is offered from a copy.
+            worthPlanning = []
             isOffline = productivityIsConnectionError(error)
             if isOffline, useCopy() { return }
             if phase == .loaded {
@@ -257,6 +265,29 @@ final class UpcomingModel: ObservableObject {
     func refresh() async {
         await service.refresh()
         await load()
+    }
+
+    /// Starts planning for one task of "Worth planning now" and returns the session to open, or nil when none was made.
+    /// A session made without its prompt is returned too, with the reason said in `actionError`.
+    func plan(_ item: ProdPlanItem) async -> String? {
+        guard !isOffline else {
+            actionError = "Planning needs your Mac. Nothing was sent."
+            return nil
+        }
+        guard !startingPlans.contains(item.id) else { return nil }
+        startingPlans.insert(item.id)
+        defer { startingPlans.remove(item.id) }
+        do {
+            let sessionId = try await service.planTask(serverId: item.serverId, itemId: item.itemId)
+            actionError = nil
+            return sessionId
+        } catch ProductivityError.planPromptNotSent(let sessionId) {
+            actionError = ProductivityError.planPromptNotSent(sessionId).message
+            return sessionId
+        } catch {
+            actionError = UpcomingLogic.message(for: error)
+            return nil
+        }
     }
 
     func rows(for day: ProdDay) -> [UpcomingRow] { UpcomingLogic.rows(for: day) }

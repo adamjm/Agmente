@@ -388,6 +388,7 @@ The gateway's startup output names the connector listener on `127.0.0.1:8789`. C
    ```
 
    - `allowedDomains` is the only network the agent has. Bob needed the three hosts above on 2026-11-22. A prompt that works in a container but fails here with `fetch failed` needs another host: run the agent once under `srt --debug` and read the denied hosts (the debug log also prints the command line, including secrets, so delete it).
+   - An agent cannot make or replace a git repository (D-171). Create the repository when you add the project, or run `git init` yourself. Gateways built before 2026-12-25 do not stop an agent from replacing `.git`: check `.git/config` and `.git/hooks` in a project such an agent has used before you run git there yourself.
    - `allowRead` is how the agent finds Bob, node and your toolchains. The agent cannot read your home, the other projects or the state folder.
    - `weakerNetworkIsolation` (default off; srt calls it `enableWeakerNetworkIsolation`) lets Go tools verify certificates through the macOS trust service. It opens a Mach service, so leave it off unless `go` or `gh` fails on TLS.
    - `allowLocalBinding` (default off) lets the **agent only** connect to any port on `127.0.0.1` and bind local ports, for example an http MCP server you run on the Mac (the gateway accepts `http` MCP URLs to loopback only). It also makes every service on the Mac's loopback reachable by the agent, so turn it on only for that need. Git and push never get it. Verified with real srt on 2026-11-22: off, a loopback connection fails; on, it works.
@@ -604,7 +605,7 @@ The gateway checks each server at start and every 5 minutes with `initialize` an
 
 Some public MCP servers only search or read documentation. This section shows how to add one, give one tool a Runs rule, and what leaves the Mac when it is used. The list of servers and what their `tools/list` showed is in `docs/design/outstanding-tasks.md` section 1.
 
-**Where the rules apply.** Tool rules (`runs`, `asks`, `off`) apply only to the productivity workspace: its sessions and routines, which reach servers through the gateway's proxy (D-139). They need the `productivity` block in the config. A Code session does **not** apply them. When a server from the gateway's list is enabled for a Code session, the gateway hands the agent the server's URL and headers directly (`mcpForRequest` in `gateway/internal/server/mcp_servers.go`). The agent then sees every tool, including `submit_feedback` and any tool set to Off, and only that agent's own permission prompts (or auto-approve, D-124, D-128) stand in the way. Keep `defaultEnabled` false, and do not enable a server with a write tool in a Code session unless you accept this.
+**Where the rules apply.** Tool rules (`runs`, `asks`, `off`) apply in the productivity workspace and, since D-168, in coding sessions whose runner can reach the gateway's proxy: kind `host`, or `srt` with `allowLocalBinding`. The proxy needs the `productivity` block or `mcpProxyPort` in the config. In a coding session a tool nobody reviewed is held for your approval; in the workspace it is Off. **Container runners (Podman, Apple) are different:** they get the server's URL and headers directly, see every tool, and no rule applies. Keep `defaultEnabled` false for a server with a write tool if you use a container runner.
 
 **The query leaves the Mac.** A search or read call sends its text (for example a question, a library name or a repository name) to the server's host over the network. A read-only tool may change nothing on the server, but its arguments are still sent. A model that has read mail or other private content may copy it into a query. A Runs rule is global: it covers every workspace session and routine that uses the server, and rehearsals of read tools too. Set Asks, so you see the arguments before they are sent, unless every workspace use of the tool may send without asking. A routine can only narrow a rule (to `asks` or `off`): narrow or turn off these tools in any routine that reads private content.
 
@@ -631,15 +632,75 @@ Steps, run on the Mac from the repo root, with the binary built as in section 7.
 
    ```
    gateway/bin/acpcode-gateway --config <file> tool-rule set <id> <tool-name> \
-     --rule runs --class read --reviewed <schema-hash>
+     --rule runs --class read --reversible yes --reviewed <schema-hash>
    ```
 
-   `--rule asks` takes the same flags and makes each call wait for the owner's approval. Always give `--class read` for a read tool: without it the class stays `change`, the default for a new tool. The command refuses Runs for class `send`, but accepts it for class `change`, so check the class yourself.
+   `--rule asks` takes the same flags and makes each call wait for the owner's approval. Runs also needs `--reversible yes`: a tool is irreversible until you say otherwise, and an irreversible tool is never Runs (D-160). Always give `--class read` for a read tool: without it the class stays `change`, the default for a new tool. The command refuses Runs for class `send`, but accepts it for class `change`, so check the class yourself.
 
-5. Check. `tool-rule list <id>` should show the tool as `class=read rule=runs reviewed`, and every other tool still `rule=off`. A new workspace session gets the server only if you pick it for that session (or the entry has `defaultEnabled: true`).
+5. Check. `tool-rule list <id>` should show the tool as `class=read rule=runs reversible=true reviewed`, and every other tool still `rule=off`. A new workspace session gets the server only if you pick it for that session (or the entry has `defaultEnabled: true`).
 
 Checked on a scratch state folder on 2026-12-24 with Microsoft Learn: `put`, `sync`, `tool-rule list` and `tool-rule set` behaved as above. No session was run through the proxy.
 
 A wrong `--reviewed` value is refused with "the tool changed since it was reviewed", even when the tool was never reviewed. Read the hash again with `tool-rule list` and retry.
 
 `gateway/scripts/probe-readonly-mcp.mjs` calls at most one named search tool on each public server (none on Hugging Face, which listed no search tool), directly and not through the gateway, with a fixed generic query.
+
+## 17. Pair a phone with a code (FR-104)
+
+```
+gateway/bin/acpcode-gateway pair <device-id> <identity> --url wss://<host>:8443 --name "My Mac"
+```
+
+Add the printed entry to `tokens` in the config and restart the gateway. In the app choose Add server, Scan code. The code holds the token: do not photograph, paste or share it. The app never adds a server from an opened link.
+
+## 18. Change MCP servers from the phone (D-163)
+
+1. In the app open the MCP servers screen and "Approve with this iPhone". It shows a command with the phone's public key.
+2. Run that command on the Mac (`enrol-device`). It prints the gateway id.
+3. Paste the gateway id into the same screen. The app compares it before it signs.
+
+After that the phone can add, edit, test and remove servers. A server with `sandbox: "none"` can still be changed only on the Mac. To stop a lost phone, run `device-key revoke <device-id>` and remove its token.
+
+For coding sessions without the productivity block, set a free loopback port as `"mcpProxyPort"` at the top level of the config.
+
+## 19. Isolation per runner (D-167)
+
+A runner may have its own block, for example Bob in a container and Claude Code under `srt`:
+
+```json
+"runners": {
+  "bob": { "command": ["bob", "acp"], "image": "localhost/acpcode-bob:2.0.9", "runner": { "kind": "apple" } },
+  "claude": { "command": ["/opt/homebrew/bin/claude-agent-acp"], "allowedDomains": ["model-gateway.example.com"] }
+}
+```
+
+A runner without a block uses the shared `runner` block. Two runners in one project share its files.
+
+## 20. Prove a harness for Productivity (D-164)
+
+omp needs no proof. Claude Code does, once per installed version:
+
+```
+gateway/bin/acpcode-gateway --config <file> harness probe <runner>
+```
+
+It starts the harness under `srt` in a throwaway folder against a scripted model on loopback, tries each forbidden action, and stores the result. Add the runner to `productivity.runners` first. Every cell must pass; an update of the harness needs a new probe. **Not yet run with a real Claude Code** (RESULTS).
+
+## 21. Build an agent in a session (D-165)
+
+"Build with an agent" in Routines makes a folder in the Agents project (`<first root>/acpcode-agents`) and opens a normal session there. When the files are ready, review and import them. The import is off until you rehearse it and turn it on. Tool code must be a Node or Python program with no packages to install; put anything it needs in its folder. `builder.node` and `builder.python` name the programs when they are not in the usual places.
+
+## 22. Keep fewer old sessions (FR-93)
+
+`"eventRetentionDays"` under `limits` removes sessions with no activity for that many days (7 to 3650). It is off by default. It never removes a session with a turn, an approval or a proposal open.
+
+## 23. Update a running gateway
+
+`scripts/check.sh` and the build command replace `gateway/bin/acpcode-gateway`. If your live gateway starts from that file, its next restart runs the new version and upgrades its database. An older version refuses an upgraded database, so back it up first:
+
+1. Stop the gateway.
+2. Copy `<stateDir>/gateway.db`, `gateway.db-wal` and `gateway.db-shm` (the last two may be absent) to a safe folder.
+3. Build, then run `--dry-run` with your config.
+4. Start it. To go back, stop it, restore the copy and start the old binary.
+
+To avoid a surprise, start the live gateway from its own copy of the binary, outside the repository.

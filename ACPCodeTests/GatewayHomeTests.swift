@@ -62,7 +62,7 @@ final class GatewayHomeLayoutTests: XCTestCase {
         }
         XCTAssertEqual(titles("LOGIN"), ["Site"])
         XCTAssertEqual(titles("api"), ["API"], "a project name matches all its sessions")
-        XCTAssertEqual(titles("new chat"), ["API"], "an untitled session is searched as 'New Chat'")
+        XCTAssertEqual(titles("new chat"), ["API"], "an untitled session is searched as 'New chat'")
         XCTAssertEqual(titles("nothing like this"), [])
         XCTAssertEqual(titles("  ").count, 3, "blank search keeps everything")
     }

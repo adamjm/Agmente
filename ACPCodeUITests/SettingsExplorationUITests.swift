@@ -183,6 +183,9 @@ final class SettingsExplorationUITests: XCTestCase {
         nameField.tap()
         nameField.typeText(target.name)
 
+        // The protocol, local-only and agent type controls are under Advanced (PLAN 27.1).
+        let advancedGroup = app.buttons["Advanced"]
+        if advancedGroup.waitForExistence(timeout: 3), !app.switches["LocalOnlyToggle"].exists { advancedGroup.tap() }
         let picker = app.segmentedControls["ProtocolPicker"]
         let ws = picker.buttons["ws"].exists ? picker.buttons["ws"] : app.buttons["ws"]
         if ws.waitForExistence(timeout: 3) { ws.tap() } else { log("add: ws segment not found") }
@@ -191,7 +194,7 @@ final class SettingsExplorationUITests: XCTestCase {
         hostField.tap()
         hostField.typeText(target.host)
 
-        let tokenField = app.secureTextFields["Bearer token (optional)"]
+        let tokenField = app.secureTextFields["Token (optional)"]
         if tokenField.waitForExistence(timeout: 3) {
             tokenField.tap()
             tokenField.typeText(token(for: target))
@@ -351,7 +354,7 @@ final class SettingsExplorationUITests: XCTestCase {
         let nameField = app.textFields["ServerNameField"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 10), "edit sheet should open")
         shot("12_edit_sheet_B", app)
-        log("flow4 edit sheet nav title \"Edit Server\" present=\(app.navigationBars["Edit Server"].exists) name value=\"\((nameField.value as? String) ?? "")\" token field present=\(app.secureTextFields["Bearer token (optional)"].exists)")
+        log("flow4 edit sheet nav title \"Edit Server\" present=\(app.navigationBars["Edit Server"].exists) name value=\"\((nameField.value as? String) ?? "")\" token field present=\(app.secureTextFields["Token (optional)"].exists)")
         replaceText(nameField, with: "UI gateway B edited")
         app.buttons["saveToolbarButton"].tap()
         let confirm = app.buttons["serverSummaryConfirmButton"]
@@ -427,17 +430,21 @@ final class SettingsExplorationUITests: XCTestCase {
         log("flow5 global entries listed: ui-docs-http=\(app.staticTexts["ui-docs-http"].exists) ui-local-http=\(app.staticTexts["ui-local-http"].exists)")
         log("flow5 MCP list: rows labels=\(app.cells.allElementsBoundByIndex.map { $0.label })")
         log("flow5 MCP list shows toggles=\(app.switches.count) enable toggles")
-        let footer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'sent when a session'")).firstMatch
+        // A gateway whose list the phone may change shows one combined screen with "Add server" (FR-94).
+        let combined = app.buttons["Add server"].firstMatch.exists
+        let footer = app.staticTexts.matching(NSPredicate(format: combined
+            ? "label CONTAINS 'need an approval from'" : "label CONTAINS 'sent when a session'")).firstMatch
         log("flow5 footer copy visible=\(footer.exists) text=\"\(footer.label)\"")
         let tree = app.debugDescription
         log("flow5 header secret value present in MCP tree: \(tree.contains("UI-SECRET-HDR-7721"))")
         log("flow5 token A present in MCP tree: \(tree.contains(token(for: a)))")
-        log("flow5 Add button enabled=\(app.buttons["Add"].isEnabled)")
-        app.buttons["Add"].firstMatch.tap()
-        let editorNav = app.navigationBars["Add MCP server"]
+        let addButton = combined ? app.buttons["Add server"].firstMatch : app.buttons["Add"].firstMatch
+        log("flow5 Add button enabled=\(addButton.isEnabled) combined=\(combined)")
+        addButton.tap()
+        let editorNav = app.navigationBars[combined ? "New server" : "Add MCP server"]
         log("flow5 MCP editor opened=\(editorNav.waitForExistence(timeout: 8))")
         shot("20_mcp_editor_new", app)
-        app.buttons["Cancel"].firstMatch.tap()
+        if combined { popBack(app) } else { app.buttons["Cancel"].firstMatch.tap() }
         log("flow5 editor cancel dismissed=\(waitGone(editorNav))")
         popBack(app)
         _ = app.buttons["settingsMCPServers"].waitForExistence(timeout: 5)

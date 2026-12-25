@@ -1,42 +1,6 @@
 import SwiftUI
 import ACPClient
 
-/// A status badge for a gateway session: idle shows nothing, the others show a colour and a word.
-struct GatewayStatusBadge: View {
-    let status: GatewaySessionStatus
-
-    var body: some View {
-        if let label {
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(color.opacity(0.18)))
-                .foregroundStyle(color)
-                .accessibilityIdentifier("gatewayStatus.\(status.rawValue)")
-        }
-    }
-
-    private var label: String? {
-        switch status {
-        case .idle: return nil
-        case .running: return "Running"
-        case .awaitingApproval: return "Needs approval"
-        case .error: return "Error"
-        case .unknown(let value): return value
-        }
-    }
-
-    private var color: Color {
-        switch status {
-        case .running: return .blue
-        case .awaitingApproval: return .orange
-        case .error: return .red
-        default: return .gray
-        }
-    }
-}
-
 /// The words, accessibility text and colour of a project's agent state (D-102). Unknown has no words and
 /// shows nothing.
 enum GatewayAgentStatePresentation {
@@ -173,7 +137,7 @@ struct GatewaySessionRow: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(session.title ?? "New Chat")
+                Text(session.title ?? SessionTitle.untitled)
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
                 if let date = session.lastActivityDate {
@@ -190,7 +154,7 @@ struct GatewaySessionRow: View {
                 }
             }
             Spacer()
-            GatewayStatusBadge(status: session.status)
+            ForkStatusPill(kind: ForkStatusKind(session.status))
             if session.unread > 0 {
                 Text("\(session.unread)")
                     .font(.caption2.weight(.bold))
@@ -228,6 +192,8 @@ struct GatewayNewSessionSheet: View {
     @State private var runnerState: GatewayNewSessionRunnerState
     /// The session's auto-approve choice (D-128). Defaults to the project's setting.
     @State private var autoApproveChoice: GatewayAutoApproveChoice = .useProject
+    @State private var controlChoice = RunnerControlChoice(model: nil, mode: nil)
+    private let controlOffer: (String) -> RunnerControlMemory.Offer?
     @State private var confirmingAutoApprove = false
     @State private var startMessage: String?
     @State private var isStarting = false
@@ -242,6 +208,7 @@ struct GatewayNewSessionSheet: View {
         mcpClient: @escaping () -> GatewayClient? = { nil },
         runners: [GatewayRunner] = [],
         defaultRunner: String? = nil,
+        controlOffer: @escaping (String) -> RunnerControlMemory.Offer? = { _ in nil },
         onCancel: @escaping () -> Void,
         onCreate: @escaping (GatewayProject, [String]?, GatewayNewSessionChoice) async -> String?
     ) {
@@ -249,6 +216,7 @@ struct GatewayNewSessionSheet: View {
         self.blankWorkingDirectory = blankWorkingDirectory
         self.runners = runners
         self.defaultRunner = defaultRunner
+        self.controlOffer = controlOffer
         self.onCancel = onCancel
         self.onCreate = onCreate
         _selection = State(initialValue: initialSelection)
@@ -264,17 +232,24 @@ struct GatewayNewSessionSheet: View {
         gatewayNewSessionChosenProject(projects, selection: selection, blankWorkingDirectory: blankWorkingDirectory)
     }
 
+    /// The runner the session will use, by its real id: the one named, else the project's own (FR-89). The memory
+    /// and the menus use this key, so "project default" is never a separate record.
+    private var resolvedRunnerKey: String {
+        RunnerControlMemory.key(namedRunner: runnerState.choice().runner, projectRunner: chosen?.runner ?? defaultRunner)
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                ForEach(projects) { project in
+                NewSessionSection(header: NewSessionCopy.placeHeader, content: {
+                    ForEach(projects) { project in
                     Button {
                         selection = project.id
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(project.name).foregroundStyle(.primary)
-                                Text(project.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                Text(project.name).foregroundStyle(ForkColor.textPrimary)
+                                Text(project.path).font(.caption).foregroundStyle(ForkColor.textSecondary).lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
                             if chosen?.id == project.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
@@ -282,12 +257,16 @@ struct GatewayNewSessionSheet: View {
                     }
                     .accessibilityIdentifier("gatewayProjectChoice.\(project.id)")
                 }
-                if runnerState.offersRunner {
+                }, footer: {
+                    Text(NewSessionCopy.placeFooter)
+                })
+                if !runners.isEmpty {
                     runnerSection
                 }
+                controlsSection
                 autoApproveSection
                 if mcp.showsSection {
-                    GatewayMCPSessionSection(model: mcp)
+                    GatewayMCPSessionSection(model: mcp, runnerHasProxy: NewSessionCopy.runnerHasProxy(runners, id: resolvedRunnerKey))
                 }
                 if let startMessage {
                     Section {
@@ -323,7 +302,12 @@ struct GatewayNewSessionSheet: View {
                     Button("Create") {
                         if let project = chosen, gatewayNewSessionCwd(selectedProjectPath: project.path) != nil {
                             let ids = mcp.idsToSend
-                            let choice = runnerState.choice(autoApprove: autoApproveChoice)
+                            var choice = runnerState.choice(autoApprove: autoApproveChoice)
+                            choice.controls = RunnerControlChoice(
+                                model: controlChoice.model,
+                                mode: controlChoice.mode,
+                                runnerId: resolvedRunnerKey
+                            )
                             isStarting = true
                             startMessage = nil
                             Task {
@@ -339,11 +323,46 @@ struct GatewayNewSessionSheet: View {
         }
     }
 
+    /// The Model and Mode menus (goals plan 23.3). They list what this runner offered on this device; with no record
+    /// they say so. The runner is the one the sheet would send, so the record and the menu use the same key.
+    @ViewBuilder
+    private var controlsSection: some View {
+        let offer = controlOffer(resolvedRunnerKey)
+        NewSessionSection(header: NewSessionCopy.modelHeader, content: {
+            if let models = offer?.modelChoices, !models.isEmpty {
+                Picker("Model", selection: $controlChoice.model) {
+                    Text("Default").tag(String?.none)
+                    ForEach(models, id: \.id) { model in
+                        Text(model.name).tag(Optional(model.id))
+                    }
+                }
+                .accessibilityIdentifier("gatewayNewSessionModel")
+            }
+            if let modes = offer?.modes?.availableModes, !modes.isEmpty {
+                Picker("Mode", selection: $controlChoice.mode) {
+                    Text("Default").tag(String?.none)
+                    ForEach(modes, id: \.id) { mode in
+                        Text(mode.name).tag(Optional(mode.id))
+                    }
+                }
+                .accessibilityIdentifier("gatewayNewSessionMode")
+            }
+            if offer?.isEmpty ?? true {
+                Text(RunnerControlMemory.noRecordText)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("gatewayNewSessionNoControls")
+            }
+        }, footer: {
+            EmptyView()
+        })
+        .onChange(of: resolvedRunnerKey) { _, _ in controlChoice = RunnerControlChoice(model: nil, mode: nil) }
+    }
+
     /// The auto-approve choice for the new session (D-128). "On" asks first; the choice is kept only after the owner
     /// confirms it. Shown on every gateway sheet, since every gateway session can be set.
     @ViewBuilder
     private var autoApproveSection: some View {
-        Section {
+        NewSessionSection(header: NewSessionCopy.approvalHeader, content: {
             Picker("Auto-approve", selection: Binding(
                 get: { autoApproveChoice },
                 set: { newValue in
@@ -359,9 +378,9 @@ struct GatewayNewSessionSheet: View {
                 }
             }
             .accessibilityIdentifier("newSessionAutoApprove")
-        } footer: {
-            Text("Auto-approve answers this session's tool calls without asking your phone. It is the same power as the project switch.")
-        }
+        }, footer: {
+            Text(NewSessionCopy.approvalFooter)
+        })
         .confirmationDialog("Auto-approve every tool call in this session?", isPresented: $confirmingAutoApprove, titleVisibility: .visible) {
             Button("Turn on auto-approve", role: .destructive) { autoApproveChoice = .on }
             Button("Cancel", role: .cancel) {}
@@ -371,28 +390,30 @@ struct GatewayNewSessionSheet: View {
     /// The Runner picker, and the "Separate worktree" toggle when the chosen runner is not the project's own.
     @ViewBuilder
     private var runnerSection: some View {
-        Section {
-            Picker("Runner", selection: Binding(
+        NewSessionSection(header: NewSessionCopy.agentHeader, content: {
+            NewSessionRunnerPicker(runners: GatewaySessionRunnerRules.choices(runners), selection: Binding(
                 get: { runnerState.selectedRunner ?? "" },
                 set: { runnerState.select(runner: $0) }
-            )) {
-                ForEach(GatewaySessionRunnerRules.choices(runners), id: \.id) { runner in
-                    Text(runner.name).tag(runner.id)
-                }
-            }
-            .accessibilityIdentifier("newSessionRunner")
+            ), identifier: "newSessionRunner")
             if runnerState.offersWorktree {
                 Toggle("Separate worktree", isOn: Binding(
                     get: { runnerState.worktree },
                     set: { runnerState.setWorktree($0) }
                 ))
-                    .tint(ForkColor.buttonPrimary)
+                .tint(ForkColor.buttonPrimary)
                 .accessibilityIdentifier("newSessionWorktree")
             }
-        } footer: {
-            if runnerState.offersWorktree {
-                Text("Edits happen on their own branch. Merge it back yourself.")
+        }, footer: {
+            VStack(alignment: .leading, spacing: ForkSpacing.s4) {
+                if let line = NewSessionCopy.isolationLine(runners, id: runnerState.selectedRunner) {
+                    Text(line).accessibilityIdentifier("newSessionIsolation")
+                }
+                Text(NewSessionCopy.agentFooter)
+                ProjectIsolationNote(runners: runners)
+                if runnerState.offersWorktree {
+                    Text("Edits happen on their own branch. Merge it back yourself.")
+                }
             }
-        }
+        })
     }
 }

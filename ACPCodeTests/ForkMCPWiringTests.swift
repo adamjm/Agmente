@@ -85,8 +85,14 @@ final class ForkMCPWiringTests: XCTestCase {
             container: controller.container,
             keychain: KeychainStore(service: "com.acpcode.tests.mcpwire.\(UUID().uuidString)")
         )
+        DeviceApprovalPins(gatewayID: "0123456789abcdef0123456789abcdef", deviceID: "phone").save(serverId: serverId)
+        RunnerControlMemory.save(.object(["modes": .object(["currentModeId": .string("a"), "availableModes": .array([
+            .object(["id": .string("a"), "name": .string("A")])])])]), serverId: serverId, runnerId: "r")
+        XCTAssertNotNil(RunnerControlMemory.offer(serverId: serverId, runnerId: "r"))
         storage.deleteServer(id: serverId)
 
+        XCTAssertNil(DeviceApprovalPins.load(serverId: serverId), "the approval pins go with the server")
+        XCTAssertNil(RunnerControlMemory.offer(serverId: serverId, runnerId: "r"))
         XCTAssertNil(try MCPHeaderStore().get(entryId: entry.id, kind: .header, name: "Authorization"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileModel.fileURL.path))
     }

@@ -436,14 +436,22 @@ struct SessionPlaceholderView: View {
     var body: some View {
         VStack(spacing: 12) {
             PixelBot()
-            Text(onAddServer == nil ? "Create a session to start chatting." : "Add or pick a server to start chatting.")
+            Text(onAddServer == nil ? "Create a session to start chatting." : "Pair this phone with your computer to start chatting.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(ForkColor.textSecondary)
+            if onAddServer != nil {
+                Text("Tap Scan code. The next screen shows the command to run on your computer, then scans the code it prints.")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .accessibilityIdentifier("emptyStatePairingHint")
+            }
             if let onAddServer {
                 Button(action: onAddServer) {
-                    Label("Add Server", systemImage: "plus.circle")
+                    Label("Scan code", systemImage: "qrcode.viewfinder")
                 }
+                .frame(minHeight: 44)
                 .accessibilityIdentifier("emptyStateAddServerButton")
             }
             

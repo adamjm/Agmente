@@ -14,8 +14,15 @@ final class ToolRulesModel: ObservableObject {
         let review: String?
         let definition: String
         let schema: String
+        let reversible: Bool
+        let reportsReversible: Bool
         var id: String { name }
     }
+
+    /// Shown beside Runs when a tool is not marked as undoable.
+    static let notReversibleReason = "Not marked as reversible"
+    static let alwaysAsksReason = "Always asks"
+
 
     /// Search appears above this many tools (plan 6.7).
     static let searchThreshold = 20
@@ -32,12 +39,14 @@ final class ToolRulesModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var draftRules: [String: ProdRule] = [:]
     @Published private(set) var draftClasses: [String: ProdToolClass] = [:]
+    @Published private(set) var draftReversible: [String: Bool] = [:]
     @Published var searchText = ""
 
     let serverId: String
     private(set) var tools: [ProdTool] = []
     private var initialRules: [String: ProdRule] = [:]
     private var initialClasses: [String: ProdToolClass] = [:]
+    private var initialReversible: [String: Bool] = [:]
     private let service: any ProductivityService
     private let gate: any ProductivityGate
     private var loadCount = 0
@@ -50,7 +59,7 @@ final class ToolRulesModel: ObservableObject {
     }
 
     var hasUnsavedChanges: Bool {
-        draftRules != initialRules || draftClasses != initialClasses
+        draftRules != initialRules || draftClasses != initialClasses || draftReversible != initialReversible
     }
 
     /// Save is also offered when a tool waits for review, or the screen shows a rule the gateway does not hold,
@@ -93,17 +102,37 @@ final class ToolRulesModel: ObservableObject {
         tools = loaded
         var rules: [String: ProdRule] = [:]
         var classes: [String: ProdToolClass] = [:]
+        var reversible: [String: Bool] = [:]
         for tool in loaded {
             classes[tool.name] = tool.toolClass
+            reversible[tool.name] = tool.reversible
             // New and changed tools stay Off until the owner saves them (plan 6.7).
             var rule: ProdRule = (tool.isNew || tool.isChanged) ? .off : tool.rule
             if tool.toolClass == .send, rule == .runs { rule = .asks }
+            // A gateway that reports the flag holds Runs to it, so a stored Runs on a tool not marked undoable shows as Asks.
+            if tool.reportsReversible, !tool.reversible, rule == .runs { rule = .asks }
             rules[tool.name] = rule
         }
         initialRules = rules
         initialClasses = classes
+        initialReversible = reversible
         draftRules = rules
         draftClasses = classes
+        draftReversible = reversible
+    }
+
+    func reversible(_ name: String) -> Bool {
+        draftReversible[name] ?? false
+    }
+
+    func reportsReversible(_ name: String) -> Bool {
+        tools.first { $0.name == name }?.reportsReversible ?? false
+    }
+
+    /// Runs is possible only for a tool that is not a sending tool, and, on a gateway that reports the flag, only
+    /// for a tool marked as undoable.
+    func canRun(_ name: String) -> Bool {
+        !isSendLike(name) && (!reportsReversible(name) || reversible(name))
     }
 
     func toolClass(_ name: String) -> ProdToolClass {
@@ -123,13 +152,25 @@ final class ToolRulesModel: ObservableObject {
     }
 
     func allowedRules(_ name: String) -> [ProdRule] {
-        isSendLike(name) ? [.asks, .off] : ProdRule.allCases
+        canRun(name) ? ProdRule.allCases : [.asks, .off]
     }
 
     /// The reason a rule cannot be picked for a tool, or nil when it can.
     func disabledReason(_ name: String, _ rule: ProdRule) -> String? {
-        if isSendLike(name), rule == .runs { return "Always asks" }
+        guard rule == .runs else { return nil }
+        if isSendLike(name) { return ToolRulesModel.alwaysAsksReason }
+        if !canRun(name) { return ToolRulesModel.notReversibleReason }
         return nil
+    }
+
+    /// Marks a tool as undoable or not, for the draft. Turning it off drops Runs to Asks, because Runs needs it.
+    /// Nothing is sent until Save, which asks for Face ID. Turning it on needs the same review as a rule.
+    @discardableResult
+    func setReversible(_ on: Bool, for name: String) -> Bool {
+        guard !isSaving, draftRules[name] != nil, reportsReversible(name) else { return false }
+        draftReversible[name] = on
+        if !on, rule(name) == .runs { draftRules[name] = .asks }
+        return true
     }
 
     @discardableResult
@@ -144,6 +185,10 @@ final class ToolRulesModel: ObservableObject {
     func moveTool(_ name: String) -> Bool {
         guard !isSaving, !isSendLike(name), let current = draftClasses[name] else { return false }
         draftClasses[name] = current == .read ? .change : .read
+        // A class change clears the undo mark, as the gateway does. On a gateway that reports the mark, Runs then
+        // needs a new one, so Runs drops to Asks.
+        draftReversible[name] = false
+        if reportsReversible(name), rule(name) == .runs { draftRules[name] = .asks }
         return true
     }
 
@@ -167,7 +212,9 @@ final class ToolRulesModel: ObservableObject {
                     rule: rule(tool.name),
                     review: tool.isNew ? "New" : (tool.isChanged ? "Changed" : nil),
                     definition: tool.definition,
-                    schema: tool.schema)
+                    schema: tool.schema,
+                    reversible: reversible(tool.name),
+                    reportsReversible: tool.reportsReversible)
             }
     }
 
@@ -193,8 +240,9 @@ final class ToolRulesModel: ObservableObject {
         let updated = tools.map { tool -> ProdTool in
             var copy = tool
             copy.toolClass = toolClass(tool.name)
+            copy.reversible = reversible(tool.name)
             let picked = rule(tool.name)
-            copy.rule = (isSendLike(tool.name) && picked == .runs) ? .asks : picked
+            copy.rule = (!canRun(tool.name) && picked == .runs) ? .asks : picked
             return copy
         }
         guard await gate.confirm(reason: "Save tool rules for \(serverName)") else {

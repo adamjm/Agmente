@@ -82,11 +82,28 @@ public final class ACPClientManager: ObservableObject {
 
     // MARK: - Configuration
 
-    /// Maximum number of automatic reconnection attempts before giving up.
+    /// Maximum number of automatic reconnection attempts in one outage. The default is 3, which the tests rely on.
+    /// The app passes `keepTryingReconnects` at construction (FR-92). The count starts again when the network
+    /// returns or the app comes to the foreground (`resumeConnectionIfNeeded`).
     public var maxReconnectAttempts: Int = 3
 
-    /// Base delay between reconnection attempts (doubles with each attempt).
+    /// Attempt limit for a phone that must keep trying while it is active: waits are at most `ReconnectPolicy.maxDelay`.
+    public static let keepTryingReconnects = Int.max
+
+    /// Waits before a retry. Tests replace it with a fake clock; the default really waits.
+    public var reconnectSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+        try? await Task.sleep(nanoseconds: UInt64(max(seconds, 0) * 1_000_000_000))
+    }
+
+    /// The random part of the retry wait, from 0 to 1. Tests fix it.
+    public var reconnectJitter: @Sendable () -> Double = { Double.random(in: 0...1) }
+
+    /// Base delay between reconnection attempts (doubles with each attempt, up to `ReconnectPolicy.maxDelay`).
     public var reconnectBaseDelay: TimeInterval = 1.0
+
+    /// True while the app is in the foreground. Automatic reconnection waits while it is false. The app sets it
+    /// from its scene phase.
+    public static var isAppActive: Bool = true
 
     /// Timeout for health check pings.
     public var healthCheckTimeout: TimeInterval = 8.0
@@ -113,6 +130,8 @@ public final class ACPClientManager: ObservableObject {
     public var endpointPolicy: ((URL) -> Error?)?
     private var userInitiatedDisconnect: Bool = false
     private var reconnectTask: Task<Void, Never>?
+    /// Counts the retry timers made. A timer whose number is no longer current does nothing.
+    private var reconnectGeneration = 0
     private var reconnectAttempts: Int = 0
     private var connectContinuation: CheckedContinuation<Bool, Never>?
     private var initializeContinuation: CheckedContinuation<Bool, Never>?
@@ -123,8 +142,9 @@ public final class ACPClientManager: ObservableObject {
     /// The service whose attempt ran past `connectDeadline`. Its late replies are ignored.
     private weak var expiredService: ACPService?
 
-    private let networkMonitor = NWPathMonitor()
-    private let networkMonitorQueue = DispatchQueue(label: "ACPClientManager.NetworkMonitor")
+    private var pathMonitor: NetworkPathMonitoring?
+    /// When the current connection was made, so a connection that lasted `ReconnectPolicy.stableAfter` resets the wait.
+    private var connectedSince: Date?
     private let defaults: UserDefaults
     private let serviceFactory: ((ACPClientConfiguration, JSONEncoder) -> ACPService)?
     private let lastConnectedAtKey = "ACPClientManager.lastConnectedAt"
@@ -150,10 +170,13 @@ public final class ACPClientManager: ObservableObject {
     public init(
         defaults: UserDefaults = .standard,
         shouldStartNetworkMonitoring: Bool = true,
-        serviceFactory: ((ACPClientConfiguration, JSONEncoder) -> ACPService)? = nil
+        serviceFactory: ((ACPClientConfiguration, JSONEncoder) -> ACPService)? = nil,
+        pathMonitor: NetworkPathMonitoring? = nil,
+        maxReconnectAttempts: Int = 3
     ) {
         self.defaults = defaults
         self.serviceFactory = serviceFactory
+        self.maxReconnectAttempts = maxReconnectAttempts
 
         // Load last connected timestamp
         let timestamp = defaults.double(forKey: lastConnectedAtKey)
@@ -162,27 +185,22 @@ public final class ACPClientManager: ObservableObject {
         }
 
         if shouldStartNetworkMonitoring {
-            startNetworkMonitoring()
+            startNetworkMonitoring(pathMonitor ?? SystemNetworkPathMonitor())
         }
-    }
-
-    deinit {
-        networkMonitor.cancel()
     }
 
     // MARK: - Network Monitoring
 
-    private func startNetworkMonitoring() {
-        networkMonitor.pathUpdateHandler = { [weak self] path in
+    private func startNetworkMonitoring(_ monitor: NetworkPathMonitoring) {
+        pathMonitor = monitor
+        monitor.start { [weak self] available in
             Task { @MainActor in
-                self?.handleNetworkPathChange(path)
+                self?.handleNetworkPathChange(available: available)
             }
         }
-        networkMonitor.start(queue: networkMonitorQueue)
     }
 
-    private func handleNetworkPathChange(_ path: NWPath) {
-        let available = path.status == .satisfied
+    private func handleNetworkPathChange(available: Bool) {
         guard available != isNetworkAvailable else { return }
         isNetworkAvailable = available
 
@@ -286,17 +304,33 @@ public final class ACPClientManager: ObservableObject {
             do {
                 try await service.connect()
                 guard expiredService !== service else { return }
+                guard self.service === service else {
+                    completion?(false)
+                    await service.disconnect()
+                    return
+                }
                 delegate?.clientManager(self, didCreateService: service)
                 resolveContinuation(success: true, completion: completion)
             } catch {
                 // An attempt that already failed by deadline must not overwrite that state.
                 guard expiredService !== service else { return }
+                // Another server was picked meanwhile: this failure is not about the connection in use, so it must
+                // not change its state or turn its reconnection off.
+                guard self.service === service else {
+                    completion?(false)
+                    return
+                }
                 log("Connect error: \(error)")
                 delegate?.clientManager(self, didEncounterError: error)
                 isConnecting = false
                 connectionState = .failed(error)
                 delegate?.clientManager(self, didChangeState: connectionState)
                 resolveContinuation(success: false, completion: completion)
+                if ReconnectPolicy.stopsRetrying(error) {
+                    shouldAutoReconnect = false
+                    log("The gateway refused the credentials; automatic reconnection is off")
+                    return
+                }
                 scheduleReconnectAttempt()
             }
         }
@@ -335,21 +369,22 @@ public final class ACPClientManager: ObservableObject {
         }
     }
 
-    /// Fails an attempt that ran past `connectDeadline`. The socket is dropped, so a late reply cannot revive it,
-    /// and no automatic retry runs: the person tries again.
+    /// Fails an attempt that ran past `connectDeadline`. The socket is dropped, so a late reply cannot revive it.
+    /// A manager that keeps trying (FR-92) waits and tries again; one with an attempt limit stops here.
     private func failUnreachable(host: String) {
         log("No connection within \(connectDeadline)s to \(host); failing the attempt")
         let stale = service
         expiredService = stale
         service = nil
         isConnecting = false
-        shouldAutoReconnect = false
+        shouldAutoReconnect = maxReconnectAttempts == Self.keepTryingReconnects
         reconnectTask?.cancel()
         reconnectTask = nil
         resetInitializationState()
         resetSessionTracking()
         connectionState = .failed(UnreachableEndpointError(host: host))
         delegate?.clientManager(self, didChangeState: connectionState)
+        scheduleReconnectAttempt()
         Task { @MainActor in
             await stale?.disconnect()
         }
@@ -508,11 +543,25 @@ public final class ACPClientManager: ObservableObject {
 
     // MARK: - Reconnection
 
+    /// A connection ended. The wait starts again from the beginning only when that connection lasted long enough to
+    /// count as stable (`ReconnectPolicy.isStable`); a short one keeps the growing wait.
+    private func noteDropped() {
+        if let connectedSince, ReconnectPolicy.isStable(connectedFor: Date().timeIntervalSince(connectedSince)) {
+            reconnectAttempts = 0
+        }
+        connectedSince = nil
+    }
+
+    /// Starts the wait before the next attempt. It does nothing while a wait is already running (one retry loop at a
+    /// time), while connected or connecting, when offline, in the background or after the attempt limit. Each call
+    /// that starts a wait counts one attempt, so one failure counts once even when two signals report it.
     private func scheduleReconnectAttempt() {
         guard shouldAutoReconnect else { return }
-        guard isNetworkAvailable else {
-            reconnectTask?.cancel()
-            reconnectTask = nil
+        guard reconnectTask == nil else { return }
+        guard !isConnecting, connectionState != .connected else { return }
+        guard isNetworkAvailable else { return }
+        guard ACPClientManager.isAppActive else {
+            // In the background no timer runs. Coming back to the foreground connects at once (resumeConnectionIfNeeded).
             return
         }
         guard reconnectAttempts < maxReconnectAttempts else {
@@ -520,18 +569,25 @@ public final class ACPClientManager: ObservableObject {
             log("Reached maximum reconnect attempts (\(maxReconnectAttempts)); stopping auto-retry")
             return
         }
-        guard !isConnecting, connectionState != .connected else { return }
         guard let config = currentConfig else { return }
 
-        reconnectTask?.cancel()
         reconnectAttempts += 1
-
-        let delay = reconnectBaseDelay * pow(2.0, Double(reconnectAttempts - 1))
+        reconnectGeneration += 1
+        let generation = reconnectGeneration
+        let delay = ReconnectPolicy.delay(
+            attempt: reconnectAttempts,
+            base: reconnectBaseDelay,
+            jitter: reconnectJitter()
+        )
+        let sleep = reconnectSleep
         reconnectTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            await sleep(delay)
             await MainActor.run {
-                guard let self else { return }
+                guard let self, !Task.isCancelled, generation == self.reconnectGeneration else { return }
+                self.reconnectTask = nil
                 guard self.shouldAutoReconnect,
+                      ACPClientManager.isAppActive,
+                      self.isNetworkAvailable,
                       self.connectionState != .connected,
                       !self.isConnecting else { return }
                 self.connect(config: config, resetReconnectAttempts: false)
@@ -652,7 +708,8 @@ extension ACPClientManager: ACPServiceDelegate {
         switch state {
         case .connected:
             isConnecting = false
-            reconnectAttempts = 0
+            // The wait is not reset here: a connection that drops at once must not restart the wait (see noteDropped).
+            connectedSince = Date()
             reconnectTask?.cancel()
             reconnectTask = nil
             let now = Date()
@@ -661,17 +718,24 @@ extension ACPClientManager: ACPServiceDelegate {
             resolveContinuation(success: true, completion: nil)
             autoInitializeIfNeeded()
 
-        case .failed:
+        case .failed(let error):
             isConnecting = false
             resetInitializationState()
             resetSessionTracking()
             resolveContinuation(success: false, completion: nil)
+            noteDropped()
+            if ReconnectPolicy.stopsRetrying(error) {
+                shouldAutoReconnect = false
+                log("The gateway refused the credentials; automatic reconnection is off")
+                return
+            }
             scheduleReconnectAttempt()
 
         case .disconnected:
             isConnecting = false
             resetInitializationState()
             resetSessionTracking()
+            noteDropped()
             scheduleReconnectAttempt()
 
         case .connecting:

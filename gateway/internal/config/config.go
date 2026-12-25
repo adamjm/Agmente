@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -57,6 +56,8 @@ type Limits struct {
 	ApprovalTimeoutSeconds    int64 `json:"approvalTimeoutSeconds"`
 	IdleSeconds               int64 `json:"idleSeconds"`
 	StallSeconds              int64 `json:"stallSeconds"` // a turn with no event for this long is flagged stalled (D-106)
+	// EventRetentionDays removes sessions unused for this many days; 0 is off (phase 23, FR-93).
+	EventRetentionDays int64 `json:"eventRetentionDays"`
 }
 
 // Runner says how a project's agent starts (D-025): "host" (tests and development only),
@@ -139,6 +140,11 @@ type Config struct {
 	GitHosts []string
 	// Productivity is the productivity area block; nil when absent (the area is off).
 	Productivity *Productivity
+	// MCPProxyPort is the loopback port of the MCP proxy for coding sessions (D-168, PLAN 24.2). 0
+	// when absent. The productivity block's proxyPort takes its place when that block is present.
+	MCPProxyPort int
+	// Builder is the builder block (D-165); nil when absent.
+	Builder *Builder
 }
 
 // limitKeys in the order of DEFAULT_LIMITS (SPEC NFR-3, NFR-4, NFR-5).
@@ -155,6 +161,7 @@ var defaultLimits = map[string]int64{
 	"approvalTimeoutSeconds":    43200,            // NFR-10: 12 h, then reject (D-031)
 	"idleSeconds":               1800,             // NFR-10: idle close after 30 min (D-032)
 	"stallSeconds":              600,              // D-106: a turn with no event for this long is flagged stalled
+	"eventRetentionDays":        0,                // FR-93: off by default; 7 to 3650 when on
 }
 
 var (
@@ -280,75 +287,22 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 
 	pushCfg := validatePush(raw.Get("push"), add)
 
-	var runner Runner
-	rv := raw.Get("runner")
-	kind, _ := rv.Get("kind").StringValue()
-	switch kind {
-	case "host":
-		if allow := rv.Get("allowHost"); allow == nil || allow.Kind != jsonv.Bool || !allow.B {
-			add("runner.kind \"host\" runs agents without a container; it needs runner.allowHost: true and is for tests and development only (D-008)")
+	sharedRV := raw.Get("runner")
+	sharedAllowHost := sharedRV.Get("allowHost")
+	allowHost := sharedAllowHost != nil && sharedAllowHost.Kind == jsonv.Bool && sharedAllowHost.B
+	var plain []*agentSpec // the runners without a runner block of their own: they use the shared one
+	for i := range agents.specs {
+		if agents.specs[i].runnerRaw == nil {
+			plain = append(plain, &agents.specs[i])
 		}
-		runner = Runner{Kind: "host"}
-	case "srt":
-		runner = validateSRT(rv, roots, stateDir, agents.specs, add)
-	case "podman", "apple":
-		for i := range agents.specs {
-			sp := &agents.specs[i]
-			image, ok := sp.imageRaw.StringValue()
-			if !ok || image == "" || strings.HasPrefix(image, "-") {
-				add("%s must name the project image, for example \"acpcode-bob:2.0.9\"", agents.imageLabel(sp.ID))
-			}
-			sp.Image = image
-		}
-		podman, cli := "podman", "container"
-		if kind == "apple" {
-			cli = "container"
-			if p := rv.Get("container"); !p.IsNull() {
-				s, ok := p.StringValue()
-				if !ok || !filepath.IsAbs(s) {
-					add("runner.container must be an absolute path to the Apple container binary")
-				}
-				cli = s
-			}
-		} else if p := rv.Get("podman"); !p.IsNull() {
-			s, ok := p.StringValue()
-			if !ok || !filepath.IsAbs(s) {
-				add("runner.podman must be an absolute path to the podman binary")
-			}
-			podman = s
-		}
-		runner = Runner{Kind: kind, Podman: podman, Container: cli}
-		if kind == "apple" {
-			runner.Podman = ""
-			if d := rv.Get("dns"); !d.IsNull() {
-				s, ok := d.StringValue()
-				if !ok || net.ParseIP(s) == nil {
-					add("runner.dns must be an IP address of a nameserver, for example \"1.1.1.1\"")
-				} else {
-					runner.DNS = s
-				}
-			}
-		} else {
-			runner.Container = ""
-		}
-		for _, id := range []struct {
-			key string
-			dst *int
-		}{{"containerUid", &runner.ContainerUID}, {"containerGid", &runner.ContainerGID}} {
-			v := rv.Get(id.key)
-			if v.IsNull() {
-				continue
-			}
-			n, ok := v.Int()
-			if !ok || n < 1 || n > 65535 {
-				add("runner.%s must be an integer from 1 to 65535 (the user inside the image; 0 would be root)", id.key)
-				continue
-			}
-			*id.dst = int(n)
-		}
-	default:
-		add("runner.kind must be \"podman\", \"apple\", \"srt\" or \"host\"")
 	}
+	runner := validateRunnerKind(sharedRV, "runner", plain, roots, stateDir, allowHost, agents, add)
+	for i := range agents.specs {
+		if agents.specs[i].runnerRaw == nil {
+			agents.specs[i].Runner = runner
+		}
+	}
+	agents.validateOwnBlocks(sharedRV, roots, stateDir, allowHost, add)
 
 	limits := map[string]int64{}
 	for k, v := range defaultLimits {
@@ -375,6 +329,15 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 			continue
 		}
 		limits[key] = n
+	}
+	// eventRetentionDays is the one limit where 0 is a value (off), so it is read apart (FR-93).
+	if v, ok := limitValue("eventRetentionDays"); ok {
+		n, isInt := v.Int()
+		if !isInt || (n != 0 && (n < 7 || n > 3650)) {
+			add("limits.eventRetentionDays must be 0 (off) or from 7 to 3650")
+		} else {
+			limits["eventRetentionDays"] = n
+		}
 	}
 	if rawLimits != nil && rawLimits.Kind == jsonv.Object {
 		for _, key := range rawLimits.Keys {
@@ -405,10 +368,27 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 	})
 	errs = append(errs, prodErrs...)
 
+	mcpProxyPort := 0
+	if mp := raw.Get("mcpProxyPort"); !mp.IsNull() {
+		n, ok := mp.Int()
+		if !ok || n < 1 || n > 65535 || n == port {
+			errs = append(errs, "mcpProxyPort must be a port from 1 to 65535, other than listen.port")
+		} else {
+			mcpProxyPort = int(n)
+		}
+	}
+	workspace := ""
+	if prodCfg != nil {
+		workspace = prodCfg.Workspace
+	}
+	builderCfg, builderErrs := validateBuilder(raw.Get("builder"), roots, workspace)
+	errs = append(errs, builderErrs...)
+
 	if len(errs) > 0 {
 		return nil, &Error{errs}
 	}
 	return &Config{
+		MCPProxyPort:   mcpProxyPort,
 		Push:           pushCfg,
 		Files:          filesCfg,
 		Runner:         runner,
@@ -424,6 +404,7 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 		Connector:      connectorCfg,
 		GitHosts:       gitHosts,
 		Productivity:   prodCfg,
+		Builder:        builderCfg,
 		Roots:          roots,
 		StateDir:       filepath.Clean(stateDir),
 		Limits: Limits{
@@ -437,6 +418,7 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 			IdleSeconds:               min(limits["idleSeconds"], math.MaxInt32),
 			StallSeconds:              min(limits["stallSeconds"], math.MaxInt32),
 			LockoutSeconds:            min(limits["lockoutSeconds"], math.MaxInt32),
+			EventRetentionDays:        limits["eventRetentionDays"],
 		},
 	}, nil
 }

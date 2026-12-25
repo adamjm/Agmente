@@ -16,6 +16,10 @@ func loadExample(t *testing.T, name string) (*Config, error) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	// The productivity workspace must exist inside the project root (productivity.workspace).
+	if err := os.MkdirAll(filepath.Join(dir, "projects", "workspace"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	secrets := filepath.Join(dir, "claude.env")
 	if err := os.WriteFile(secrets, []byte("ANTHROPIC_AUTH_TOKEN="+testSecretValue+"\nANTHROPIC_MODEL=m\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -33,8 +37,12 @@ func TestMacSRTExampleLoadsWithTwoRunners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.mac-srt.example.json does not load: %v", err)
 	}
-	if cfg.Runner.Kind != "srt" || cfg.DefaultRunner != "bob" || len(cfg.Runners) != 2 {
+	if cfg.Runner.Kind != "srt" || cfg.DefaultRunner != "bob" || len(cfg.Runners) != 4 {
 		t.Fatalf("runner %q default %q runners %d", cfg.Runner.Kind, cfg.DefaultRunner, len(cfg.Runners))
+	}
+	// The productivity example: two omp runners, one without a shell (plan 10.9).
+	if cfg.Productivity == nil || cfg.Productivity.Runner != "assistant" || cfg.Productivity.ShellRunner != "assistant-shell" {
+		t.Fatalf("productivity = %+v", cfg.Productivity)
 	}
 	bob, _ := cfg.Agent("bob")
 	if strings.Join(bob.AllowedDomains, " ") != "api.us-east.bob.ibm.com bob.ibm.com iam.cloud.ibm.com" || bob.SecretsFile != "" {

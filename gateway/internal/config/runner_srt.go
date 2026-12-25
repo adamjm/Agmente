@@ -24,20 +24,20 @@ var srtDomainPattern = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0
 // regions: the srt command must not lie inside them, or the sandboxed agent could rewrite it.
 // specs are the parsed runners: each ends with its own allowedDomains and allowRead when it set
 // them, else the shared lists of this block, and must have at least one domain (D-126).
-func validateSRT(rv *jsonv.Value, roots []string, stateDir string, specs []agentSpec, add func(string, ...any)) Runner {
+func validateSRT(rv *jsonv.Value, prefix string, roots []string, stateDir string, specs []*agentSpec, add func(string, ...any)) Runner {
 	r := Runner{Kind: "srt"}
 	for _, key := range rv.Keys {
 		switch key {
 		case "kind", "srt", "allowedDomains", "allowRead", "weakerNetworkIsolation", "allowLocalBinding":
 		default:
-			add("runner.%s is not a known key for runner.kind \"srt\"", key)
+			add("%s.%s is not a known key for runner.kind \"srt\"", prefix, key)
 		}
 	}
 
 	bin, ok := rv.Get("srt").StringValue()
 	switch {
 	case !ok || !filepath.IsAbs(bin):
-		add("runner.srt must be an absolute path to the srt command (npm install -g @anthropic-ai/sandbox-runtime)")
+		add("%s.srt must be an absolute path to the srt command (npm install -g @anthropic-ai/sandbox-runtime)", prefix)
 	default:
 		r.SRT = filepath.Clean(bin)
 		regions := append([]string{stateDir}, roots...)
@@ -51,7 +51,7 @@ func validateSRT(rv *jsonv.Value, roots []string, stateDir string, specs []agent
 				// to /private/var on a Mac, so one side alone misses a path given the other way.
 				for _, reg := range []string{region, resolved(region)} {
 					if Within(p, reg) {
-						add("runner.srt must lie outside the project roots and the state folder: the agent can write there and could replace it")
+						add("%s.srt must lie outside the project roots and the state folder: the agent can write there and could replace it", prefix)
 						break refused
 					}
 				}
@@ -60,14 +60,13 @@ func validateSRT(rv *jsonv.Value, roots []string, stateDir string, specs []agent
 	}
 
 	if dv := rv.Get("allowedDomains"); !dv.IsNull() {
-		r.AllowedDomains = parseSRTDomains(dv, "runner", add)
+		r.AllowedDomains = parseSRTDomains(dv, prefix, add)
 	}
-	r.AllowRead = parseSRTAllowRead(rv.Get("allowRead"), "runner", add)
+	r.AllowRead = parseSRTAllowRead(rv.Get("allowRead"), prefix, add)
 
 	// Each runner takes its own lists when it set them, else the shared ones.
 	sharedMissing := false
-	for i := range specs {
-		sp := &specs[i]
+	for _, sp := range specs {
 		if !sp.hasDomains {
 			sp.AllowedDomains = slices.Clone(r.AllowedDomains)
 			if rv.Get("allowedDomains").IsNull() {
@@ -79,19 +78,19 @@ func validateSRT(rv *jsonv.Value, roots []string, stateDir string, specs []agent
 		}
 	}
 	if sharedMissing {
-		add("runner.allowedDomains must list 1 to %d hosts the agent may reach (Bob's own service at least), for example \"*.example.com\"; or give every runner its own allowedDomains", maxSRTDomains)
+		add("%s.allowedDomains must list 1 to %d hosts the agent may reach (Bob's own service at least), for example \"*.example.com\"; or give every runner its own allowedDomains", prefix, maxSRTDomains)
 	}
 
 	if wv := rv.Get("weakerNetworkIsolation"); !wv.IsNull() {
 		if wv.Kind != jsonv.Bool {
-			add("runner.weakerNetworkIsolation must be true or false")
+			add("%s.weakerNetworkIsolation must be true or false", prefix)
 		} else {
 			r.WeakerNetworkIsolation = wv.B
 		}
 	}
 	if lv := rv.Get("allowLocalBinding"); !lv.IsNull() {
 		if lv.Kind != jsonv.Bool {
-			add("runner.allowLocalBinding must be true or false")
+			add("%s.allowLocalBinding must be true or false", prefix)
 		} else {
 			r.AllowLocalBinding = lv.B
 		}
@@ -100,7 +99,7 @@ func validateSRT(rv *jsonv.Value, roots []string, stateDir string, specs []agent
 }
 
 // parseSRTDomains reads an allowedDomains list: 1 to maxSRTDomains hosts, duplicates dropped. what
-// names the owner in error messages ("runner" or "runners.<id>").
+// names the owner in error messages ("runner" or "runners.<id>.runner").
 func parseSRTDomains(dv *jsonv.Value, what string, add func(string, ...any)) []string {
 	if dv.IsNull() || dv.Kind != jsonv.Array || len(dv.Arr) == 0 || len(dv.Arr) > maxSRTDomains {
 		add("%s.allowedDomains must list 1 to %d hosts the agent may reach (Bob's own service at least), for example \"*.example.com\"", what, maxSRTDomains)

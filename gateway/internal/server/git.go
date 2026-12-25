@@ -32,9 +32,13 @@ const (
 // (case-insensitive), so everything under a folder called "secrets" is hidden too.
 var secretPatterns = []string{".env", ".env.*", "*.pem", "*.key", "*.p12", "*.p8", "id_rsa*", "*secret*", ".npmrc", ".netrc"}
 
+// foldName lowers a name as a case-insensitive file system compares it: APFS reads "ſecrets" as
+// "secrets", which ToLower alone does not.
+func foldName(s string) string { return strings.ToLower(strings.ToUpper(s)) }
+
 func isSecretPath(p string) bool {
 	for _, part := range strings.Split(p, "/") {
-		lower := strings.ToLower(part)
+		lower := foldName(part)
 		for _, pat := range secretPatterns {
 			if ok, _ := path.Match(pat, lower); ok {
 				return true

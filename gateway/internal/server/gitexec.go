@@ -66,7 +66,8 @@ func gitCommand(path string, args ...string) []string {
 // runGit runs git for a project with the safe flags. extraEnv holds gateway-built variables such
 // as GIT_INDEX_FILE.
 func (s *Server) runGit(ctx context.Context, p store.Project, extraEnv []string, stdin []byte, args ...string) (gitResult, error) {
-	return s.runner.exec(ctx, p, s.projectHome(p.ID), gitCommand(p.Path, args...), extraEnv, stdin)
+	p = s.execProject(p)
+	return s.runnerFor(p.Runner).exec(ctx, p, s.projectHome(p.ID), gitCommand(p.Path, args...), extraEnv, stdin)
 }
 
 // gitLimitKey carries a longer time limit in a context (see withGitLimit).

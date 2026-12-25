@@ -22,7 +22,8 @@ func TestProjectDenyPathsRoundTripAndSchema2Migration(t *testing.T) {
 	}
 	// Rebuild the schema 2 shape: no deny_paths column.
 	dropV11Columns(t, s.db)
-	for _, q := range []string{`DROP TABLE session_mcp`, `DROP TABLE git_credentials`, `DROP TABLE session_usage`, `DROP TABLE push_tokens`, `ALTER TABLE projects DROP COLUMN watch_skip`, `ALTER TABLE projects DROP COLUMN deny_paths`, `ALTER TABLE projects DROP COLUMN auto_approve`, `ALTER TABLE projects DROP COLUMN runner`, `PRAGMA user_version = 2`} {
+	dropOwnerOff(t, s.db)
+	for _, q := range []string{`DROP TABLE device_key_nonces`, `DROP TABLE device_keys`, `DROP TABLE session_mcp`, `DROP TABLE git_credentials`, `DROP TABLE session_usage`, `DROP TABLE push_tokens`, `ALTER TABLE projects DROP COLUMN watch_skip`, `ALTER TABLE projects DROP COLUMN deny_paths`, `ALTER TABLE projects DROP COLUMN auto_approve`, `ALTER TABLE projects DROP COLUMN runner`, `PRAGMA user_version = 2`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}

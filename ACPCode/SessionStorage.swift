@@ -200,6 +200,10 @@ final class SessionStorage {
             try? identities.delete(serverId: id)
             try? MCPServersModel.deleteStoredData(serverId: id)
             ProductivityCache.forgetServer(id)
+            // The approval key and its pins belong to this server only (D-161).
+            DeviceApprovalPins.remove(serverId: id)
+            try? KeychainDeviceKeyStore().deleteKey(serverId: id)
+            RunnerControlMemory.remove(serverId: id)
         } catch {
         }
     }
@@ -277,13 +281,30 @@ final class SessionStorage {
 
         let results = try viewContext.fetch(request)
         return results.map { stored in
-            StoredSessionInfo(
+            let title = stored.title.flatMap { $0.isEmpty ? nil : $0 } ?? firstPromptTitle(for: stored)
+            return StoredSessionInfo(
                 sessionId: stored.sessionId ?? "",
-                title: stored.title,
+                title: title,
                 cwd: stored.cwd,
                 updatedAt: stored.updatedAt
             )
         }
+    }
+
+    /// The title of a session with none: its first stored prompt (plan 27.2, item 2). Read once per cache load;
+    /// nothing is written.
+    private func firstPromptTitle(for session: StoredSession) -> String? {
+        let request = storedMessageRequest(for: session)
+        request.predicate = NSPredicate(format: "session == %@ AND role == %@", session, "user")
+        request.fetchLimit = 1
+        guard let first = try? viewContext.fetch(request).first else { return nil }
+        return SessionTitle.fromStoredChat([StoredMessageInfo(
+            messageId: first.messageId ?? UUID(),
+            role: "user",
+            content: first.content ?? "",
+            createdAt: first.createdAt ?? Date(),
+            segmentsData: nil
+        )])
     }
 
     /// Save or update a session for a given server.

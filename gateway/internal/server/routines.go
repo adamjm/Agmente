@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -32,6 +33,29 @@ import (
 // routineMu serialises the methods that change a routine's rows or files, so a save, a switch, a
 // delete and a draft cannot interleave. Runs take the run gate instead (routine_runs.go).
 var routineMu sync.Mutex
+
+// lockRoutines takes routineMu and a lock file in the state folder, so the host CLI's `routine put`
+// (another process) cannot interleave with the running gateway. Without it, the loser of a save race
+// removes the version folder the winner committed.
+func (s *Server) lockRoutines() (func(), *rpcError) {
+	routineMu.Lock()
+	f, err := os.OpenFile(filepath.Join(s.cfg.StateDir, routineLockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil {
+		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			f.Close()
+		}
+	}
+	if err != nil {
+		routineMu.Unlock()
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot lock the routines"}
+	}
+	return func() {
+		f.Close() // closing releases the lock
+		routineMu.Unlock()
+	}, nil
+}
+
+const routineLockName = "routines.lock"
 
 // Refusal reasons (data.reason). Input refusals are -32602; state refusals are -32001 (rpcRefused).
 const (
@@ -127,6 +151,7 @@ var routineWriteMethods = map[string]bool{
 
 // routineView is one routine as the app shows it. Files are not here; get returns them.
 type routineView struct {
+	Runner           string                `json:"runner,omitempty"` // the workspace runner the routine's runs use (D-169)
 	ID               string                `json:"id"`
 	Name             string                `json:"name"`
 	Enabled          bool                  `json:"enabled"`
@@ -172,7 +197,28 @@ func routineSchedule(r store.Routine) (schedule.Schedule, error) {
 	if err != nil {
 		return schedule.Schedule{}, err
 	}
-	return schedule.New(spec.Days, spec.Times, loc)
+	return spec.Build(loc)
+}
+
+// checkOnceNotPast refuses a once schedule whose date and time have already passed (D-169). Every
+// other kind is accepted as it is.
+func checkOnceNotPast(spec routines.ScheduleSpec, tz string, now time.Time) error {
+	if spec.Kind != schedule.KindOnce {
+		return nil
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return errors.New("schedule: the time zone is not known")
+	}
+	sch, err := spec.Build(loc)
+	if err != nil {
+		return err
+	}
+	occ, ok := sch.Once()
+	if !ok || !occ.At.After(now) {
+		return errors.New("schedule: the date and time must be in the future")
+	}
+	return nil
 }
 
 // toRoutineView builds the view of one routine with its last runs. The run list is read per routine,
@@ -188,6 +234,7 @@ func (s *Server) toRoutineView(ctx context.Context, r store.Routine, now time.Ti
 		Timezone: r.Timezone, CurrentVersion: r.CurrentVersion, RehearsedVersion: r.RehearsedVersion,
 		Rehearsed: r.CurrentVersion > 0 && r.RehearsedVersion == r.CurrentVersion, ServerIDs: r.ServerIDs,
 		Narrow: r.Narrow, Limits: limits, Created: r.Created, Updated: r.Updated, LastRuns: []runView{},
+		Runner: r.Runner,
 	}
 	if v.ServerIDs == nil {
 		v.ServerIDs = []string{}
@@ -240,6 +287,7 @@ func (s *Server) listRoutines(ctx context.Context) (any, *rpcError) {
 type routineGet struct {
 	Routine     routineView       `json:"routine"`
 	Files       map[string]string `json:"files"`
+	Skills      []skillView       `json:"skills,omitempty"` // extra skills of the version, by name (D-165)
 	Versions    []versionView     `json:"versions"`
 	ToolSummary map[string]any    `json:"toolSummary"`
 	WeekRuns    map[string]int    `json:"weekRuns"`
@@ -288,11 +336,14 @@ func (s *Server) getRoutine(ctx context.Context, params *jsonv.Value) (any, *rpc
 		return nil, routineInvalid("unknown version", "unknown_version")
 	}
 	if version > 0 {
-		agent, skill, err := s.readRoutineFiles(id, version, digest)
+		agent, skill, extras, err := s.readRoutineVersion(id, version, digest)
 		if err != nil {
 			return nil, routineRefused("the routine files cannot be read", reasonVersionMissing)
 		}
 		out.Files = map[string]string{"agent": string(agent), "skill": string(skill)}
+		for _, x := range extras {
+			out.Skills = append(out.Skills, skillView{Name: x.Name, Content: string(x.Content)})
+		}
 	}
 	view, err := s.toRoutineView(ctx, *r, time.Now())
 	if err != nil {
@@ -357,8 +408,11 @@ func nowText() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 // at). A change to anything a run uses writes a new version and pauses the routine (FR-62). A change
 // that only renames keeps the routine as it is.
 func (s *Server) saveRoutine(ctx context.Context, who audit.Who, params *jsonv.Value) (any, *rpcError) {
-	routineMu.Lock()
-	defer routineMu.Unlock()
+	unlock, lerr := s.lockRoutines()
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	tz := s.cfg.Productivity.Timezone
 	var cur *store.Routine
 	if presentKey(params, "id") {
@@ -400,10 +454,25 @@ func (s *Server) saveRoutine(ctx context.Context, who audit.Who, params *jsonv.V
 		}
 		next.Name = name
 	}
+	// The runner a run uses (D-169, FR-103). It is one of the workspace runners; absent keeps the
+	// current one, and a new routine takes the workspace's default. It is kept with the version: a
+	// change makes a new version, which is off until it is rehearsed (saveRoutine below).
+	if presentKey(params, "runner") {
+		id, ok := params.Get("runner").StringValue()
+		if !ok || !s.workspaceRunnerKnown(id) {
+			return nil, invalidParams("runner must be one of the productivity workspace's runners")
+		}
+		next.Runner = id
+	} else if cur == nil {
+		next.Runner = s.cfg.Productivity.Runner
+	}
 	schedJSON := ""
 	if presentKey(params, "schedule") {
 		spec, err := routines.ParseSchedule(params.Get("schedule").Marshal())
 		if err != nil {
+			return nil, invalidParams("%s", err)
+		}
+		if err := checkOnceNotPast(spec, tz, time.Now()); err != nil {
 			return nil, invalidParams("%s", err)
 		}
 		b, _ := json.Marshal(spec)
@@ -474,10 +543,11 @@ func (s *Server) saveRoutine(ctx context.Context, who audit.Who, params *jsonv.V
 	// Files: a new version needs both. An absent file keeps the current version's text. When both are
 	// given, files that cannot be read do not stop the save that replaces them.
 	var agent, skill []byte
+	var extras []routines.NamedSkill
 	if cur != nil {
 		digest, err := s.versionDigest(ctx, cur.ID, cur.CurrentVersion)
 		if err == nil {
-			agent, skill, err = s.readRoutineFiles(cur.ID, cur.CurrentVersion, digest)
+			agent, skill, extras, err = s.readRoutineVersion(cur.ID, cur.CurrentVersion, digest)
 		}
 		if err != nil && !(presentKey(params, "agent") && presentKey(params, "skill")) {
 			return nil, routineRefused("the routine files cannot be read", reasonVersionMissing)
@@ -520,11 +590,11 @@ func (s *Server) saveRoutine(ctx context.Context, who audit.Who, params *jsonv.V
 	}
 
 	runAffecting := filesChanged || schedJSON != cur.Schedule || (presentKey(params, "limits") && limitsText != cur.Limits) ||
-		!sameList(serverIDs, cur.ServerIDs) || !sameNarrow(narrow, cur.Narrow)
+		!sameList(serverIDs, cur.ServerIDs) || !sameNarrow(narrow, cur.Narrow) || next.Runner != cur.Runner
 	now := nowText()
 	next.Updated = now
 	if runAffecting {
-		if err := s.writeNewVersion(ctx, next, cur.CurrentVersion+1, agent, skill, now); err != nil {
+		if err := s.writeNewVersionSkills(ctx, next, cur.CurrentVersion+1, agent, skill, extras, now); err != nil {
 			return nil, err
 		}
 		s.audit.Log("routine_version", with(who, audit.Fields{Reason: "edited"}))
@@ -643,6 +713,11 @@ func (s *Server) versionDigest(ctx context.Context, id string, version int64) (s
 // version (store.SaveRoutineVersion). The row never changes before its files exist, so a failed save
 // leaves the routine as it was. The caller holds routineMu.
 func (s *Server) writeNewVersion(ctx context.Context, next store.Routine, n int64, agent, skill []byte, now string) *rpcError {
+	return s.writeNewVersionSkills(ctx, next, n, agent, skill, nil, now)
+}
+
+// writeNewVersionSkills is writeNewVersion with the version's extra skills (D-165).
+func (s *Server) writeNewVersionSkills(ctx context.Context, next store.Routine, n int64, agent, skill []byte, extras []routines.NamedSkill, now string) *rpcError {
 	failed := &rpcError{Code: rpcInternal, Message: "cannot save the routine files"}
 	rs, err := routines.NewStore(s.cfg.StateDir)
 	if err != nil {
@@ -653,7 +728,7 @@ func (s *Server) writeNewVersion(ctx context.Context, next store.Routine, n int6
 	if err := s.removeRoutineVersion(next.ID, n); err != nil {
 		return failed
 	}
-	digest, err := rs.WriteVersion(next.ID, n, agent, skill)
+	digest, err := rs.WriteVersionSkills(next.ID, n, agent, skill, extras)
 	if err != nil {
 		return failed
 	}
@@ -686,9 +761,19 @@ func (s *Server) removeRoutineVersion(id string, n int64) error {
 
 // createRoutine stores a new routine with its first version. It is disabled until rehearsed.
 func (s *Server) createRoutine(ctx context.Context, r store.Routine, agent, skill []byte, who audit.Who) (routineView, *rpcError) {
-	id, err := routines.NewID()
-	if err != nil {
-		return routineView{}, &rpcError{Code: rpcInternal, Message: "cannot make a routine id"}
+	return s.createRoutineWith(ctx, r, agent, skill, nil, who)
+}
+
+// createRoutineWith is createRoutine with extra skills, and with the id the caller chose when r.ID is
+// set (an agent import keeps its routine id across a retry, D-165).
+func (s *Server) createRoutineWith(ctx context.Context, r store.Routine, agent, skill []byte, extras []routines.NamedSkill, who audit.Who) (routineView, *rpcError) {
+	id := r.ID
+	if id == "" {
+		var err error
+		id, err = routines.NewID()
+		if err != nil {
+			return routineView{}, &rpcError{Code: rpcInternal, Message: "cannot make a routine id"}
+		}
 	}
 	now := nowText()
 	r.ID, r.Created, r.Updated = id, now, now
@@ -699,7 +784,7 @@ func (s *Server) createRoutine(ctx context.Context, r store.Routine, agent, skil
 	if r.Limits == "" {
 		r.Limits = limitsJSON(routines.DefaultLimits())
 	}
-	if rerr := s.writeNewVersion(ctx, r, 1, agent, skill, now); rerr != nil {
+	if rerr := s.writeNewVersionSkills(ctx, r, 1, agent, skill, extras, now); rerr != nil {
 		_ = s.removeRoutineFiles(id)
 		return routineView{}, rerr
 	}
@@ -740,8 +825,11 @@ func (s *Server) routineResult(ctx context.Context, id string) (any, *rpcError) 
 // setRoutineEnabled turns a routine on or off. Turning it on needs its current version rehearsed
 // (not_rehearsed otherwise). Turning it off records the owner as the reason.
 func (s *Server) setRoutineEnabled(ctx context.Context, who audit.Who, params *jsonv.Value) (any, *rpcError) {
-	routineMu.Lock()
-	defer routineMu.Unlock()
+	unlock, lerr := s.lockRoutines()
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	id, rerr := routineIDParam(params)
 	if rerr != nil {
 		return nil, rerr
@@ -818,8 +906,11 @@ func (s *Server) getRun(ctx context.Context, params *jsonv.Value) (any, *rpcErro
 // It holds the run gate, so no run can start between the check and the delete. Its pending proposals
 // are discarded with it; the retention sweep removes their arguments (D-148).
 func (s *Server) deleteRoutine(ctx context.Context, who audit.Who, params *jsonv.Value) (any, *rpcError) {
-	routineMu.Lock()
-	defer routineMu.Unlock()
+	unlock, lerr := s.lockRoutines()
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	id, rerr := routineIDParam(params)
 	if rerr != nil {
 		return nil, rerr
@@ -845,6 +936,7 @@ func (s *Server) deleteRoutine(ctx context.Context, who audit.Who, params *jsonv
 	if err := s.store.DeleteRoutine(ctx, id); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot delete the routine"}
 	}
+	s.dropAgentForRoutine(id) // an agent that made this routine: its tools go too (D-165)
 	if err := s.removeRoutineFiles(id); err != nil {
 		s.audit.Log("store_error", with(who, audit.Fields{Reason: "routine_files"}))
 	}
@@ -857,8 +949,11 @@ func (s *Server) deleteRoutine(ctx context.Context, who audit.Who, params *jsonv
 // general one. A draft from a session is refused (draft_failed): the session's text is untrusted and
 // no model draft exists yet (D-144).
 func (s *Server) draftRoutine(ctx context.Context, who audit.Who, params *jsonv.Value) (any, *rpcError) {
-	routineMu.Lock()
-	defer routineMu.Unlock()
+	unlock, lerr := s.lockRoutines()
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer unlock()
 	if presentKey(params, "sessionId") {
 		return nil, routineRefused("a routine cannot be drafted from a session yet", reasonDraftFailed)
 	}

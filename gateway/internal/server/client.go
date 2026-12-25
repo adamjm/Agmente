@@ -22,16 +22,17 @@ type clientConn interface {
 }
 
 type client struct {
-	ws      clientConn
-	who     audit.Who
-	ctx     context.Context
-	out     chan []byte
-	done    chan struct{}
-	drained chan struct{} // signalled after each write, for sendWait
-	queued  atomic.Int64
-	limit   int64
-	closing atomic.Bool
-	onSlow  func()
+	ws       clientConn
+	who      audit.Who
+	internal bool // the gateway's own call (gatewayCall), not a phone (delete_mark.go)
+	ctx      context.Context
+	out      chan []byte
+	done     chan struct{}
+	drained  chan struct{} // signalled after each write, for sendWait
+	queued   atomic.Int64
+	limit    int64
+	closing  atomic.Bool
+	onSlow   func()
 
 	mu          sync.Mutex
 	lastProject *projectAgent

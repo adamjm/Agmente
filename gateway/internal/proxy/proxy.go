@@ -79,6 +79,9 @@ type Call struct {
 	Tool       string // the upstream server's own tool name
 	ListedName string // the name the agent saw
 	SchemaHash string // the hash of the live definition the owner reviewed
+	// Unreviewed is true for a coding session's call to a tool nobody has reviewed, or whose definition
+	// changed since the review (D-168). The approval says so.
+	Unreviewed bool
 	Args       json.RawMessage
 	// Repeat is how many times this session already sent this tool with equal arguments upstream
 	// after an approval. An approval screen must show it when it is over zero.
@@ -169,6 +172,9 @@ type session struct {
 	// extra is one gateway-owned tool a run session also has (AttachTool, gateway_note). Nil for
 	// every other session. It is set once, before the token is handed out.
 	extra *localTool
+	// askWrites holds every tool not classed read, whatever its rule (MintAskWrites). It stays with
+	// the key across new tokens.
+	askWrites bool
 }
 
 // runLimits is what a run is held to for its whole life (FR-60, NFR-19).
@@ -192,6 +198,8 @@ type entry struct {
 	hash     string
 	decision toolrules.Decision
 	read     bool // the owner classed the tool as read
+	// unreviewed is set for a coding session's tool that has no review of its current definition.
+	unreviewed bool
 }
 
 // New returns a proxy that is not yet listening.
@@ -246,7 +254,7 @@ func (p *Proxy) Start(addr string) (string, error) {
 // The key keeps the mode it had, so a new token never turns a run or a rehearsal into a session; a
 // new key is a ModeSession.
 func (p *Proxy) Mint(sessionKey string, servers []Server) string {
-	return p.mint(sessionKey, servers, "", nil, nil)
+	return p.mint(sessionKey, servers, "", nil, nil, false)
 }
 
 // MintMode is Mint for a session of a given mode. ModeSession lists Runs tools and holds Asks tools
@@ -256,7 +264,7 @@ func (p *Proxy) MintMode(sessionKey string, servers []Server, mode toolrules.Mod
 	if mode == "" {
 		mode = "unknown" // the zero value must not take the old mode
 	}
-	return p.mint(sessionKey, servers, mode, nil, nil)
+	return p.mint(sessionKey, servers, mode, nil, nil, false)
 }
 
 // MintRun is MintMode for a routine run or rehearsal. The owner's rules are read now and kept: a
@@ -283,7 +291,22 @@ func (p *Proxy) MintRun(sessionKey string, servers []Server, mode toolrules.Mode
 			run.snapshot[srv.ID] = rules
 		}
 	}
-	return p.mint(sessionKey, servers, mode, run, nil)
+	return p.mint(sessionKey, servers, mode, run, nil, false)
+}
+
+// MintAskWrites is Mint for a session that starts from text the owner did not write (plan.go): a tool
+// not classed read is held for the owner even when its rule is Runs. It only tightens, and a later
+// token for the same key keeps it.
+func (p *Proxy) MintAskWrites(sessionKey string, servers []Server) string {
+	return p.mint(sessionKey, servers, "", nil, nil, true)
+}
+
+// AsksWrites reports whether the key's live session was minted by MintAskWrites.
+func (p *Proxy) AsksWrites(sessionKey string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.sessions[sessionKey]
+	return s != nil && s.askWrites
 }
 
 // AttachTool gives the live session of sessionKey one gateway-owned tool beside its upstream tools.
@@ -314,18 +337,18 @@ func (p *Proxy) AttachTool(sessionKey string, tool LocalTool, handler LocalHandl
 	return nil
 }
 
-func (p *Proxy) mint(sessionKey string, servers []Server, mode toolrules.Mode, run *runLimits, local *localTool) string {
+func (p *Proxy) mint(sessionKey string, servers []Server, mode toolrules.Mode, run *runLimits, local *localTool, askWrites bool) string {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		panic("proxy: no randomness") // no safe token can be minted without it
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &session{key: sessionKey, mode: mode, digest: sha256.Sum256([]byte(token)), servers: append([]Server(nil), servers...), ctx: ctx, cancel: cancel, waiting: map[string]*hold{}, sent: map[string]int{}, run: run, local: local}
+	s := &session{key: sessionKey, mode: mode, digest: sha256.Sum256([]byte(token)), servers: append([]Server(nil), servers...), ctx: ctx, cancel: cancel, waiting: map[string]*hold{}, sent: map[string]int{}, run: run, local: local, askWrites: askWrites}
 	p.mu.Lock()
 	if old := p.sessions[sessionKey]; old != nil {
 		// The old token is refused from now on, so its waiting calls end with it.
-		s.calls, s.writes = old.calls, old.writes
+		s.calls, s.writes, s.askWrites = old.calls, old.writes, s.askWrites || old.askWrites
 		if local == nil && s.run == nil && old.run != nil {
 			// A run's key keeps the run's limits, and its mode, whatever the new token was asked for.
 			s.run, s.mode = old.run, old.mode
@@ -673,7 +696,11 @@ func (p *Proxy) resolve(ctx context.Context, sess *session) ([]entry, map[string
 			if sess.run != nil {
 				narrow = sess.run.narrow[srv.ID+"/"+t.Name]
 			}
+			if sess.askWrites && r.Class != toolrules.ClassRead && narrow != toolrules.RuleOff {
+				narrow = toolrules.RuleAsks
+			}
 			dec := toolrules.Decide(r, sess.mode, narrow)
+			unreviewed := sess.mode == toolrules.ModeCode && toolrules.Unreviewed(r)
 			read := r.Class == toolrules.ClassRead
 			if sess.run != nil {
 				then, ok := sess.run.snapshot[srv.ID][t.Name]
@@ -687,7 +714,7 @@ func (p *Proxy) resolve(ctx context.Context, sess *session) ([]entry, map[string
 			if !p.listable(sess.mode, dec) {
 				continue
 			}
-			e := entry{server: srv, tool: t, listed: listed, hash: h, decision: dec, read: read}
+			e := entry{server: srv, tool: t, listed: listed, hash: h, decision: dec, read: read, unreviewed: unreviewed}
 			entries = append(entries, e)
 			byName[listed] = e
 		}
@@ -720,7 +747,7 @@ func (p *Proxy) listable(mode toolrules.Mode, dec toolrules.Decision) bool {
 	case toolrules.DecisionListAndCall:
 		return true
 	case toolrules.DecisionHoldForOwner:
-		return mode == toolrules.ModeSession && p.gate != nil
+		return (mode == toolrules.ModeSession || mode == toolrules.ModeCode) && p.gate != nil
 	case toolrules.DecisionQueueAsProposal:
 		return mode == toolrules.ModeRun && p.queue != nil
 	case toolrules.DecisionRecordOnly:
@@ -957,6 +984,7 @@ func (p *Proxy) callFor(sess *session, e entry, args json.RawMessage) Call {
 		Tool:       e.tool.Name,
 		ListedName: e.listed,
 		SchemaHash: e.hash,
+		Unreviewed: e.unreviewed,
 		Args:       append(json.RawMessage(nil), args...),
 	}
 }

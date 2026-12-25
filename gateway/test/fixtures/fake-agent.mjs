@@ -36,7 +36,7 @@
 //
 // Shapes marked "verify" follow the ACP schema and were not seen in a Bob probe:
 //   modes.currentModeId, session/list cwd and updatedAt, the permission option list.
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
@@ -342,7 +342,15 @@ const handlers = {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     reply(msg.id, { sessions });
   },
-  'session/delete': (msg) => {
+  'session/delete': async (msg) => {
+    // Test-only (delete-mark.test.mjs): ACPCODE_TEST_DELETE_HOLD names a file. The agent writes <file>.started
+    // when the delete arrives and answers only after <file>.release exists (or after 10 s), so the test can
+    // send requests for the session while the delete waits.
+    const hold = process.env.ACPCODE_TEST_DELETE_HOLD;
+    if (hold) {
+      writeFileSync(`${hold}.started`, '');
+      for (let i = 0; i < 400 && !existsSync(`${hold}.release`); i++) await sleep(25);
+    }
     const { sessionId } = msg.params ?? {};
     if (live.get(sessionId)?.turn) return fail(msg.id, -32600, 'Invalid request: Session is already running a prompt', { sessionId });
     live.delete(sessionId);

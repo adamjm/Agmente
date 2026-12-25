@@ -126,19 +126,21 @@ func shorten(s string) string {
 	return s + "…"
 }
 
-// Run events (D-149): a routine run that needs the owner, or that did not run. They have no routine
-// name, no subject, no address and no content. The title is the fixed word "Assistant".
+// Run events (D-149, D-169): a routine run that needs the owner, a run that did not run, or a
+// routine slot that was missed. They have no routine name, no subject, no address and no content.
+// The title is the fixed word "Assistant".
 const (
 	ActionsWaiting Event = "actions_waiting"
 	RunFailed      Event = "run_failed"
+	RunMissed      Event = "run_missed"
 )
 
 // runTitle is the fixed title of a run push.
 const runTitle = "Assistant"
 
-// BuildRun returns the payload for actions_waiting (with the count of stored actions, at least 1) or
-// run_failed. The body is fixed text, and the count is a number, so no other input can reach the
-// payload. Every other event is an error.
+// BuildRun returns the payload for actions_waiting (with the count of stored actions, at least 1),
+// run_failed or run_missed. The body is fixed text, and the count is a number, so no other input can
+// reach the payload. Every other event is an error.
 func BuildRun(event Event, pending int) ([]byte, error) {
 	var body string
 	switch event {
@@ -153,6 +155,8 @@ func BuildRun(event Event, pending int) ([]byte, error) {
 		}
 	case RunFailed:
 		body = "Routine didn't run"
+	case RunMissed:
+		body = "A routine missed its time"
 	default:
 		return nil, errors.New("unknown run event")
 	}

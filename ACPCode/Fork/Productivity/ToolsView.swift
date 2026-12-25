@@ -1,4 +1,5 @@
 import SwiftUI
+import ACPClient
 
 /// The Tools screen (plan 6.6): the servers the gateway has, their state, and the routines that use them.
 struct ToolsView: View {
@@ -7,15 +8,24 @@ struct ToolsView: View {
     private let gate: any ProductivityGate
 
     private let onStart: (String) -> Void
+    /// The gateway's MCP admin (goals Phase 24): when set, the screen's "Add server" opens the same editor as Settings.
+    private let mcpServerId: UUID?
+    @StateObject private var mcpAdmin: GatewayMCPAdminModel
+    @State private var showingNewServer = false
 
-    /// `onStart` receives the new session's id, so the host can open it.
+    /// `onStart` receives the new session's id, so the host can open it. `mcpServerId` is set only for a gateway
+    /// that offers `mcpAdmin`.
     init(service: any ProductivityService,
          gate: any ProductivityGate = BiometricProductivityGate(),
-         onStart: @escaping (String) -> Void = { _ in }) {
+         onStart: @escaping (String) -> Void = { _ in },
+         mcpServerId: UUID? = nil,
+         mcpClient: @escaping () -> GatewayClient? = { nil }) {
         self.service = service
         self.gate = gate
         self.onStart = onStart
+        self.mcpServerId = mcpServerId
         _model = StateObject(wrappedValue: ToolsModel(service: service))
+        _mcpAdmin = StateObject(wrappedValue: GatewayMCPAdminModel(serverId: mcpServerId ?? UUID(), clientProvider: mcpClient))
     }
 
     var body: some View {
@@ -88,7 +98,7 @@ struct ToolsView: View {
                 }
             }
             Section {
-                Text(ToolsModel.footer)
+                Text(mcpServerId == nil ? ToolsModel.footer : ToolsModel.footerWithAdmin)
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)
                     .forkPageRow()
@@ -96,6 +106,17 @@ struct ToolsView: View {
         }
         .forkCardList()
         .navigationTitle("Tools")
+        .toolbar {
+            if mcpServerId != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showingNewServer = true } label: { Label("Add server", systemImage: "plus") }
+                        .accessibilityIdentifier("toolsAddServer")
+                }
+            }
+        }
+        .navigationDestination(isPresented: $showingNewServer) {
+            GatewayMCPServerEditor(admin: mcpAdmin, original: nil, prefill: nil)
+        }
         .task { await model.load() }
         .refreshable { await model.load() }
         .forkFooter {
@@ -140,7 +161,7 @@ struct ToolsView: View {
                 }
                 Spacer(minLength: ForkSpacing.s8)
                 if let badge = model.badge(for: server) {
-                    ProdPill(text: badge.text, glyph: badge.glyph, tone: badge.tone)
+                    ForkBadge(text: badge.text, glyph: badge.glyph, tone: badge.tone)
                 }
             }
             .accessibilityElement(children: .combine)

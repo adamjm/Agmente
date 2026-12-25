@@ -11,6 +11,7 @@ import (
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/config"
 	"acpcode/gateway/internal/jsonv"
+	"acpcode/gateway/internal/routines"
 )
 
 // runContext is what one routine run or rehearsal is, as the proxy's queue needs it.
@@ -72,7 +73,8 @@ var productivityReadMethods = map[string]bool{
 // serveProductivity answers the productivity, rules, proposals and routines methods. handled is
 // false for any other method. Each serve function is in its own file.
 func (s *Server) serveProductivity(ctx context.Context, who audit.Who, method string, params *jsonv.Value) (any, *rpcError, bool) {
-	if who.Scope == config.ScopeFull && productivityReadMethods[method] && s.cfg.Productivity != nil {
+	ruleMethod := method == "_acpcode/mcp/rules/list" || method == "_acpcode/mcp/rules/get"
+	if who.Scope == config.ScopeFull && (productivityReadMethods[method] && s.cfg.Productivity != nil || ruleMethod && s.proxyConfigured()) {
 		s.watchChanges(who.Conn) // this socket reads the productivity state, so it is told when it changes
 	}
 	if result, rerr, handled := s.serveRules(ctx, who, method, params); handled {
@@ -87,5 +89,24 @@ func (s *Server) serveProductivity(ctx context.Context, who audit.Who, method st
 	if result, rerr, handled := s.serveRoutines(ctx, who, method, params); handled {
 		return result, rerr, true
 	}
+	if result, rerr, handled := s.serveBuilder(ctx, who, method, params); handled {
+		return result, rerr, true
+	}
 	return nil, nil, false
+}
+
+// skillView is one extra skill of a routine version, as the app reads it (D-165).
+type skillView struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+// readRoutineVersion reads one version's files and its extra skills, checking the stored digest.
+func (s *Server) readRoutineVersion(id string, version int64, digest string) ([]byte, []byte, []routines.NamedSkill, error) {
+	rs, err := routines.NewStore(s.cfg.StateDir)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer rs.Close()
+	return rs.ReadVersionSkills(id, version, digest)
 }

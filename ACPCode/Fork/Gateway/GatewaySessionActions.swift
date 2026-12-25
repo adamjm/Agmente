@@ -136,7 +136,7 @@ final class GatewaySessionActions: ObservableObject {
                 return
             }
         }
-        removal = RemovalPrompt(sessionId: sessionId, title: record.title ?? "New Chat")
+        removal = RemovalPrompt(sessionId: sessionId, title: record.title ?? SessionTitle.untitled)
     }
 
     /// Opens the delete confirmation. Nothing is sent until the person agrees.

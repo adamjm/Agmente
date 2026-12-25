@@ -45,7 +45,7 @@ enum GatewayHomeLayout {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         func matches(_ session: GatewaySession, project: GatewayProject?) -> Bool {
             guard !query.isEmpty else { return true }
-            return (session.title ?? "New Chat").localizedCaseInsensitiveContains(query)
+            return (session.title ?? SessionTitle.untitled).localizedCaseInsensitiveContains(query)
                 || (project?.name ?? "Other").localizedCaseInsensitiveContains(query)
         }
         // Each date is read once per call (D-131), and a text is parsed once per process (D-132). `latest` is the

@@ -28,9 +28,4 @@ enum ServerColour {
         let safe = index >= 0 ? index % palette.count : 0
         return palette[safe]
     }
-
-    /// The dot that shows a connection is open.
-    static let connectedDot = Color(.sRGB, red: 73 / 255, green: 210 / 255, blue: 123 / 255, opacity: 1)
-    /// The dot that shows a connection is not open.
-    static let offlineDot = Color(.systemGray3)
 }

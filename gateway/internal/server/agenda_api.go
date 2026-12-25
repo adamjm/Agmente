@@ -22,6 +22,8 @@ import (
 	"acpcode/gateway/internal/jsonv"
 	"acpcode/gateway/internal/mapping"
 	"acpcode/gateway/internal/proposals"
+	"acpcode/gateway/internal/routines"
+	"acpcode/gateway/internal/schedule"
 	"acpcode/gateway/internal/store"
 	"acpcode/gateway/internal/toolrules"
 )
@@ -195,16 +197,32 @@ func (s *Server) agendaRoutines(ctx context.Context) ([]agenda.Routine, error) {
 		if !r.Enabled {
 			continue
 		}
-		var sched struct {
-			Days  []int    `json:"days"`
-			Times []string `json:"times"`
-		}
-		if json.Unmarshal([]byte(r.Schedule), &sched) != nil {
+		spec, err := routines.ParseSchedule([]byte(r.Schedule))
+		if err != nil {
 			continue
 		}
-		out = append(out, agenda.Routine{Name: r.Name, Weekdays: sched.Days, Times: sched.Times})
+		loc, err := time.LoadLocation(r.Timezone)
+		if err != nil {
+			continue
+		}
+		sch, err := spec.Build(loc)
+		if err != nil {
+			continue
+		}
+		out = append(out, agenda.Routine{Name: r.Name, Slots: slotLabels(sch)})
 	}
 	return out, nil
+}
+
+// slotLabels returns the run times of a schedule in a window, as "HH:MM", oldest first (D-169).
+func slotLabels(sch schedule.Schedule) func(from, through time.Time) []string {
+	return func(from, through time.Time) []string {
+		var out []string
+		for _, occ := range sch.Between(from, through) {
+			out = append(out, occ.Slot[len(occ.Slot)-5:])
+		}
+		return out
+	}
 }
 
 // agendaConfig is the day logic's settings from the productivity block.
@@ -232,6 +250,8 @@ type wireEvent struct {
 	Flags    []string `json:"flags"`
 	// AssistantNote is a routine run's note on this event, shown as the assistant's (run_note.go).
 	AssistantNote *wireNote `json:"assistantNote,omitempty"`
+	// MissingPreparation is a routine run's note that preparation is missing (worth_planning.go).
+	MissingPreparation *wireNote `json:"missingPreparation,omitempty"`
 }
 
 type wireTask struct {
@@ -247,6 +267,8 @@ type wireTask struct {
 	Flags       []string `json:"flags"`
 	// AssistantNote is a routine run's note on this task, shown as the assistant's (run_note.go).
 	AssistantNote *wireNote `json:"assistantNote,omitempty"`
+	// MissingPreparation is a routine run's note that preparation is missing (worth_planning.go).
+	MissingPreparation *wireNote `json:"missingPreparation,omitempty"`
 }
 
 func wireEvents(list []agenda.Event, notes map[string]wireNote) []wireEvent {
@@ -300,6 +322,12 @@ func wireTaskOf(t agenda.Task, canComplete bool) wireTask {
 	return w
 }
 
+// tappable reports whether a phone tap may call the tool: never one that sends or that the owner
+// has not marked reversible (FR-83).
+func tappable(t store.Tool) bool {
+	return t.Reversible && t.Class != string(toolrules.ClassSend)
+}
+
 // canWrite tells, from the catalogue alone, which servers have a mapped write that may run now.
 // It never calls a server.
 func (s *Server) canWrite(ctx context.Context, maps map[string]mapping.Mapping, action string) (map[string]bool, error) {
@@ -313,7 +341,8 @@ func (s *Server) canWrite(ctx context.Context, maps map[string]mapping.Mapping, 
 		if err != nil {
 			return nil, err
 		}
-		out[id] = storeUsable(findTool(tools, w.Tool), string(toolrules.RuleRuns), string(toolrules.RuleAsks))
+		tool := findTool(tools, w.Tool)
+		out[id] = storeUsable(tool, string(toolrules.RuleRuns), string(toolrules.RuleAsks)) && tappable(*tool)
 	}
 	return out, nil
 }
@@ -409,10 +438,16 @@ func (s *Server) agendaToday(ctx context.Context) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the notes"}
 	}
+	missing, err := s.missingNotes(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the notes"}
+	}
+	wev, wtk := wireEvents(ev, notes), wireTasks(due, completable, notes)
+	markMissing(wev, wtk, missing)
 	out := map[string]any{
 		"date": date, "timezone": s.cfg.Productivity.Timezone, "configured": len(maps) > 0,
 		"canAddTask": anyTrue(addable), "sources": sources, "proposals": props,
-		"events": wireEvents(ev, notes), "tasks": wireTasks(due, completable, notes), "notes": []any{},
+		"events": wev, "tasks": wtk, "notes": []any{},
 	}
 	if checked != "" {
 		out["checkedAt"] = checked
@@ -460,6 +495,11 @@ func (s *Server) agendaUpcoming(ctx context.Context, params *jsonv.Value) (any, 
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the notes"}
 	}
+	missing, err := s.missingNotes(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the notes"}
+	}
+	var dueAll []agenda.Task
 	type wireDay struct {
 		Date     string      `json:"date"`
 		Events   []wireEvent `json:"events"`
@@ -474,12 +514,15 @@ func (s *Server) agendaUpcoming(ctx context.Context, params *jsonv.Value) (any, 
 		if routineNames == nil {
 			routineNames = []string{}
 		}
-		wd = append(wd, wireDay{Date: d.Date, Events: wireEvents(d.Events, notes), Due: wireTasks(d.Due, completable, notes),
+		we, wt := wireEvents(d.Events, notes), wireTasks(d.Due, completable, notes)
+		markMissing(we, wt, missing)
+		dueAll = append(dueAll, d.Due...)
+		wd = append(wd, wireDay{Date: d.Date, Events: we, Due: wt,
 			Routines: routineNames, Proposed: []any{}, Flags: []string{}})
 	}
 	out := map[string]any{
 		"timezone": s.cfg.Productivity.Timezone, "configured": len(maps) > 0, "sources": sources, "days": wd,
-		"worthPlanning": []any{},
+		"worthPlanning": worthPlanning(dueAll, missing),
 	}
 	if len(list) > 0 {
 		out["from"] = list[0].Date
@@ -934,6 +977,10 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 	tool := findTool(tools, write.Tool)
 	if !usableTool(tool, live, string(toolrules.RuleRuns), string(toolrules.RuleAsks)) {
 		return nil, actRefusal("rule_off")
+	}
+	// The tap shows a task, not the call's arguments, so it cannot approve an irreversible call.
+	if !tappable(*tool) {
+		return nil, actRefusal("irreversible")
 	}
 	args := mapping.Expand(write.Args, values)
 	if args == nil {

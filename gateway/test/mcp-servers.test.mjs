@@ -85,19 +85,21 @@ test('list: the phone sees names and transports, and no secret, command, argumen
   }
 });
 
-test('put and delete are refused to every socket client, and the list does not change', async () => {
+test('put and delete from a socket need a device signature: without one they are refused, and the list does not change', async () => {
   const h = await boot();
   try {
     const id = putEntry(h, DOCS);
     const { ws } = await connect(h.gw.url, auth());
-    const put = await rpc(ws, '_acpcode/mcp/servers/put', { name: 'phone', transport: 'http', url: 'https://x.example.test/mcp' });
+    const entry = JSON.stringify({ name: 'phone', transport: 'http', url: 'https://x.example.test/mcp' });
+    const put = await rpc(ws, '_acpcode/mcp/servers/put', { entry });
     assert.equal(put.error?.code, -32001, JSON.stringify(put));
-    assert.equal(put.error.data?.reason, 'admin_only');
+    assert.equal(put.error.data?.reason, 'signature_required');
     const del = await rpc(ws, '_acpcode/mcp/servers/delete', { id });
     assert.equal(del.error?.code, -32001, JSON.stringify(del));
+    assert.equal(del.error.data?.reason, 'signature_required');
     const list = await rpc(ws, '_acpcode/mcp/servers/list', {});
     assert.deepEqual(list.result.servers.map((s) => s.id), [id]);
-    assert.ok(h.gw.audit.find((l) => l.event === 'mcp_refused' && l.reason === 'admin_only'));
+    assert.ok(h.gw.audit.find((l) => l.event === 'mcp_refused' && l.reason === 'signature_required'));
     ws.close();
   } finally {
     await h.cleanup();

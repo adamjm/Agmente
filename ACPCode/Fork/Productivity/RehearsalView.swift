@@ -115,6 +115,10 @@ struct RehearsalView: View {
     @StateObject private var model: RehearsalModel
     private let gate: any ProductivityGate
     @Environment(\.dismiss) private var dismiss
+    /// The one-line explanation of a rehearsal shows on the first visit only (plan 27.2, item 11).
+    static let introKey = "acpcode.rehearsal.introSeen"
+    /// State, so a redraw after the flag is set does not take the line away while it is being read.
+    @State private var showsIntro = !UserDefaults.standard.bool(forKey: RehearsalView.introKey)
 
     init(service: any ProductivityService, routineId: String, gate: any ProductivityGate = BiometricProductivityGate(),
          model: RehearsalModel? = nil) {
@@ -133,6 +137,7 @@ struct RehearsalView: View {
                         .multilineTextAlignment(.center)
                 }
                 .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let message):
                 VStack(spacing: ForkSpacing.s16) {
                     Label(message, systemImage: "exclamationmark.triangle")
@@ -140,16 +145,49 @@ struct RehearsalView: View {
                         .forkHitTarget()
                 }
                 .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .done:
                 if let result = model.result {
                     results(result)
                 }
             }
         }
+        .background(ForkColor.page)
+        .safeAreaInset(edge: .top) {
+            if showsIntro {
+                Text("A practice run. Nothing is sent or changed.")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(ForkColor.card)
+                    .accessibilityIdentifier("rehearsalIntro")
+            }
+        }
+        .onAppear { UserDefaults.standard.set(true, forKey: RehearsalView.introKey) }
         .navigationTitle("Rehearsal")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) { footer }
+        .forkFooter {
+            HStack(spacing: ForkSpacing.s12) {
+                Button { dismiss() } label: { Text("Change it") }
+                    .buttonStyle(ForkButtonStyle(kind: .secondary, fillsWidth: false))
+                Button {
+                    Task { await model.turnOn(gate: gate) }
+                } label: {
+                    Text(model.isOn ? "On" : "Turn on")
+                        .frame(maxWidth: .infinity)
+                }
+                .prodPrimaryButton()
+                .disabled(model.result == nil || model.isTurningOn || model.isOn)
+            }
+        }
         .task { await model.run() }
+    }
+
+    /// A proposal's summary is the assistant's text, so it is never shown without saying so.
+    static func noteDetail(_ summary: String) -> String {
+        summary.isEmpty ? "" : "\(TodayRows.assistantNoteHeading): \(TodayRows.oneLine(summary))"
     }
 
     private func results(_ result: ProdRehearsal) -> some View {
@@ -184,7 +222,7 @@ struct RehearsalView: View {
                 } else {
                     ForEach(Array(result.wouldAsk.enumerated()), id: \.element.id) { index, proposal in
                         ProdIconRow(glyph: glyph(for: proposal.kind), tone: .approval,
-                                    title: proposal.title, detail: proposal.summary) {
+                                    title: proposal.title, detail: RehearsalView.noteDetail(proposal.summary)) {
                             codeLine(RehearsalModel.keyArgument(proposal))
                         }
                         .forkCardRow(ForkCardPosition(index: index, count: result.wouldAsk.count))
@@ -226,25 +264,6 @@ struct RehearsalView: View {
             .background(RoundedRectangle(cornerRadius: 6).fill(ForkColor.divider))
     }
 
-    private var footer: some View {
-        HStack(spacing: ForkSpacing.s12) {
-            Button { dismiss() } label: { Text("Change it") }
-                .buttonStyle(ForkButtonStyle(kind: .secondary, fillsWidth: false))
-            Button {
-                Task { await model.turnOn(gate: gate) }
-            } label: {
-                Text(model.isOn ? "On" : "Turn on")
-                    .frame(maxWidth: .infinity)
-            }
-            .prodPrimaryButton()
-            .disabled(model.result == nil || model.isTurningOn || model.isOn)
-        }
-        .padding(.horizontal, ForkSpacing.s16)
-        .padding(.vertical, ForkSpacing.s12)
-        .frame(maxWidth: .infinity)
-        .background(ForkColor.card)
-        .overlay(alignment: .top) { Rectangle().fill(ForkColor.border).frame(height: 1) }
-    }
 
     private func glyph(for kind: String) -> String {
         switch kind {

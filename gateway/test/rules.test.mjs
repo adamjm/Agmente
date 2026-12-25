@@ -142,8 +142,12 @@ test('rules: listing, reading, setting, the revision and the send rule; no URL i
   assert.equal(read.schemaHash, reviewed('read_mail'));
   assert.equal(read.description, 'read_mail does a thing');
 
+  // Runs on a tool the owner has not marked reversible is refused: a new tool is irreversible (FR-83).
+  const irrev = await rpc(ws, '_acpcode/mcp/rules/set', { serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: reviewed('read_mail') }] });
+  assert.equal(irrev.error?.data?.reason, 'irreversible_runs', JSON.stringify(irrev));
+
   // Runs without the hash of what was read is refused.
-  const unseen = await rpc(ws, '_acpcode/mcp/rules/set', { serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read' }] });
+  const unseen = await rpc(ws, '_acpcode/mcp/rules/set', { serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reversible: true }] });
   assert.equal(unseen.error?.data?.reason, 'review_required', JSON.stringify(unseen));
   assert.equal(JSON.stringify(got).includes(mcp.url), false, 'no server URL in the rules');
 
@@ -156,7 +160,7 @@ test('rules: listing, reading, setting, the revision and the send rule; no URL i
 
   // A stale revision is refused and changes nothing.
   const stale = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 7, tools: [{ name: 'read_mail', rule: 'runs', class: 'read' }],
+    serverId: id, revision: 7, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reversible: true }],
   });
   assert.equal(stale.error?.code, -32001);
   assert.equal(stale.error.data.reason, 'stale_revision');
@@ -170,7 +174,7 @@ test('rules: listing, reading, setting, the revision and the send rule; no URL i
 
   // A reviewed read tool may run. The revision goes up by one.
   const set = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: reviewed('read_mail') }],
+    serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: reviewed('read_mail'), reversible: true }],
   });
   assert.equal(set.error, undefined, JSON.stringify(set));
   assert.equal(set.result.revision, 1);
@@ -179,6 +183,7 @@ test('rules: listing, reading, setting, the revision and the send rule; no URL i
   assert.equal(after.result.revision, 1);
   const readAfter = after.result.tools.find((t) => t.name === 'read_mail');
   assert.equal(readAfter.rule, 'runs');
+  assert.equal(readAfter.reversible, true);
   assert.equal(readAfter.reviewed, true);
   const list2 = await rpc(ws, '_acpcode/mcp/rules/list', {});
   const s2 = list2.result.servers.find((s) => s.id === id);
@@ -201,7 +206,7 @@ test('a rule set with a reviewed hash that is not the current one is refused', w
   const { id } = await seed(gw, mcp);
   const { ws } = await connect(gw.url, auth());
   const res = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: 'a'.repeat(64) }],
+    serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: "a".repeat(64), reversible: true }],
   });
   assert.equal(res.error?.code, -32001, JSON.stringify(res));
   assert.equal(res.error.data.reason, 'changed');

@@ -34,7 +34,7 @@ const killGrace = 2 * time.Second
 const Version = "0.3.0-dev"
 
 // extensions lists the _acpcode/* method groups this gateway serves (D-026).
-var extensions = []string{"projects", "sessions", "approvals", "git", "push", "files"}
+var extensions = []string{"projects", "sessions", "approvals", "git", "push", "files", "files2", "mcpAdmin", "tail"}
 
 //go:embed default-initialize.json
 var defaultInitialize []byte // Bob 2.0.9's initialize result (F-11), until an agent has started
@@ -45,7 +45,8 @@ type Server struct {
 	cfg        *config.Config
 	audit      *audit.Logger
 	store      *store.Store
-	runner     runner
+	runner     runner            // the default runner (D-125)
+	runners    map[string]runner // every other runner, by id (D-167)
 	rand       io.Reader
 	limiter    *failureLimiter
 	roots      []string
@@ -56,6 +57,7 @@ type Server struct {
 	connector *connector.Connector
 	// wsMCP is the productivity workspace's MCP proxy (workspace_proxy.go). Nil without the block.
 	wsMCP *workspaceMCP
+	plans planLimiter // the starts of _acpcode/productivity/plan (plan.go)
 	// runs says which proxy keys belong to a routine run (routine_api.go).
 	runs runRegistry
 	// launches holds the run sessions being started, and sched is the routine scheduler (routine_runs.go,
@@ -87,6 +89,10 @@ type Server struct {
 	push       *pushDelivery // APNs delivery; nil when the push block is absent (push_deliver.go)
 	pushCtx    context.Context
 	pushCancel context.CancelFunc
+	syncCtx    context.Context // ends the background catalogue listings at shutdown (D-168)
+	syncMu     sync.Mutex      // guards the start of a listing against Shutdown's wait
+	syncWG     sync.WaitGroup  // the listings still running
+	syncStop   context.CancelFunc
 
 	agenda      *refresher // the productivity cache and act records (agenda_api.go)
 	agendaOnce  sync.Once
@@ -95,9 +101,15 @@ type Server struct {
 	chg         *changeNotifier // the productivity changed notice (productivity_changed.go)
 	changesOnce sync.Once
 
-	snaps   turnSnapshots // turn snapshots in progress (snapshot.go)
-	gits    gitStates     // the last git/status of each project: the diff allow-list (git.go)
-	watches gitWatches    // projects whose git status is being watched (watch.go)
+	snaps          turnSnapshots // turn snapshots in progress (snapshot.go)
+	snapHashes     snapshotCache // file hashes for the start snapshot (snapshot_cache.go)
+	lastEventSweep time.Time     // when the event retention sweep last ran (event_retention.go)
+	// delMu guards deleting, the sessions being deleted (delete_mark.go). It is a leaf lock: nothing
+	// else is taken while it is held.
+	delMu    sync.Mutex
+	deleting map[string]bool
+	gits     gitStates  // the last git/status of each project: the diff allow-list (git.go)
+	watches  gitWatches // projects whose git status is being watched (watch.go)
 
 	draft draftMgr // the routine draft in progress and its maps (routine_draft.go)
 
@@ -107,11 +119,10 @@ type Server struct {
 
 func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 	s := &Server{
-		cfg:    cfg,
-		audit:  logger,
-		store:  db,
-		runner: newRunner(cfg, rand.Reader),
-		rand:   rand.Reader,
+		cfg:   cfg,
+		audit: logger,
+		store: db,
+		rand:  rand.Reader,
 		limiter: newFailureLimiter(int(cfg.Limits.AuthFailuresPerWindow),
 			time.Duration(cfg.Limits.AuthWindowSeconds)*time.Second,
 			time.Duration(cfg.Limits.LockoutSeconds)*time.Second),
@@ -125,11 +136,10 @@ func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 		subs:        map[string]map[*client]*subscription{},
 		caps:        map[string][]byte{},
 	}
+	s.runner, s.runners = buildRunners(cfg, rand.Reader) // one implementation per runner id (D-167)
 	s.initApprovals()
-	s.initDrafts() // a draft session left by a restart is removed (routine_draft.go)
-	if sr, ok := s.runner.(*srtRunner); ok {
-		sr.workspace = s.workspaceAgentFiles // the overlay and the omp version check (D-146)
-	}
+	s.initDrafts()  // a draft session left by a restart is removed (routine_draft.go)
+	s.wireRunners() // the overlay and the omp version check (D-146) for every srt runner
 	s.connector = connector.New(connector.Options{
 		Config: cfg.Connector, StateDir: cfg.StateDir, Version: Version, Audit: logger,
 		Projects: func(ctx context.Context) ([]string, error) {
@@ -144,6 +154,7 @@ func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 		Gateway:        &connectorBridge{s: s}, // the connector tools' reads and prompts (D-096)
 	})
 	s.pushCtx, s.pushCancel = context.WithCancel(context.Background())
+	s.syncCtx, s.syncStop = context.WithCancel(context.Background())
 	for _, a := range cfg.Runners {
 		if data, err := os.ReadFile(s.capsPath(a.ID)); err == nil {
 			if v, err := jsonv.Parse(data); err == nil && v.Kind == jsonv.Object {
@@ -200,6 +211,9 @@ func (s *Server) Serve(ln net.Listener) error {
 // (up to the kill grace), so no agent outlives the gateway by more than that.
 func (s *Server) Shutdown() {
 	s.pushCancel()
+	if s.syncStop != nil {
+		s.stopCatalogueSync() // background catalogue listings stop with the gateway (D-168)
+	}
 	s.connector.Close()
 	s.stopHealth()
 	s.stopAgenda() // before the upstream clients close
@@ -317,7 +331,7 @@ func (s *Server) initializeResult() *jsonv.Value {
 		exts.Arr = append(exts.Arr, jsonv.Str(e))
 	}
 	if s.cfg.Productivity != nil { // plan 5.2: the productivity methods exist only with the block
-		exts.Arr = append(exts.Arr, jsonv.Str("productivity"))
+		exts.Arr = append(exts.Arr, jsonv.Str("productivity"), jsonv.Str("builder")) // builder: D-165
 	}
 	gw := jsonv.Obj()
 	gw.Set("version", jsonv.Str(Version))
@@ -328,6 +342,13 @@ func (s *Server) initializeResult() *jsonv.Value {
 		r := jsonv.Obj()
 		r.Set("id", jsonv.Str(a.ID))
 		r.Set("name", jsonv.Str(a.Name))
+		// Isolation and workspace eligibility come from the runner's own block (D-167, FR-102).
+		rb := s.cfg.RunnerOf(a.ID)
+		r.Set("isolation", jsonv.Str(isolationOf(rb.Kind)))
+		// Only a runner that could start in the workspace now (D-164): its harness is proved when it needs a probe.
+		r.Set("productivity", &jsonv.Value{Kind: jsonv.Bool, B: s.runnerReadyInWorkspace(a.ID)})
+		// mcpProxy: a coding session on this runner gets gateway servers through the proxy (D-168).
+		r.Set("mcpProxy", &jsonv.Value{Kind: jsonv.Bool, B: s.wsMCP != nil && s.runnerReachesLoopback(a.ID)})
 		runners.Arr = append(runners.Arr, r)
 	}
 	gw.Set("runners", runners)
@@ -648,6 +669,10 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 			}
 			return
 		}
+		if method == "_acpcode/productivity/plan" && !id.IsNull() {
+			go s.servePlan(who, id, msg.Get("params"), reply) // waits for the agent (plan.go)
+			return
+		}
 		if method == "_acpcode/projects/createWorktree" && !id.IsNull() {
 			// A checkout can take a while: its own goroutine (worktree.go, D-125).
 			go s.serveCreateWorktree(who, id, msg.Get("params"), reply)
@@ -730,6 +755,9 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 	if rerr := s.workspaceGate(ctx, who, a, method, msg.Get("params")); rerr != nil {
 		// The productivity workspace's rules (workspace.go): refused before any agent sees the request.
 		reply(id, nil, rerr)
+		return
+	}
+	if id.IsNull() && method != "session/cancel" && s.dropsNotification(ctx, who, a, method) {
 		return
 	}
 	if method == "session/new" {

@@ -44,7 +44,10 @@ const (
 	RunDone    = "done"
 	RunFailed  = "failed"
 	RunMissed  = "missed"
-	RunSkipped = "skipped"
+
+	// PausedOnceDone is the paused reason of a once routine whose slot has run or was missed (D-169).
+	PausedOnceDone = "once_done"
+	RunSkipped     = "skipped"
 )
 
 // Errors. Each names a refusal; none carries a value from the request.
@@ -57,6 +60,9 @@ var (
 	ErrUnknownTool = errors.New("unknown tool")
 	// ErrRuleRefused: a send tool cannot be set to runs.
 	ErrRuleRefused = errors.New("this rule is not allowed for this tool")
+	// ErrIrreversible: a tool that is not marked reversible cannot be set to runs. It wraps
+	// ErrRuleRefused.
+	ErrIrreversible = fmt.Errorf("%w: irreversible", ErrRuleRefused)
 	// ErrNotReviewed: a rule other than off needs the schema hash the owner reviewed, and it must be
 	// the tool's current one. A tool that changed since review stays off.
 	ErrNotReviewed = errors.New("the tool changed since it was reviewed")
@@ -89,10 +95,14 @@ type Tool struct {
 	SchemaHash   string
 	Class        string
 	Rule         string
+	Reversible   bool // the owner says a call can be undone; false makes runs asks
 	ReviewedHash string
-	FirstSeen    string
-	Updated      string
-	UpdatedBy    string
+	// OwnerOff is true when the owner set the tool to off (D-168). An off tool that was never set by
+	// the owner is held, not refused, in a coding session.
+	OwnerOff  bool
+	FirstSeen string
+	Updated   string
+	UpdatedBy string
 }
 
 // RuleChange sets one tool's rule. ReviewedHash is the schema hash the owner reviewed; a rule other
@@ -103,6 +113,10 @@ type RuleChange struct {
 	Rule         string
 	ReviewedHash string
 	Class        string
+	// Reversible is the owner's flag for the tool; nil keeps the stored one, and clears it when the
+	// class changes. Turning it on needs the current schema hash in ReviewedHash. A tool that is not
+	// reversible cannot be set to runs.
+	Reversible *bool
 }
 
 // UpsertTools records a server's tools. A tool new to the catalogue gets rule off and class change,
@@ -142,8 +156,8 @@ func (s *Store) UpsertTools(ctx context.Context, serverID string, tools []ToolIn
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO tool_catalog (server_id, tool_name, title, description, input_schema, schema_hash, class, rule, reviewed_hash, first_seen, updated, updated_by)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+				`INSERT INTO tool_catalog (server_id, tool_name, title, description, input_schema, schema_hash, class, rule, reversible, reviewed_hash, first_seen, updated, updated_by)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)`,
 				serverID, t.Name, t.Title, t.Description, t.InputSchema, t.SchemaHash, ClassChange, RuleOff, at, at, by); err != nil {
 				return 0, err
 			}
@@ -156,9 +170,11 @@ func (s *Store) UpsertTools(ctx context.Context, serverID string, tools []ToolIn
 				`UPDATE tool_catalog SET title = ?, description = ?, input_schema = ?,
 				   updated = CASE WHEN schema_hash <> ? THEN ? ELSE updated END,
 				   updated_by = CASE WHEN schema_hash <> ? THEN ? ELSE updated_by END,
-				   schema_hash = ?
+				   schema_hash = ?,
+				   reversible = CASE WHEN schema_hash <> ? THEN 0 ELSE reversible END,
+				   rule = CASE WHEN schema_hash <> ? AND rule = 'runs' THEN 'asks' ELSE rule END
 				 WHERE server_id = ? AND tool_name = ?`,
-				t.Title, t.Description, t.InputSchema, t.SchemaHash, at, t.SchemaHash, by, t.SchemaHash, serverID, t.Name); err != nil {
+				t.Title, t.Description, t.InputSchema, t.SchemaHash, at, t.SchemaHash, by, t.SchemaHash, t.SchemaHash, t.SchemaHash, serverID, t.Name); err != nil {
 				return 0, err
 			}
 		}
@@ -172,7 +188,7 @@ func (s *Store) UpsertTools(ctx context.Context, serverID string, tools []ToolIn
 // ListTools returns a server's catalogue, by tool name. It is empty for a server with no tools.
 func (s *Store) ListTools(ctx context.Context, serverID string) ([]Tool, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT server_id, tool_name, title, description, input_schema, schema_hash, class, rule, COALESCE(reviewed_hash, ''), first_seen, updated, updated_by
+		`SELECT server_id, tool_name, title, description, input_schema, schema_hash, class, rule, reversible, COALESCE(reviewed_hash, ''), owner_off, first_seen, updated, updated_by
 		 FROM tool_catalog WHERE server_id = ? ORDER BY tool_name`, serverID)
 	if err != nil {
 		return nil, err
@@ -181,7 +197,7 @@ func (s *Store) ListTools(ctx context.Context, serverID string) ([]Tool, error) 
 	out := []Tool{}
 	for rows.Next() {
 		var t Tool
-		if err := rows.Scan(&t.ServerID, &t.Name, &t.Title, &t.Description, &t.InputSchema, &t.SchemaHash, &t.Class, &t.Rule, &t.ReviewedHash, &t.FirstSeen, &t.Updated, &t.UpdatedBy); err != nil {
+		if err := rows.Scan(&t.ServerID, &t.Name, &t.Title, &t.Description, &t.InputSchema, &t.SchemaHash, &t.Class, &t.Rule, &t.Reversible, &t.ReviewedHash, &t.OwnerOff, &t.FirstSeen, &t.Updated, &t.UpdatedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -240,13 +256,15 @@ func (s *Store) SetToolRules(ctx context.Context, serverID string, revision int6
 			return cur, fmt.Errorf("the rule for %q must be runs, asks or off", c.Name)
 		}
 		var class, schemaHash string
-		err := tx.QueryRowContext(ctx, `SELECT class, schema_hash FROM tool_catalog WHERE server_id = ? AND tool_name = ?`, serverID, c.Name).Scan(&class, &schemaHash)
+		var reversible bool
+		err := tx.QueryRowContext(ctx, `SELECT class, schema_hash, reversible FROM tool_catalog WHERE server_id = ? AND tool_name = ?`, serverID, c.Name).Scan(&class, &schemaHash, &reversible)
 		if errors.Is(err, sql.ErrNoRows) {
 			return cur, fmt.Errorf("%w: %q", ErrUnknownTool, c.Name)
 		}
 		if err != nil {
 			return cur, err
 		}
+		storedClass, wasReversible := class, reversible
 		switch c.Class {
 		case "":
 		case ClassRead, ClassChange, ClassSend:
@@ -260,6 +278,20 @@ func (s *Store) SetToolRules(ctx context.Context, serverID string, revision int6
 		if c.Rule == RuleRuns && class == ClassSend {
 			return cur, fmt.Errorf("%w: %q is a send tool", ErrRuleRefused, c.Name)
 		}
+		switch {
+		case c.Reversible != nil:
+			reversible = *c.Reversible
+			// The owner can turn the flag on only for the definition they reviewed, also with rule off.
+			if reversible && !wasReversible && (schemaHash == "" || c.ReviewedHash != schemaHash) {
+				return cur, fmt.Errorf("%w: %q", ErrNotReviewed, c.Name)
+			}
+		case class != storedClass:
+			// The flag was set for the old class (the migration sets it for read tools).
+			reversible = false
+		}
+		if c.Rule == RuleRuns && !reversible {
+			return cur, fmt.Errorf("%w: %q is not reversible", ErrIrreversible, c.Name)
+		}
 		if c.Rule != RuleOff && (schemaHash == "" || c.ReviewedHash != schemaHash) {
 			return cur, fmt.Errorf("%w: %q", ErrNotReviewed, c.Name)
 		}
@@ -268,8 +300,8 @@ func (s *Store) SetToolRules(ctx context.Context, serverID string, revision int6
 			reviewed = c.ReviewedHash
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE tool_catalog SET class = ?, rule = ?, reviewed_hash = ?, updated = ?, updated_by = ? WHERE server_id = ? AND tool_name = ?`,
-			class, c.Rule, reviewed, at, by, serverID, c.Name); err != nil {
+			`UPDATE tool_catalog SET class = ?, rule = ?, reversible = ?, reviewed_hash = ?, owner_off = ?, updated = ?, updated_by = ? WHERE server_id = ? AND tool_name = ?`,
+			class, c.Rule, reversible, reviewed, c.Rule == RuleOff, at, by, serverID, c.Name); err != nil {
 			return cur, err
 		}
 	}
@@ -318,7 +350,7 @@ type Routine struct {
 	ID               string
 	Name             string
 	Enabled          bool
-	PausedReason     string // "", owner, edited or rules_changed
+	PausedReason     string // "", owner, edited, rules_changed or once_done (D-169)
 	Schedule         string // JSON {days, times}
 	Timezone         string // IANA name
 	Runner           string
@@ -352,7 +384,7 @@ func (s *Store) PutRoutine(ctx context.Context, r Routine) error {
 		return errors.New("the schedule must be JSON")
 	}
 	switch r.PausedReason {
-	case "", "owner", "edited", "rules_changed":
+	case "", "owner", "edited", "rules_changed", PausedOnceDone:
 	default:
 		return errors.New("the paused reason must be owner, edited or rules_changed")
 	}

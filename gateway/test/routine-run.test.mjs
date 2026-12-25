@@ -77,7 +77,7 @@ async function setup() {
   const listing = await admin(gw, ['tool-rule', 'list', server]);
   const rule = (tool, value, cls) => {
     const hash = listing.split('\n').find((l) => l.includes(`"${tool}"`)).match(/schema=(\S+)/)[1];
-    return admin(gw, ['tool-rule', 'set', server, tool, '--rule', value, '--class', cls, '--reviewed', hash]);
+    return admin(gw, ['tool-rule', 'set', server, tool, '--rule', value, '--class', cls, ...(value === 'runs' ? ['--reversible', 'yes'] : []), '--reviewed', hash]);
   };
   await rule('read_mail', 'runs', 'read');
   await rule('send_mail', 'asks', 'send');

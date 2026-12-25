@@ -33,6 +33,8 @@ final class GatewayProductivityService: ProductivityService {
     static let argumentsMissingText = "Its arguments are no longer kept, so this cannot be approved here."
     static let rehearsalText = "A rehearsal cannot be approved. Nothing runs from it."
     static let sendCannotRunText = "A tool that sends can only ask, never run."
+    /// `productivity/act` refused a task write for a tool that is not marked as undoable.
+    static let irreversibleActText = "Mark this tool as reversible on your Mac or in Tools to use it."
 
     let workspace: GatewayWorkspace
     /// False once the app is on another connection than the one these screens were made for.
@@ -66,11 +68,8 @@ final class GatewayProductivityService: ProductivityService {
             // List rows carry no arguments, so calls to one tool all look alike. Read the first few in full.
             if index < Self.inboxDetailLimit, row.args == nil, !row.rehearsal,
                let full = try? await gateway({ try await self.workspace.proposal(id: row.id) }) {
+                // The arguments come from `full`; the note never stands in for them (TodayRows.argumentPreview).
                 proposal = Self.reviewed(full)
-                if proposal.summary.isEmpty {
-                    proposal.summary = proposal.arguments.prefix(3).map { "\($0.key): \($0.value.prefix(60))" }
-                        .joined(separator: ", ")
-                }
             }
             out.append(proposal)
         }
@@ -78,6 +77,14 @@ final class GatewayProductivityService: ProductivityService {
     }
 
     private static let inboxDetailLimit = 20
+
+    /// The assistant's note in a gateway summary: the text after "Assistant's note: ". A summary without that prefix
+    /// is not a note, so it is "" and is never shown as one.
+    static func noteText(_ attributed: String) -> String {
+        let prefix = "Assistant's note: "
+        guard attributed.hasPrefix(prefix) else { return "" }
+        return String(attributed.dropFirst(prefix.count))
+    }
 
     func proposal(id: String) async throws -> ProdProposal {
         let row = try await gateway { try await self.workspace.proposal(id: id) }
@@ -164,18 +171,29 @@ final class GatewayProductivityService: ProductivityService {
             if tool.toolClass == .send && tool.rule == .runs {
                 throw ProductivityError.refused(Self.sendCannotRunText)
             }
+            // A gateway that reports the flag does not run a tool that is not marked as undoable.
+            if read.reportsReversible, tool.rule == .runs, !tool.reversible {
+                throw ProductivityError.refused(GatewayProductivityError.irreversibleRuns.message)
+            }
             let rule = Self.gatewayRule(tool.rule)
             let toolClass = GatewayToolClass(rawValue: tool.toolClass.rawValue) ?? .send
             let ruleChanged = rule != read.rule
             let classChanged = toolClass != read.toolClass
             // A new or changed tool is marked reviewed even when it stays Off.
             let review = read.isNew || read.isChanged
-            guard ruleChanged || classChanged || review else { continue }
+            // Marking a tool undoable needs the same review as a rule (the gateway wants the hash).
+            let reportsFlag = read.reportsReversible
+            let undoableChanged = reportsFlag && tool.reversible != read.reversible
+            guard ruleChanged || classChanged || review || undoableChanged else { continue }
+            // The mark is sent only when the person changed it, so what this screen read earlier never turns one on.
+            // A class change clears it at the gateway, so it is stated then too.
+            let flag: Bool? = reportsFlag && (undoableChanged || classChanged) ? tool.reversible : nil
             changes.append(GatewayRuleChange(
                 name: tool.name,
                 rule: rule,
                 toolClass: classChanged ? toolClass : nil,
-                reviewedHash: rule == .off && !review ? nil : read.schemaHash
+                reviewedHash: rule == .off && !review && flag != true ? nil : read.schemaHash,
+                reversible: flag
             ))
         }
         guard !changes.isEmpty else { return }
@@ -190,7 +208,8 @@ final class GatewayProductivityService: ProductivityService {
             updated.tools[change.name] = GatewayRuleTool(
                 name: old.name, title: old.title, description: old.description, inputSchema: old.inputSchema,
                 schemaHash: old.schemaHash, toolClass: change.toolClass ?? old.toolClass, rule: change.rule,
-                isReviewed: true, isChanged: false, isNew: false
+                isReviewed: true, isChanged: false, isNew: false,
+                reversible: change.reversible ?? old.reversible, reportsReversible: old.reportsReversible
             )
         }
         shownRules[serverId] = updated
@@ -199,15 +218,18 @@ final class GatewayProductivityService: ProductivityService {
     // MARK: Sessions
 
     func startSession(serverIds: [String], shell: Bool) async throws -> String {
+        try await startSession(serverIds: serverIds, shell: shell, runner: nil)
+    }
+
+    /// Starts the workspace session on `runner` (a gateway runner with `productivity` set), or on the workspace
+    /// default when nil (D-164). A choice the gateway refuses comes back as its text.
+    func startSession(serverIds: [String], shell: Bool, runner chosen: String?) async throws -> String {
         try requireCurrent()
         let info = try await gateway { try await self.workspace.info() }
         guard !info.workspacePath.isEmpty else {
             throw ProductivityError.refused("The gateway has no workspace folder yet.")
         }
-        if shell && info.shellRunner.isEmpty {
-            throw ProductivityError.refused("Shell commands are not set up on this gateway.")
-        }
-        let runner = shell ? info.shellRunner : info.runner
+        let runner = try Self.runner(chosen: chosen, shell: shell, standard: info.runner, shellRunner: info.shellRunner)
         do {
             return try await startSessionCall(StartRequest(cwd: info.workspacePath, mcpIDs: serverIds, runner: runner))
         } catch let known as ProductivityError {
@@ -215,6 +237,31 @@ final class GatewayProductivityService: ProductivityService {
         } catch {
             throw ProductivityError.refused("The session did not start. Try again.")
         }
+    }
+
+    /// The runner of a session. Only the shell switch gives a session shell commands, never the agent menu, because
+    /// the switch is what the person confirmed.
+    static func runner(chosen: String?, shell: Bool, standard: String, shellRunner: String) throws -> String {
+        guard shell else {
+            guard chosen == nil || chosen != shellRunner else {
+                throw ProductivityError.refused("Turn on shell commands to use this agent.")
+            }
+            return chosen ?? standard
+        }
+        guard !shellRunner.isEmpty else {
+            throw ProductivityError.refused("Shell commands are not set up on this gateway.")
+        }
+        guard chosen == nil || chosen == standard || chosen == shellRunner else {
+            throw ProductivityError.refused("This agent has no shell commands here. Turn them off, or choose another agent.")
+        }
+        return shellRunner
+    }
+
+    /// The gateway's standard runner and its runner with shell commands ("" when there is none).
+    func workspaceRunners() async throws -> (standard: String, shell: String) {
+        try requireCurrent()
+        let info = try await gateway { try await self.workspace.info() }
+        return (info.runner, info.shellRunner)
     }
 
     // MARK: Agenda (Today, Upcoming, Tasks)
@@ -229,6 +276,47 @@ final class GatewayProductivityService: ProductivityService {
         let answer = try await agendaRead { try await self.workspace.agendaUpcoming() }
         ProdFormat.adopt(GatewayAgendaMapping.zone(answer.timezone))
         return GatewayAgendaMapping.upcoming(answer, now: Date())
+    }
+
+    func upcomingAndPlanning() async throws -> (days: [ProdDay], planning: [ProdPlanItem]) {
+        let answer = try await agendaRead { try await self.workspace.agendaUpcoming() }
+        ProdFormat.adopt(GatewayAgendaMapping.zone(answer.timezone))
+        let zone = GatewayAgendaMapping.zone(answer.timezone)
+        return (GatewayAgendaMapping.upcoming(answer, now: Date()),
+                GatewayAgendaMapping.planning(answer.worthPlanning, zone: zone))
+    }
+
+    /// Starts the planning session for one task (`productivity/plan`). A session made without its prompt is
+    /// `planPromptNotSent`, with the session to open. A refusal for speed is `too_soon`, in plain words.
+    func planTask(serverId: String, itemId: String) async throws -> String {
+        try requireCurrent()
+        do {
+            let sessionId = try await workspace.planTask(serverId: serverId, itemId: itemId)
+            try requireSameAfterPlan()
+            return sessionId
+        } catch GatewayProductivityError.promptNotSent(let sessionId) {
+            try requireSameAfterPlan()
+            throw ProductivityError.planPromptNotSent(sessionId)
+        } catch GatewayProductivityError.tooSoon {
+            throw ProductivityError.refused(GatewayProductivityError.tooSoon.message)
+        } catch let error as GatewayProductivityError {
+            throw Self.productivityError(error)
+        } catch let error as ProductivityError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw ProductivityError.refused(Self.planUnknownText)
+        }
+    }
+
+    static let planUnknownText = "No answer came back. A planning session may have started. Check your sessions."
+
+    /// A session id from another gateway must not be opened on the one now selected.
+    private func requireSameAfterPlan() throws {
+        guard isCurrent() else {
+            throw ProductivityError.refused("The connection changed. A planning session was started on the other gateway.")
+        }
     }
 
     func tasks() async throws -> [ProdTask] {
@@ -295,6 +383,7 @@ final class GatewayProductivityService: ProductivityService {
             case "not_sent": throw ProductivityError.notSent
             case "in_progress": throw ProductivityError.inProgress
             case "unknown_item": throw ProductivityError.notFound
+            case "irreversible": throw ProductivityError.refused(Self.irreversibleActText)
             case "tool_error": throw ProductivityError.refused("The task service said it could not do this.")
             default: throw ProductivityError.refused(unconfirmed)
             }
@@ -339,6 +428,8 @@ final class GatewayProductivityService: ProductivityService {
         case .expired: return .expired
         case .unknownTool, .unknownServer, .unknownProposal: return .notFound
         case .staleRevision: return .staleVersion
+        case .rpc(_, _, let reason) where GatewayHarnessText.plain(reason: reason) != nil:
+            return .refused(GatewayHarnessText.plain(reason: reason) ?? error.message)
         default: return .refused(error.message)
         }
     }
@@ -419,7 +510,9 @@ final class GatewayProductivityService: ProductivityService {
             definition: tool.description,
             schema: tool.inputSchema,
             schemaHash: tool.schemaHash,
-            revision: revision
+            revision: revision,
+            reversible: tool.reversible,
+            reportsReversible: tool.reportsReversible
         )
     }
 
@@ -471,7 +564,7 @@ final class GatewayProductivityService: ProductivityService {
             id: row.id,
             kind: "tool",
             title: tool,
-            summary: row.summary,
+            summary: noteText(row.summary),
             toolName: row.tool,
             verb: .runTool,
             arguments: ProductivityToolApproval.arguments(from: row.args),

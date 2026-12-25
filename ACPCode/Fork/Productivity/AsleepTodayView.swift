@@ -81,7 +81,7 @@ struct AsleepTodayView: View {
                         .forkCardRow(ForkCardPosition(index: proposals.count + events.count + index, count: total))
                 }
             } header: {
-                ProdSectionHeader(title: "Last night's copy", detail: "From \(OfflineBanner.moment(cached.checkedAt))")
+                ProdSectionHeader(title: "Saved copy", detail: "From \(OfflineBanner.moment(cached.checkedAt))")
             }
         } else {
             Section {
@@ -89,7 +89,7 @@ struct AsleepTodayView: View {
                     .foregroundStyle(ForkColor.textSecondary)
                     .forkPageRow()
             } header: {
-                ProdSectionHeader(title: "Last night's copy")
+                ProdSectionHeader(title: "Saved copy")
             }
         }
     }
@@ -140,12 +140,10 @@ struct AsleepTodayView: View {
                 Text(verbatim: ProposalReviewModel.visible(proposal.title))
                     .font(ForkType.rowTitle)
                 Spacer(minLength: ForkSpacing.s8)
-                ProdPill(text: expired ? "Expired" : "Paused",
+                ForkBadge(text: expired ? "Expired" : "Paused",
                          glyph: expired ? "clock.badge.xmark" : "pause.circle", tone: .neutral)
             }
-            Text(verbatim: ProposalReviewModel.visible(proposal.summary))
-                .font(ForkType.rowMeta)
-                .foregroundStyle(ForkColor.textSecondary)
+            ProposalPreviewLines(proposal: proposal)
             Text(expired ? "It has expired. It can't be approved from here."
                          : "You can read it. It can't be approved until your Mac is back.")
                 .font(ForkType.rowMeta)

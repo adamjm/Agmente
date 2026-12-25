@@ -20,7 +20,7 @@ struct GitBranchChip: View {
                 if status.ahead > 0 { Text("↑\(status.ahead)") }
                 if status.behind > 0 { Text("↓\(status.behind)") }
                 if model.isDirty {
-                    Circle().fill(Color.orange).frame(width: 6, height: 6)
+                    Circle().fill(ForkColor.tone(.approval)).frame(width: 6, height: 6)
                 }
             }
             .font(.caption2.weight(.semibold))
@@ -75,6 +75,7 @@ private struct GitHomeChipInner: View {
                 GitBranchChip(model: model) { open() }
             } else if inSession {
                 Button(action: open) { Image(systemName: "arrow.triangle.branch") }
+                .forkHitTarget()
                     .accessibilityLabel("Git")
                     .accessibilityIdentifier("gitOpenButton")
             } else {
@@ -254,14 +255,14 @@ struct GitFileRow: View {
                 Text(file.path).font(.footnote).lineLimit(2).truncationMode(.middle)
                 HStack(spacing: 6) {
                     Text(GitFileText.label(file.status))
-                    if file.staged { Text("staged").foregroundStyle(.green) }
+                    if file.staged { Text("staged").foregroundStyle(ForkColor.tone(.ok)) }
                 }
                 .font(.caption2).foregroundStyle(ForkColor.textSecondary)
             }
             Spacer()
             if let added = file.added, let removed = file.removed {
-                Text("+\(added)").foregroundStyle(.green).font(.caption.monospaced())
-                Text("-\(removed)").foregroundStyle(.red).font(.caption.monospaced())
+                Text("+\(added)").foregroundStyle(ForkColor.tone(.ok)).font(.caption.monospaced())
+                Text("-\(removed)").foregroundStyle(ForkColor.tone(.error)).font(.caption.monospaced())
             }
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
@@ -294,10 +295,10 @@ enum GitFileText {
 
     static func color(_ status: GatewayGitFileStatus) -> Color {
         switch status {
-        case .added, .untracked: return .green
-        case .deleted, .conflicted: return .red
-        case .renamed, .copied: return .blue
-        default: return .orange
+        case .added, .untracked: return ForkColor.tone(.ok)
+        case .deleted, .conflicted: return ForkColor.tone(.error)
+        case .renamed, .copied: return ForkColor.tone(.running)
+        default: return ForkColor.tone(.approval)
         }
     }
 }
@@ -400,8 +401,8 @@ struct GitDiffFileView: View {
                 Text(file.path).font(.footnote.weight(.semibold)).lineLimit(2).truncationMode(.middle)
                 Spacer()
                 if !file.hidden {
-                    Text("+\(file.added)").foregroundStyle(.green).font(.caption.monospaced())
-                    Text("-\(file.removed)").foregroundStyle(.red).font(.caption.monospaced())
+                    Text("+\(file.added)").foregroundStyle(ForkColor.tone(.ok)).font(.caption.monospaced())
+                    Text("-\(file.removed)").foregroundStyle(ForkColor.tone(.error)).font(.caption.monospaced())
                 }
             }
             .padding(.bottom, 6)
@@ -414,7 +415,7 @@ struct GitDiffFileView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(file.lines) { line in
                             Text(line.text.isEmpty ? " " : line.text)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.caption2.monospaced())
                                 .foregroundStyle(Self.color(line.kind))
                                 .padding(.horizontal, 6)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -432,9 +433,9 @@ struct GitDiffFileView: View {
 
     private static func color(_ kind: GitDiffLine.Kind) -> Color {
         switch kind {
-        case .added: return .green
-        case .removed: return .red
-        case .hunk: return .blue
+        case .added: return ForkColor.tone(.ok)
+        case .removed: return ForkColor.tone(.error)
+        case .hunk: return ForkColor.tone(.running)
         case .meta, .note: return .secondary
         case .context: return .primary
         }
@@ -442,8 +443,8 @@ struct GitDiffFileView: View {
 
     private static func background(_ kind: GitDiffLine.Kind) -> Color {
         switch kind {
-        case .added: return Color.green.opacity(0.12)
-        case .removed: return Color.red.opacity(0.12)
+        case .added: return ForkColor.toneFill(.ok)
+        case .removed: return ForkColor.toneFill(.error)
         default: return .clear
         }
     }

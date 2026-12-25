@@ -26,11 +26,24 @@ struct RoutineBuilderView: View {
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
 
-                TextEditor(text: $model.text)
-                    .frame(minHeight: 160)
-                    .padding(ForkSpacing.s8)
-                    .forkCard(border: ForkColor.tone(.accent))
-                    .accessibilityLabel("What should happen, and when?")
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $model.text)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 160)
+                        .accessibilityLabel("What should happen, and when?")
+                        .accessibilityHint("Describe the routine in your own words")
+                    if model.text.isEmpty {
+                        Text("For example: every weekday at 7, list my unread mail and draft replies to the urgent ones.")
+                            .font(ForkType.rowMeta)
+                            .foregroundStyle(ForkColor.textSecondary)
+                            .padding(.top, ForkSpacing.s8)
+                            .padding(.horizontal, ForkSpacing.s4)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(ForkSpacing.s8)
+                .forkCard(border: ForkColor.tone(.accent))
 
                 serverPicker
 

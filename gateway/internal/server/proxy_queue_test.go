@@ -213,3 +213,21 @@ func TestRunQueueAuditHasNamesOnly(t *testing.T) {
 		t.Fatalf("audit = %s", out)
 	}
 }
+
+// A narrowing of runs narrows nothing: a tool that has since become asks (irreversible, D-160) is
+// still stored for approval, and any other value but asks stores nothing.
+func TestRunQueueNarrowingOfRunsStillStores(t *testing.T) {
+	id := queueCall("{}").ServerID
+	for narrow, want := range map[string]int{"runs": 1, "asks": 1, "off": 0, "bogus": 0} {
+		s, db, _ := queueFixture(t, runContext{RunID: "run-n", RoutineID: "r", SessionID: "s", ExpiryHours: 1, MaxActions: 5,
+			Narrow: map[string]string{id + "/send_mail": narrow}})
+		_, _ = runQueue{s: s}.Queue(context.Background(), queueCall(`{"a":1}`), false)
+		list, err := db.ListProposals(context.Background(), "", "run-n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != want {
+			t.Errorf("narrow %q stored %d rows, want %d", narrow, len(list), want)
+		}
+	}
+}

@@ -85,7 +85,9 @@ final class GatewayMCPServersTests: XCTestCase {
 
     func testTheListHasNoFieldForASecretOrACommand() throws {
         let fields = Mirror(reflecting: GatewayMCPServer(id: a, name: "n", transport: "stdio")).children.compactMap(\.label)
-        XCTAssertEqual(fields.sorted(), ["defaultEnabled", "id", "name", "transport", "url"])
+        // The admin fields (goals build plan section 5) are names, counts, hosts and the owner's sign-in text: no value, command or argument.
+        XCTAssertEqual(fields.sorted(), ["allowedDomains", "argCount", "defaultEnabled", "envNames", "headerNames", "id", "name", "sandbox", "signInHelp", "source", "transport", "url"])
+        XCTAssertFalse(fields.contains { ["command", "args", "headers", "env", "value"].contains($0) })
         // A secret the gateway might ever add is ignored, not read.
         let server = try JSONDecoder().decode(GatewayMCPServer.self, from: Data(#"{"id":"\#(a)","name":"n","transport":"stdio","command":"npx","args":["x"],"headers":[{"name":"Authorization","value":"s"}]}"#.utf8))
         XCTAssertEqual(server.name, "n")
