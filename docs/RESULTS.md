@@ -2512,3 +2512,29 @@ The owner pasted the gateway id on a real iPhone and nothing happened. Paste fil
 - `ACPCodeTests`, iPhone 17 Pro simulator: 1,380 XCTest (1 skipped: needs a device; 9 new) and 445 Swift Testing, 0 failures. The screen was looked at in the simulator before and after.
 - Release builds were installed and opened on an iPhone Air and an 11-inch iPad Pro. The paste itself was not tried again on a device.
 - `routines-draft.test.mjs` "case 11" failed once in a full `scripts/check.sh` run and passed in 6 of 6 runs of its file: flaky, cause not proved. No gateway code changed.
+
+## 2026-12-26: Return on Today starts a session (FR-63, plan 6.1)
+
+On a real iPhone, Return in Today's text box said "Can't start a session from here yet. Add it as a task". The screen was never given the code that opens a session, and with no task server mapped there was no task to add either.
+
+- Fixed: Return starts a workspace session, sends it the text through `_acpcode/sessions/prompt` and opens it. The session gets the servers that the New session screen would switch on. If the text is not sent it stays in the box, and the next Return tries the same session once. The box says "Ask the assistant" when no task can be added.
+- Also fixed: the Upcoming segment drew a second text box.
+- `scripts/check.sh`: exit 0, 547 of 547 wire tests. `ACPCodeTests`, iPhone 17 Pro simulator: 1,385 XCTest (1 skipped: needs a device) and 446 Swift Testing, 0 failures.
+- `ProductivityComposerUITests` (new, runs only when its variable is set) passes against a test gateway with a fake agent: the agent got the typed text in a new session, and the session opened under Productivity.
+- Not run: a device, a real model.
+
+## 2026-12-26: a moved MCP server was still sent from the phone (D-163, D-168)
+
+On a real iPhone a coding session on the Assistant runner said `MCP server "wxo docs" failed to connect: ... 403 host is not on the allow list`. "Move to gateway" saved the server on the gateway but left the phone's entry on. The session then got both: the gateway's proxy, and the phone's entry, which the agent opens itself and `srt` refuses. Found by reading the code; the owner's own lists were not seen.
+
+- Fixed: a move takes the phone's entry away once the gateway has saved the server. A phone entry whose address the gateway already has is marked "Also on the gateway" and offers Remove, with a confirmation.
+- Not changed: a phone-only web address still fails in a sandboxed session unless its host is in the runner's `allowedDomains`. The gateway's list is the way to use it.
+- `MCPPhoneCopyUITests` (new, runs only when its variable is set) passes in the simulator against a test gateway: the copy is marked, removed, and the gateway's server stays.
+- Not run: the move itself on a device, with Face ID.
+
+## 2026-12-27: "No model selected" from the assistant in an ordinary project (D-173)
+
+The setup command's model settings went to the Productivity workspace only, while the app offers the Assistant runner in every project. Now an ordinary project gets them too when it starts that runner, and settings a project already has are kept.
+
+- `scripts/check.sh`: exit 0, 547 of 547 wire tests. `ACPCodeTests` on the app code of the two entries above: 1,386 XCTest (1 skipped: needs a device) and 446 Swift Testing, 0 failures.
+- Not run: a real omp with a real model in an ordinary project.

@@ -30,7 +30,7 @@ const installed = (home) => ({
   config: readFile(join(home, '.omp', 'agent', 'config.yml'), 'utf8'),
 });
 
-test('saved model settings reach the workspace home at each omp start; other projects get none; initialize says on', async () => {
+test('saved model settings reach the workspace home at each omp start, and a coding project on the assistant only; initialize says on', async () => {
   const gw = await startGateway({}, { configFn: productivityConfig });
   try {
     await saveSettings(gw.config.stateDir);
@@ -53,11 +53,26 @@ test('saved model settings reach the workspace home at each omp start; other pro
     assert.ok(again.result?.sessionId, JSON.stringify(again));
     assert.equal(await installed(home).models, MODELS, 'the saved copy is back');
 
-    // A coding project's home gets no omp folder, even on the same runner.
+    // A coding project gets nothing on another agent, and the same model on the assistant (D-173).
     await useProject(gw, ws);
     const projects = userProjects((await rpc(ws, '_acpcode/projects/list', {})).result.projects);
     const code = projects.find((p) => p.kind !== 'productivity');
-    await assert.rejects(lstat(join(gw.config.stateDir, 'homes', code.id, '.omp')), { code: 'ENOENT' });
+    const codeHome = join(gw.config.stateDir, 'homes', code.id);
+    const bob = await rpc(ws, 'session/new', { cwd: code.path, mcpServers: [] });
+    assert.ok(bob.result?.sessionId, JSON.stringify(bob));
+    await assert.rejects(lstat(join(codeHome, '.omp')), { code: 'ENOENT' });
+    const assistant = { cwd: code.path, mcpServers: [], _meta: { 'acpcode/runner': 'assistant' } };
+    const first = await rpc(ws, 'session/new', assistant);
+    assert.ok(first.result?.sessionId, JSON.stringify(first));
+    assert.equal(await installed(codeHome).models, MODELS);
+
+    // The owner's own settings in a coding project are kept.
+    const own = 'providers:\n  omlx:\n    baseUrl: http://localhost:8000/v1\n';
+    await writeFile(join(codeHome, '.omp', 'agent', 'models.yml'), own);
+    await rpc(ws, '_acpcode/sessions/stop', { sessionId: first.result.sessionId, scope: 'agent', force: true });
+    const next = await rpc(ws, 'session/new', assistant);
+    assert.ok(next.result?.sessionId, JSON.stringify(next));
+    assert.equal(await installed(codeHome).models, own);
     ws.close();
   } finally {
     await gw.stop();

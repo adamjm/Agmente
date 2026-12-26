@@ -27,10 +27,11 @@ func modelServer(t *testing.T) (*Server, *store.Store, string) {
 	s := &Server{
 		cfg: &config.Config{
 			StateDir:     dir,
-			Productivity: &config.Productivity{},
+			Productivity: &config.Productivity{Runner: "assistant"},
 			Runners: []config.AgentRunner{
 				{ID: "assistant", Command: []string{"/bin/omp", "acp"}},
 				{ID: "other", Command: []string{"/bin/bob", "acp"}},
+				{ID: "own-omp", Command: []string{"/bin/omp", "acp"}},
 			},
 			DefaultRunner: "assistant",
 		},
@@ -59,17 +60,26 @@ func saveModel(t *testing.T, dir string) {
 	}
 }
 
-func TestInstallOmpModelOnlyForOmpInTheWorkspace(t *testing.T) {
+func TestInstallOmpModelForOmpRunnersOfTheBlock(t *testing.T) {
 	s, _, dir := modelServer(t)
 	saveModel(t, dir)
 	ctx := context.Background()
 
-	// A coding project on the omp runner gets nothing.
+	// A coding project gets nothing for another harness, nor for an omp runner of the owner's own.
+	for _, runner := range []string{"other", "own-omp"} {
+		if err := s.installOmpModel(ctx, "codebbbbbbbb", runner); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(s.projectHome("codebbbbbbbb"), ".omp")); !os.IsNotExist(err) {
+			t.Fatalf("a coding project's home was written for %s", runner)
+		}
+	}
+	// It gets the model on the block's omp runner (D-173).
 	if err := s.installOmpModel(ctx, "codebbbbbbbb", "assistant"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(s.projectHome("codebbbbbbbb"), ".omp")); !os.IsNotExist(err) {
-		t.Fatal("a coding project's home was written")
+	if _, err := os.Stat(filepath.Join(s.projectHome("codebbbbbbbb"), ".omp", "agent", ompmodel.ModelsFile)); err != nil {
+		t.Fatalf("a coding project on the assistant has no model: %v", err)
 	}
 	// The workspace on a non-omp harness gets nothing either.
 	if err := s.installOmpModel(ctx, "wsaaaaaaaaaa", "other"); err != nil {

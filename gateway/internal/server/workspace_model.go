@@ -16,17 +16,24 @@ func (s *Server) productivityState() string {
 	return "off"
 }
 
-// installOmpModel copies the saved model settings into the home of an omp agent in the workspace,
-// before the agent starts (productivity-setup-plan section 4). Other projects, and other harnesses,
-// get nothing. Without saved settings it does nothing. It holds no lock and logs no path or content.
+// installOmpModel copies the saved model settings into the home of an omp agent before it starts
+// (productivity-setup-plan section 4). In the workspace that is every omp runner, and the saved copy
+// always wins. In an ordinary project it is the block's two omp runners only, and settings the
+// project already has are kept (D-173). Other harnesses get nothing. Without saved settings it does
+// nothing. It holds no lock and logs no path or content.
 func (s *Server) installOmpModel(ctx context.Context, projectID, runner string) error {
-	if s.cfg.Productivity == nil || s.harnessOfRunner(runner) != harness.Omp {
+	pc := s.cfg.Productivity
+	if pc == nil || s.harnessOfRunner(runner) != harness.Omp {
 		return nil
 	}
 	ws, err := s.projectIsWorkspace(ctx, projectID)
-	if err != nil || !ws {
+	if err != nil {
 		return err
 	}
-	_, err = ompmodel.Install(s.cfg.StateDir, s.projectHome(projectID))
+	if ws {
+		_, err = ompmodel.Install(s.cfg.StateDir, s.projectHome(projectID))
+	} else if runner == pc.Runner || runner == pc.ShellRunner {
+		_, err = ompmodel.InstallUnlessOwn(s.cfg.StateDir, s.projectHome(projectID))
+	}
 	return err
 }
