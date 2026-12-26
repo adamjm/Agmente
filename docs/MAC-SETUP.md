@@ -720,6 +720,7 @@ gateway/bin/acpcode-gateway --config <config file> productivity setup --model-ur
 - A volta, asdf or mise shim, or a pnpm wrapper, does not work in the sandbox. Name the real program with `--omp`.
 - Restart the gateway, then reopen the app. The Productivity tab shows Today.
 - To change the model later, run it again with the new `--model-url`.
+- The assistant gets the same model in ordinary projects, unless the project's agent home already names one (D-173). There it can edit the project's files without asking.
 - To turn it off, remove the `productivity` block from the config and restart. Keep the two `assistant` runners: once the gateway has started with Productivity on, its workspace names them, and the old config from the backup no longer starts.
 
 What is left to do:

@@ -1509,3 +1509,11 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   4. `initialize` says `productivity: "on"` or `"off"`. While it is off the app shows the tab with the explanation, and the person can hide it.
 - **Reason:** The config decides which programs run and what the sandbox may reach. A stolen phone or token must not change that. A hidden tab told the owner nothing.
 - **Amends:** D-156 (the tab showed only when the workspace exists).
+
+## D-173 The assistant has its model in ordinary projects too
+- **Date:** 2026-12-27
+- **Status:** the owner approved it.
+- **Decision:** An ordinary project that starts one of the two omp runners of the `productivity` block (`runner`, `shellRunner`) gets the saved model settings, as the workspace does. Settings the project's home already has are kept: a `models.yml` that setup did not write, or a `config.yml` that chooses models. Other omp runners and other harnesses get nothing.
+- **Reason:** The app offers these runners for every project, and there they answered "No model selected".
+- **Limits:** Outside the workspace omp has no overlay, so it edits files in the project without asking (D-108), also on the runner without shell. The sandbox is the same.
+- **Amends:** D-172 item 3.

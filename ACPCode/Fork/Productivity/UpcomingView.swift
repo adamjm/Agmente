@@ -8,6 +8,10 @@ struct UpcomingView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Opens the session that planning made (or the one whose prompt was not sent). Nil keeps the person here.
     private let onOpenSession: ((String) -> Void)?
+    /// Opens the session that Return started with the composer's text.
+    private let onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)?
+    /// False inside Today, which has its own composer.
+    private let showsComposer: Bool
     @State private var unsent: UnsentPlan?
 
     private struct UnsentPlan: Identifiable {
@@ -16,8 +20,12 @@ struct UpcomingView: View {
     }
 
     init(service: any ProductivityService, cache: ProductivityCache? = nil, serverId: String? = nil,
+         showsComposer: Bool = true,
+         onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)? = nil,
          onOpenSession: ((String) -> Void)? = nil) {
         self.service = service
+        self.showsComposer = showsComposer
+        self.onStartSession = onStartSession
         self.onOpenSession = onOpenSession
         _model = StateObject(wrappedValue: UpcomingModel(service: service, cache: cache, serverId: serverId))
     }
@@ -55,8 +63,9 @@ struct UpcomingView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if !model.isOffline {
-                ProductivityComposer(service: service, prompt: "Ask about the next days", allowsTask: model.canAddTask,
+            if showsComposer && !model.isOffline {
+                ProductivityComposer(service: service, prompt: "Ask about the next days",
+                                     onStarted: onStartSession, allowsTask: model.canAddTask,
                                      onTaskAdded: { Task { await model.refresh() } })
                     .background(ForkColor.page)
             }

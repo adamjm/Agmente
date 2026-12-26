@@ -171,7 +171,20 @@ final class SampleProductivityService: ProductivityService {
         }
     }
 
-    func startSession(serverIds: [String], shell: Bool) async throws -> String { "sample-session" }
+    private(set) var startedSessions: [[String]] = []
+    private(set) var sentPrompts: [String] = []
+    /// Tests make the next send fail with this.
+    var sendPromptError: Error?
+
+    func startSession(serverIds: [String], shell: Bool) async throws -> String {
+        startedSessions.append(serverIds)
+        return "sample-session"
+    }
+
+    func sendPrompt(sessionId: String, text: String) async throws {
+        if let sendPromptError { throw sendPromptError }
+        sentPrompts.append(text)
+    }
     func routines() async throws -> [ProdRoutine] { routineList }
 
     private func routineIndex(_ id: String) throws -> Int {

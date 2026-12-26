@@ -103,6 +103,11 @@ public struct GatewayWorkspace: Sendable {
         self.caller = caller
     }
 
+    /// Sends a prompt to a workspace session (`_acpcode/sessions/prompt`). Returns once the agent has it. Throws `GatewayError`.
+    public func sendPrompt(sessionId: String, text: String) async throws {
+        _ = try await GatewayClient(caller).sendPrompt(sessionId: sessionId, prompt: text)
+    }
+
     /// One JSON-RPC call. A refusal keeps its `data`, so the reason can be mapped.
     func call(_ method: String, _ params: ACP.Value) async throws -> ACP.Value {
         do {

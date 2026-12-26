@@ -92,6 +92,47 @@ final class GatewayProductivityServiceTests: XCTestCase {
         }
     }
 
+    // MARK: First message
+
+    func testSendPromptSendsTheTextToTheSession() async throws {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/sessions/prompt") { _ in .object(["turnId": .string("t1"), "status": .string("accepted")]) }
+        try await makeService(caller).sendPrompt(sessionId: "s1", text: "Plan Thursday")
+        let sent = caller.params(of: "_acpcode/sessions/prompt").first.flatMap { $0 }
+        XCTAssertEqual(sent?["sessionId"]?.stringValue, "s1")
+        XCTAssertEqual(sent?["prompt"]?.arrayValue?.first?["text"]?.stringValue, "Plan Thursday")
+    }
+
+    func testSendPromptToASessionAlreadyRunningItCountsAsSent() async throws {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/sessions/prompt") { _ in throw GatewayError.rpc(code: -32010, message: "busy") }
+        try await makeService(caller).sendPrompt(sessionId: "s1", text: "Plan Thursday")
+    }
+
+    func testAPromptWithNoAnswerIsNotCalledUnsent() async {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/sessions/prompt") { _ in throw GatewayError.disconnected }
+        await assertFails({ $0 == .refused(GatewayProductivityService.promptUnknownText) }) {
+            try await makeService(caller).sendPrompt(sessionId: "s1", text: "Plan Thursday")
+        }
+    }
+
+    func testARefusedPromptSaysItWasNotSent() async {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/sessions/prompt") { _ in throw GatewayError.rpc(code: -32000, message: "agent unavailable") }
+        await assertFails({ $0 == .refused("Your message wasn't sent. agent unavailable") }) {
+            try await makeService(caller).sendPrompt(sessionId: "s1", text: "Plan Thursday")
+        }
+    }
+
+    func testSendPromptOnAnotherConnectionSendsNothing() async {
+        let caller = FakeWorkspaceCaller()
+        await assertFails({ _ in true }) {
+            try await makeService(caller, isCurrent: { false }).sendPrompt(sessionId: "s1", text: "Plan Thursday")
+        }
+        XCTAssertTrue(caller.methods.isEmpty)
+    }
+
     // MARK: Approval
 
     func testApproveSendsTheHashTheOwnerSawAndReportsExecuted() async throws {

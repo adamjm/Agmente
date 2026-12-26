@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 )
@@ -482,6 +483,66 @@ func Install(stateDir, home string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// InstallUnlessOwn is Install for the home of an ordinary project (D-173): it leaves settings that
+// somebody else put there alone. It reports whether it wrote the files.
+func InstallUnlessOwn(stateDir, home string) (bool, error) {
+	own, err := ownSettings(home)
+	if err != nil || own {
+		return false, err
+	}
+	return Install(stateDir, home)
+}
+
+// ownSettings reports whether a home already names a model by itself: a models.yml that setup did not
+// write, or, with no models.yml, a config.yml that chooses models. omp writes a config.yml of its own
+// at a first start, so that file alone says nothing.
+func ownSettings(home string) (bool, error) {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	data, err := readHome(root, filepath.Join(agentFolder, ModelsFile))
+	if err != nil {
+		return false, err
+	}
+	if data != nil {
+		var doc modelsDoc
+		if json.Unmarshal(data, &doc) != nil || len(doc.Providers) != 1 {
+			return true, nil
+		}
+		_, ours := doc.Providers[providerName]
+		return !ours, nil
+	}
+	data, err = readHome(root, filepath.Join(agentFolder, ConfigFile))
+	return bytes.Contains(data, []byte("modelRoles")), err
+}
+
+// readHome reads a file of an agent's home with the size cap, nil when there is none. The agent can
+// write its home, so the open never blocks on a FIFO and only a regular file is read.
+func readHome(root *os.Root, name string) ([]byte, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	if err == nil && len(data) > maxFileBytes {
+		err = fmt.Errorf("%s is larger than %d bytes", name, maxFileBytes)
+	}
+	return data, err
 }
 
 // CheckHome reports what in an agent's home stops Install, or nil. The agent can write its home, so
