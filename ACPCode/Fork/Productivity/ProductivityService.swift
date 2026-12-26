@@ -24,6 +24,8 @@ protocol ProductivityService: AnyObject {
     func servers() async throws -> [ProdServer]
     func saveRules(serverId: String, tools: [ProdTool]) async throws
     func startSession(serverIds: [String], shell: Bool) async throws -> String
+    /// Sends the person's text to a session. Returns once the agent has it, not when the turn ends.
+    func sendPrompt(sessionId: String, text: String) async throws
     func routines() async throws -> [ProdRoutine]
     func routine(id: String) async throws -> ProdRoutine
     func saveRoutine(_ routine: ProdRoutine) async throws -> ProdRoutine
@@ -61,6 +63,7 @@ struct ProdDraft: Equatable {
 extension ProductivityService {
     var draftScope: String { "" }
     func refresh() async {}
+    func sendPrompt(sessionId: String, text: String) async throws { throw ProductivityError.unavailable }
     func draftRoutine(template id: String) async throws -> ProdRoutine { throw ProductivityError.unavailable }
     func runNow(routineId: String) async throws -> ProdRoutineRunOutcome { throw ProductivityError.unavailable }
     func draftStart(description: String, serverIds: [String]) async throws -> ProdDraft { throw ProductivityError.unavailable }

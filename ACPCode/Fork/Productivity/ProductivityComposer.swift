@@ -13,10 +13,14 @@ final class ProductivityComposerModel: ObservableObject {
 
     @Published var draft = ""
     @Published private(set) var isBusy = false
+    /// True while a session starts. The agent can take several seconds, so the screen says so.
+    @Published private(set) var isStarting = false
     @Published private(set) var errorMessage: String?
 
     private let service: any ProductivityService
     private var taskAttempt: (text: String, clientId: UUID)?
+    /// A session that was made but has not taken the text yet. The next Return sends to it, not to another new one.
+    private var unsentSessionId: String?
 
     init(service: any ProductivityService) {
         self.service = service
@@ -30,17 +34,30 @@ final class ProductivityComposerModel: ObservableObject {
     var canAddTask: Bool { !trimmedDraft.isEmpty && !isBusy }
     var canStart: Bool { !trimmedDraft.isEmpty && !isBusy }
 
-    /// Starts a workspace session with the text. The gateway's `startSession` takes no prompt text, so the caller
-    /// delivers `prompt` to the returned session. Clears the draft on success.
+    /// Starts a workspace session, with the tools the New session screen would switch on, and sends it the text.
+    /// The caller only opens it. The draft is cleared once the text is sent, and kept on any error.
     func startSession() async -> StartedSession? {
         let text = trimmedDraft
         guard !text.isEmpty, !isBusy else { return nil }
         isBusy = true
-        defer { isBusy = false }
+        isStarting = true
+        defer { isBusy = false; isStarting = false }
         do {
-            let id = try await service.startSession(serverIds: [], shell: false)
-            draft = ""
             errorMessage = nil
+            let id: String
+            if let kept = unsentSessionId {
+                // One more try only: a session that has gone since must not block every later one.
+                unsentSessionId = nil
+                id = kept
+            } else {
+                let tools = try await service.servers().filter(NewAssistantSessionModel.startsOn).map(\.id)
+                id = try await service.startSession(serverIds: tools, shell: false)
+                unsentSessionId = id
+            }
+            try await service.sendPrompt(sessionId: id, text: text)
+            unsentSessionId = nil
+            // Text typed while the request ran is kept.
+            if trimmedDraft == text { draft = "" }
             return StartedSession(sessionId: id, prompt: text)
         } catch let error as ProductivityError {
             errorMessage = error.message
@@ -50,9 +67,9 @@ final class ProductivityComposerModel: ObservableObject {
         return nil
     }
 
-    /// For a screen that cannot yet open a session and send it the text. The draft is kept.
+    /// For a screen that cannot open a session. The draft is kept.
     func reportCannotStart() {
-        errorMessage = "Can't start a session from here yet. Add it as a task, or start one from the menu."
+        errorMessage = "Can't start a session from this screen. Start one from the menu."
     }
 
     /// Adds the text as a task. Returns the task on success and clears the draft.
@@ -109,6 +126,15 @@ struct ProductivityComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ForkSpacing.s8) {
+            if model.isStarting {
+                HStack(spacing: ForkSpacing.s8) {
+                    ProgressView()
+                    Text("Starting a session")
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
             if let message = model.errorMessage {
                 Text(verbatim: message)
                     .font(ForkType.rowMeta)
@@ -130,7 +156,7 @@ struct ProductivityComposer: View {
                     .submitLabel(.send)
                     .onSubmit {
                         guard model.canStart else { return }
-                        // Without someone to deliver the text, starting a session would lose it.
+                        // Without someone to open it, the session would run out of sight.
                         guard let onStarted else {
                             model.reportCannotStart()
                             return

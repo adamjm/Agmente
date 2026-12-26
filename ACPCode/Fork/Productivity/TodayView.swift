@@ -24,7 +24,7 @@ struct TodayView: View {
     private let onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)?
     private let onOpenSession: ((String) -> Void)?
 
-    /// `onStartSession` opens the session and sends it the composer's text. Without it, Return keeps the draft.
+    /// `onStartSession` opens the session that Return started with the composer's text. Without it, Return keeps the draft.
     /// `onOpenSession` opens the session that "Plan it" starts in the Upcoming segment.
     /// `cache`, `serverId` and `queueURL` keep the last answer and the queued tasks on the phone for this server.
     init(service: any ProductivityService,
@@ -72,12 +72,13 @@ struct TodayView: View {
                     todayList
                 }
             case .upcoming:
-                UpcomingView(service: service, cache: cache, serverId: serverId, onOpenSession: onOpenSession)
+                UpcomingView(service: service, cache: cache, serverId: serverId, showsComposer: false,
+                             onOpenSession: onOpenSession)
             }
             // Outside the switch, so the draft survives a change of segment. Offline, nothing can be sent from here.
             if !model.isOffline {
                 ProductivityComposer(service: service,
-                                     prompt: segment == .today ? "Ask or add a task" : "Ask about the next days",
+                                     prompt: composerPrompt,
                                      onStarted: onStartSession,
                                      allowsTask: model.today?.canAddTask ?? true,
                                      onTaskAdded: { Task { await model.refresh() } })
@@ -101,6 +102,12 @@ struct TodayView: View {
                 if !Task.isCancelled { await model.tick() }
             }
         }
+    }
+
+    /// Offers a task only when the gateway can add one.
+    private var composerPrompt: String {
+        guard segment == .today else { return "Ask about the next days" }
+        return model.today?.canAddTask == true ? "Ask or add a task" : "Ask the assistant"
     }
 
     /// Time beside the title, or above it at accessibility text sizes.

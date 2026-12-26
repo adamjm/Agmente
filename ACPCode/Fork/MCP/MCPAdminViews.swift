@@ -12,6 +12,10 @@ enum GatewayMCPAdminCopyText {
     static let agentMade = "An agent brought this server. Import a new version of the agent to change it."
     static let onlyOnPhone = "Only on \(DeviceWords.here)"
     static let moveHint = "Moves this entry to the gateway. Type its secret values again."
+    static let alsoOnGateway = "Also on the gateway. This copy can fail in a sandboxed session."
+    static let removeCopy = "Remove"
+    static let removeCopyTitle = "Remove the copy on \(DeviceWords.here)?"
+    static let removeCopyMessage = "The gateway keeps its own. Header values saved with this copy are deleted from \(DeviceWords.here)."
     static let deleteTitle = "Delete this server?"
     static let deleteMessage = "Sessions stop using it from their next message. Its values are removed from the gateway."
 
@@ -35,6 +39,10 @@ struct GatewayMCPAdminView: View {
     @StateObject private var admin: GatewayMCPAdminModel
     @StateObject private var phoneList: MCPServersModel
     @State private var showingNew = false
+    /// The entry whose move is open. The editor hangs on the list, not on the row: the row goes away when it is saved.
+    @State private var moving: MCPServerEntry?
+    @State private var removing: MCPServerEntry?
+    @State private var removeFailure: String?
     @State private var toolCounts: [String: Int] = [:]
     let productivity: (any ProductivityService)?
     let serverId: UUID
@@ -65,6 +73,13 @@ struct GatewayMCPAdminView: View {
         }
         .navigationDestination(isPresented: $showingNew) {
             GatewayMCPServerEditor(admin: admin, original: nil, prefill: nil)
+        }
+        .navigationDestination(isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
+            if let moving {
+                // A copy left behind would still be sent with every session, so a move takes it away.
+                GatewayMCPServerEditor(admin: admin, original: nil, prefill: GatewayMCPPhoneMove.draft(from: moving),
+                                       onSaved: { removeFromPhone(moving) })
+            }
         }
         .task {
             await admin.reload()
@@ -142,20 +157,11 @@ struct GatewayMCPAdminView: View {
             if phoneList.servers.isEmpty {
                 Text("Nothing here.").foregroundStyle(ForkColor.textSecondary)
             }
+            if let removeFailure {
+                Text(removeFailure).foregroundStyle(ForkColor.tone(.error))
+            }
             ForEach(phoneList.servers) { entry in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.name)
-                        Text(entry.transport == .http ? "Web address" : "Program")
-                            .font(.caption)
-                            .foregroundStyle(ForkColor.textSecondary)
-                    }
-                    Spacer()
-                    NavigationLink("Move to gateway") {
-                        GatewayMCPServerEditor(admin: admin, original: nil, prefill: GatewayMCPPhoneMove.draft(from: entry))
-                    }
-                    .accessibilityHint(GatewayMCPAdminCopyText.moveHint)
-                }
+                phoneRow(entry)
             }
             NavigationLink("Manage on \(DeviceWords.here)") {
                 MCPServersView(model: phoneList, isGateway: true)
@@ -165,12 +171,69 @@ struct GatewayMCPAdminView: View {
         } footer: {
             Text("These entries are sent with each new session from \(DeviceWords.here). Moving one to the gateway is safer.")
         }
+        .confirmationDialog(GatewayMCPAdminCopyText.removeCopyTitle, isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), titleVisibility: .visible, presenting: removing) { entry in
+            Button("Remove", role: .destructive) { removeFromPhone(entry) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(GatewayMCPAdminCopyText.removeCopyMessage)
+        }
+    }
+
+    private func phoneRow(_ entry: MCPServerEntry) -> some View {
+        let isCopy = GatewayMCPPhoneMove.isOnGateway(entry, servers: admin.servers)
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                Text(isCopy ? GatewayMCPAdminCopyText.alsoOnGateway : (entry.transport == .http ? "Web address" : "Program"))
+                    .font(.caption)
+                    .foregroundStyle(isCopy ? ForkColor.tone(.approval) : ForkColor.textSecondary)
+            }
+            Spacer()
+            if isCopy {
+                Button(GatewayMCPAdminCopyText.removeCopy) { removing = entry }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(entry.name) from \(DeviceWords.here)")
+                    .accessibilityIdentifier("mcpPhoneCopyRemove.\(entry.name)")
+            } else {
+                Button("Move to gateway") { moving = entry }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint(GatewayMCPAdminCopyText.moveHint)
+            }
+        }
+    }
+
+    private func removeFromPhone(_ entry: MCPServerEntry) {
+        do {
+            try phoneList.remove(id: entry.id)
+            removeFailure = nil
+        } catch {
+            removeFailure = "The copy on \(DeviceWords.here) could not be removed. Try again."
+        }
     }
 }
 
 /// Turns a phone entry into a draft for the editor. Only names carry over: the phone's values are in its Keychain
 /// and are typed again, so no secret is copied by the move.
 enum GatewayMCPPhoneMove {
+    /// True when the gateway already has this web address. A session would then get the server twice: once through
+    /// the gateway, and once as an entry the agent opens itself, which a sandbox refuses. A program is never matched:
+    /// the gateway does not show its command.
+    static func isOnGateway(_ entry: MCPServerEntry, servers: [GatewayMCPServer]) -> Bool {
+        guard entry.transport == .http, let url = entry.url.flatMap(address) else { return false }
+        return servers.contains { $0.transport == "http" && $0.url.flatMap(address) == url }
+    }
+
+    /// The address without the differences that do not matter: case of the scheme and host, and a last slash.
+    private static func address(_ text: String) -> String? {
+        guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespaces)) else { return nil }
+        parts.scheme = parts.scheme?.lowercased()
+        parts.host = parts.host?.lowercased()
+        if parts.path.hasSuffix("/") { parts.path.removeLast() }
+        return parts.string
+    }
+
     static func draft(from entry: MCPServerEntry) -> GatewayMCPEntryDraft {
         let isHTTP = entry.transport == .http
         return GatewayMCPEntryDraft(
@@ -328,9 +391,13 @@ struct GatewayMCPServerEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showingSummary = false
     @State private var failure: String?
+    /// Runs once the gateway has the server.
+    private let onSaved: () -> Void
 
-    init(admin: GatewayMCPAdminModel, original: GatewayMCPServer?, prefill: GatewayMCPEntryDraft?) {
+    init(admin: GatewayMCPAdminModel, original: GatewayMCPServer?, prefill: GatewayMCPEntryDraft?,
+         onSaved: @escaping () -> Void = {}) {
         self.admin = admin
+        self.onSaved = onSaved
         _editor = StateObject(wrappedValue: MCPServerEditorModel(original: original, admin: admin, prefill: prefill))
     }
 
@@ -477,6 +544,7 @@ struct GatewayMCPServerEditor: View {
     private func save() async {
         do {
             _ = try await editor.confirmSave()
+            onSaved()
             dismiss()
         } catch {
             failure = GatewayMCPAdminError.sentence(for: error)

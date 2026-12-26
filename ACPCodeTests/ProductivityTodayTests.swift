@@ -152,12 +152,37 @@ struct ProductivityComposerModelTests {
     }
 
     @Test func startingASessionUsesTheTrimmedText() async {
-        let model = ProductivityComposerModel(service: SampleProductivityService(now: nineAM()))
+        let service = SampleProductivityService(now: nineAM())
+        let model = ProductivityComposerModel(service: service)
         model.draft = "  Plan Thursday  "
         #expect(model.canStart == true)
         let started = await model.startSession()
         #expect(started == ProductivityComposerModel.StartedSession(sessionId: "sample-session", prompt: "Plan Thursday"))
         #expect(model.draft == "")
+        #expect(service.sentPrompts == ["Plan Thursday"])
+        // Only the servers the New session screen would switch on: not the unreachable one, not the unreviewed one.
+        #expect(service.startedSessions == [["mail", "calendar"]])
+    }
+
+    @Test func aTextThatWasNotSentIsKeptAndGoesToTheSameSession() async {
+        let service = SampleProductivityService(now: nineAM())
+        let model = ProductivityComposerModel(service: service)
+        model.draft = "Plan Thursday"
+        service.sendPromptError = ProductivityError.refused("Your message wasn't sent.")
+        #expect(await model.startSession() == nil)
+        #expect(model.draft == "Plan Thursday")
+        #expect(model.errorMessage == "Your message wasn't sent.")
+        #expect(model.isStarting == false)
+
+        service.sendPromptError = nil
+        #expect(await model.startSession()?.sessionId == "sample-session")
+        #expect(service.startedSessions.count == 1)
+        #expect(service.sentPrompts == ["Plan Thursday"])
+        #expect(model.errorMessage == nil)
+
+        model.draft = "Another"
+        _ = await model.startSession()
+        #expect(service.startedSessions.count == 2)
     }
 
     @Test func aScreenThatCannotStartASessionKeepsTheDraft() {

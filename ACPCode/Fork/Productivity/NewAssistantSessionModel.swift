@@ -78,7 +78,7 @@ final class NewAssistantSessionModel: ObservableObject {
             if let runners { setWorkspaceRunners(standard: runners.standard, shell: runners.shell) }
             // A reload keeps the person's switches. Only servers not seen before get the default.
             let known = Set(servers.map(\.id))
-            let kept = loaded.filter { known.contains($0.id) ? enabledIds.contains($0.id) && $0.isReachable : startsOn($0) }
+            let kept = loaded.filter { known.contains($0.id) ? enabledIds.contains($0.id) && $0.isReachable : Self.startsOn($0) }
             enabledIds = Set(kept.map(\.id))
             servers = loaded
             hasLoaded = true
@@ -92,7 +92,7 @@ final class NewAssistantSessionModel: ObservableObject {
     }
 
     /// A server starts on when it answers, has no tools to review, and has at least one tool that runs or asks.
-    private func startsOn(_ server: ProdServer) -> Bool {
+    static func startsOn(_ server: ProdServer) -> Bool {
         server.isReachable && server.toReview == 0 && (server.count(.runs) + server.count(.asks)) > 0
     }
 

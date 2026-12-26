@@ -745,10 +745,12 @@ private extension ContentView {
         let queue = ProductivityCache.defaultQueueURL(serverId: service.draftScope)
         switch page {
         case .today:
-            TodayView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue,
+            TodayView(service: service, onStartSession: { openStartedSession($0.sessionId) },
+                      cache: cache, serverId: service.draftScope, queueURL: queue,
                       onOpenSession: openStartedSession)
         case .upcoming:
-            UpcomingView(service: service, cache: cache, serverId: service.draftScope, onOpenSession: openStartedSession)
+            UpcomingView(service: service, cache: cache, serverId: service.draftScope,
+                         onStartSession: { openStartedSession($0.sessionId) }, onOpenSession: openStartedSession)
                 .navigationTitle("Upcoming")
         default:
             TasksView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue)

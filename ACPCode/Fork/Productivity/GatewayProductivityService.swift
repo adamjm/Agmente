@@ -239,6 +239,25 @@ final class GatewayProductivityService: ProductivityService {
         }
     }
 
+    static let promptUnknownText = "No answer came back. Your message may have been sent. Look for the session before you send it again."
+
+    func sendPrompt(sessionId: String, text: String) async throws {
+        try requireCurrent()
+        do {
+            try await workspace.sendPrompt(sessionId: sessionId, text: text)
+        } catch let error as GatewayError where error.isSessionBusy {
+            // The session is new, so only an earlier send of this text can be running in it.
+            return
+        } catch let error as GatewayError {
+            if case .rpc = error { throw ProductivityError.refused("Your message wasn't sent. \(error.message)") }
+            throw ProductivityError.refused(Self.promptUnknownText)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw ProductivityError.refused(Self.promptUnknownText)
+        }
+    }
+
     /// The runner of a session. Only the shell switch gives a session shell commands, never the agent menu, because
     /// the switch is what the person confirmed.
     static func runner(chosen: String?, shell: Bool, standard: String, shellRunner: String) throws -> String {
