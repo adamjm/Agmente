@@ -44,7 +44,7 @@ final class DeviceEnrolmentModel: ObservableObject {
 
     /// The command the person runs on the Mac.
     var enrolCommand: String {
-        "acpcode-gateway --config CONFIG_FILE enrol-device \(deviceID.isEmpty ? "DEVICE_ID" : deviceID)"
+        "acpcode-gateway enrol-device \(deviceID.isEmpty ? "DEVICE_ID" : deviceID)"
     }
 
     /// A plain sentence for the first id that is wrong, or nil.

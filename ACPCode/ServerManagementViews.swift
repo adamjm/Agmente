@@ -24,6 +24,8 @@ struct AddServerView: View {
     @State private var errorMessage: String?
     @State private var showError = false
     @State private var pendingValidation: ValidatedServerConfiguration?
+    /// Set when the server could not be saved (simplify 7a). The form stays open and says why.
+    @State private var saveFailure: String?
     @State private var showingSummaryOverlay = false
     @State private var hasAttemptedSave = false
     @State private var showScanner = false
@@ -32,7 +34,8 @@ struct AddServerView: View {
     let editingServer: ACPServerConfiguration?
     let initialServerType: ServerType?
     let onValidate: (String, String, String, String, String, String, String, ServerType, ServerSecurityInput) async -> Result<ValidatedServerConfiguration, Error>
-    let onInsert: (ValidatedServerConfiguration) -> Void
+    /// Saves the validated server. Returns the text to show when it was not saved, else nil (simplify 7a).
+    let onInsert: (ValidatedServerConfiguration) -> String?
     /// Git credentials (D-105): shown in the Edit form only when the gateway is connected and this is its server.
     private let showsGitCredentials: Bool
     @StateObject private var gitCredentials: GatewayGitCredentialsModel
@@ -41,7 +44,7 @@ struct AddServerView: View {
         editingServer: ACPServerConfiguration? = nil,
         initialServerType: ServerType? = nil,
         onValidate: @escaping (String, String, String, String, String, String, String, ServerType, ServerSecurityInput) async -> Result<ValidatedServerConfiguration, Error>,
-        onInsert: @escaping (ValidatedServerConfiguration) -> Void,
+        onInsert: @escaping (ValidatedServerConfiguration) -> String?,
         gitCredentialsClient: (() -> GatewayClient?)? = nil,
         gitCredentialsScheme: String = "wss"
     ) {
@@ -354,6 +357,11 @@ struct AddServerView: View {
             }
             .pairingEntry(isPresented: $showScanner) { _ in dismiss() }
             .navigationTitle(editingServer == nil ? "Add Server" : "Edit Server")
+            .alert("Server not saved", isPresented: Binding(get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(saveFailure ?? "")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -461,8 +469,7 @@ private extension AddServerView {
                 case .success(let validation):
                     if let editingServer, Self.changesOnlyName(validation, from: editingServer) {
                         // A rename needs no acknowledgement: the connection and what the agent reports are unchanged.
-                        onInsert(validation)
-                        dismiss()
+                        if let failure = onInsert(validation) { saveFailure = failure } else { dismiss() }
                     } else {
                         pendingValidation = validation
                         showingSummaryOverlay = true
@@ -529,13 +536,14 @@ private extension AddServerView {
 
     func acknowledgeAndInsert() {
         guard let validation = pendingValidation else { return }
-        insertValidated(validation)
+        let failure = insertValidated(validation)
         hideSummaryOverlay()
-        dismiss()
+        if let failure { saveFailure = failure } else { dismiss() }
     }
 
     /// Saves a validated configuration as a new server, or as the edited one.
-    func insertValidated(_ validation: ValidatedServerConfiguration) {
+    /// Returns the text to show when the server was not saved, else nil.
+    func insertValidated(_ validation: ValidatedServerConfiguration) -> String? {
         onInsert(validation)
     }
 

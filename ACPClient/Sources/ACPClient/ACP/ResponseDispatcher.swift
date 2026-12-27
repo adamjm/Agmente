@@ -289,9 +289,11 @@ public enum ACPResponseDispatcher {
                     models: parsed.models
                 )
             }
-        } else if let id = result?.objectValue?["sessionId"]?.stringValue
-            ?? result?.objectValue?["session"]?.stringValue {
-            // Fallback for other methods that return a session ID
+        } else if method?.hasPrefix("_") != true,
+                  let id = result?.objectValue?["sessionId"]?.stringValue
+                    ?? result?.objectValue?["session"]?.stringValue {
+            // Fallback for other methods that return a session ID. Not for extension methods (ACP reserves "_"):
+            // their answers name a session without opening it, and activating one cleared its models.
             let modes = ACPSessionResponseParser.parseModes(from: result?.objectValue)
             let cwd = result?.objectValue?["cwd"]?.stringValue
             let configOptions = ACPSessionResponseParser.parseConfigOptions(result: result)

@@ -98,19 +98,13 @@ final class ToolsTestService: ProductivityService {
 /// New sandboxed session (plan 6.8): which servers start on, and the shell switch.
 @MainActor
 struct NewAssistantSessionTests {
-    @Test func sessionStartsWithReachableServersThatAreReviewed() async {
+    /// A new session gets the servers on for new sessions on the Tools screen, and the sheet cannot change them.
+    @Test func sessionStartsWithTheServersOnForNewSessions() async {
         let model = NewAssistantSessionModel(service: ToolsTestService())
         await model.load()
-        #expect(model.enabledIds == ["mail", "calendar"])
-        #expect(model.isOn("notes") == false)
-        #expect(model.isOn("tasks") == false)
-    }
-
-    @Test func unreachableServerCannotBeSwitchedOn() async {
-        let model = NewAssistantSessionModel(service: ToolsTestService())
-        await model.load()
-        model.setEnabled("tasks", true)
-        #expect(model.isOn("tasks") == false)
+        #expect(model.sessionServerIds == ["mail", "calendar"])
+        #expect(model.getsServer("notes") == false)
+        #expect(model.getsServer("tasks") == false)
     }
 
     @Test func startPassesTheEnabledServersAndShellOff() async {
@@ -163,6 +157,38 @@ struct NewAssistantSessionTests {
         #expect(model.shellConfirmationPending == false)
     }
 
+    /// A gateway with no shell runner says why the switch is off, instead of failing at Start.
+    @Test func theShellSwitchIsOffAndExplainedWhenTheGatewayHasNoShellRunner() {
+        let model = NewAssistantSessionModel(service: ToolsTestService())
+        model.setRunnerChoices([GatewayRunner(id: "omp", name: "Assistant", productivity: true)])
+        model.setWorkspaceRunners(standard: "omp", shell: "")
+        #expect(model.shellAllowed == false)
+        #expect(model.shellNote == "Shell commands are not set up on this gateway.")
+        model.requestShell(true)
+        #expect(model.shellConfirmationPending == false)
+    }
+
+    @Test func theShellNoteNamesTheAgentThatHasShellCommands() {
+        let model = NewAssistantSessionModel(service: ToolsTestService())
+        model.setRunnerChoices([
+            GatewayRunner(id: "omp", name: "Assistant", productivity: true),
+            GatewayRunner(id: "claude", name: "Claude Code", productivity: true),
+        ])
+        model.setWorkspaceRunners(standard: "omp", shell: "omp-shell")
+        #expect(model.shellNote == NewSessionCopy.shellOffEachTimeFooter)
+        model.chooseRunner("claude")
+        #expect(model.shellNote == "Only Assistant can run shell commands here.")
+    }
+
+    @Test func theOptionsRowSaysWhatDiffersFromTheDefault() async {
+        let model = NewAssistantSessionModel(service: ToolsTestService())
+        await model.load()
+        #expect(model.optionsLine == "Default")
+        model.requestShell(true)
+        model.confirmShell()
+        #expect(model.optionsLine == "Shell commands on")
+    }
+
     @Test func offlineGatewayBlocksStart() async {
         let service = ToolsTestService()
         service.offline = true
@@ -172,15 +198,6 @@ struct NewAssistantSessionTests {
         #expect(model.canStart == false)
         await model.start(onStart: { _ in })
         #expect(service.startCalls.isEmpty)
-    }
-
-    @Test func reloadKeepsTheSwitchesThePersonSet() async {
-        let model = NewAssistantSessionModel(service: ToolsTestService())
-        await model.load()
-        model.setEnabled("mail", false)
-        model.setEnabled("notes", true)
-        await model.load()
-        #expect(model.enabledIds == ["calendar", "notes"])
     }
 
     @Test func oneScreenStartsOneSession() async {

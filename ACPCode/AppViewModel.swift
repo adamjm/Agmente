@@ -381,14 +381,19 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         print("[APP][STARTUP] \(message)")
     }
 
+    /// Stores a server's client certificate. Injected so a test can make the Keychain refuse it.
+    let saveClientIdentity: (SecIdentity, UUID) throws -> Void
+
     init(
         storage: SessionStorage = .shared,
         defaults: UserDefaults = .standard,
         connectionManager: ACPClientManager? = nil,
         shouldStartNetworkMonitoring: Bool = true,
         shouldConnectOnStartup: Bool = true,
-        gatewayInfoCache: GatewayInfoCache = .defaultCache()
+        gatewayInfoCache: GatewayInfoCache = .defaultCache(),
+        saveClientIdentity: @escaping (SecIdentity, UUID) throws -> Void = { try ClientIdentityStore.shared.save($0, serverId: $1) }
     ) {
+        self.saveClientIdentity = saveClientIdentity
         self.storage = storage
         self.defaults = defaults
         self.gatewayInfoCache = gatewayInfoCache
@@ -937,8 +942,12 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         return .success(validated)
     }
 
-    func addValidatedServer(_ config: ValidatedServerConfiguration) {
-        addServer(
+    /// The text the add-server form shows when the certificate could not be stored (simplify 7a).
+    static let certificateNotSavedText = "The client certificate could not be saved on this iPhone, so the server was not added. Import the certificate again."
+
+    /// Adds a validated server. Returns the text to show when it was not saved, else nil.
+    func addValidatedServer(_ config: ValidatedServerConfiguration) -> String? {
+        let saved = addServer(
             name: config.name,
             scheme: config.scheme,
             host: config.host,
@@ -952,6 +961,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             spkiPins: config.spkiPins,
             clientIdentity: config.clientIdentity
         )
+        return saved ? nil : Self.certificateNotSavedText
     }
 
     static let queuedForOldAddressText =
@@ -990,7 +1000,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         updatedWithPins.spkiPins = config.spkiPins
         if config.clientIdentityChanged {
             if let identity = config.clientIdentity {
-                try? ClientIdentityStore.shared.save(identity, serverId: id)
+                try? saveClientIdentity(identity, id)
             } else {
                 try? ClientIdentityStore.shared.delete(serverId: id)
             }
@@ -1034,6 +1044,10 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         }
     }
 
+    /// Adds a server and saves it. Returns false, and adds nothing, when its client certificate could not be stored
+    /// in the Keychain: a server that looks saved without its certificate would fail later with no reason shown
+    /// (simplify 7a).
+    @discardableResult
     func addServer(
         name: String,
         scheme: String,
@@ -1048,7 +1062,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         spkiPins: String = "",
         clientIdentity: SecIdentity? = nil,
         id: UUID = UUID()
-    ) {
+    ) -> Bool {
         let normalized = normalizeEndpointInput(scheme: scheme, host: host)
         let label = name.isEmpty ? "\(normalized.scheme)://\(normalized.host)" : name
         var server = ACPServerConfiguration(
@@ -1065,7 +1079,11 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         )
         server.spkiPins = spkiPins
         if let clientIdentity {
-            try? ClientIdentityStore.shared.save(clientIdentity, serverId: server.id)
+            do {
+                try saveClientIdentity(clientIdentity, server.id)
+            } catch {
+                return false
+            }
         }
         servers.append(server)
         try? serverLifecycleController.persistServer(server)
@@ -1097,6 +1115,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         if !hadConnection {
             connectInitializeAndFetchSessions()
         }
+        return true
     }
 
     func selectServer(_ id: UUID) {
@@ -2028,14 +2047,15 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         workingDirectory: String,
         mcpEnabledIDs: [String]?,
         runner: String? = nil,
-        autoApprove: Bool? = nil,
-        controls: RunnerControlChoice? = nil
+        autoApprove: Bool = false,
+        controls: RunnerControlChoice? = nil,
+        firstMessage: String? = nil
     ) {
         guard let serverViewModel = selectedServerViewModel else {
             sendNewSession(workingDirectory: workingDirectory)
             return
         }
-        serverViewModel.startNewSession(workingDirectory: workingDirectory, mcpEnabledIDs: mcpEnabledIDs, runner: runner, autoApprove: autoApprove, controls: controls)
+        serverViewModel.startNewSession(workingDirectory: workingDirectory, mcpEnabledIDs: mcpEnabledIDs, runner: runner, autoApprove: autoApprove, controls: controls, firstMessage: firstMessage)
     }
 
     /// Starts a gateway session from the new-session sheet, with the runner and worktree choice. With a worktree,
@@ -2053,7 +2073,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             begin: { [weak self] cwd, runner in
                 // The builder's first message goes into the composer of the new session; it is never sent.
                 self?.selectedServerViewModel?.pendingFirstDraft = initialMessage
-                self?.sendNewGatewaySession(workingDirectory: cwd, mcpEnabledIDs: mcpIDs, runner: runner, autoApprove: choice.autoApprove, controls: choice.controls)
+                // The sheet's own first message is sent, unless the builder's message waits in the composer.
+                let typed = initialMessage == nil && !choice.firstMessage.isEmpty ? choice.firstMessage : nil
+                self?.sendNewGatewaySession(workingDirectory: cwd, mcpEnabledIDs: mcpIDs, runner: runner, autoApprove: choice.autoApprove, controls: choice.controls, firstMessage: typed)
             }
         )
     }

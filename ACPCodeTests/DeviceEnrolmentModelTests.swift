@@ -111,6 +111,14 @@ final class DeviceEnrolmentModelTests: XCTestCase {
         XCTAssertEqual(model.gatewayID, gatewayID)
     }
 
+    /// The gateway finds its own config file, so the person fills in nothing.
+    func testTheEnrolCommandHasNothingLeftToFillIn() async throws {
+        gateway.answer = enrolled(try keys.makeKey(serverId: server))
+        let model = model()
+        await model.refresh(client: GatewayClient(gateway))
+        XCTAssertEqual(model.enrolCommand, "acpcode-gateway enrol-device iphone")
+    }
+
     func testTextWithTwoIDsIsNotGuessed() {
         let two = "\(gatewayID) \(String(repeating: "f", count: 32))"
         XCTAssertFalse(GatewayDeviceSignature.isGatewayID(DeviceApprovalPins.normalizedGatewayID(two)))

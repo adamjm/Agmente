@@ -18,6 +18,8 @@ struct SidebarSessionRow: View {
     var secondary: String?
     /// The drawer's rows have no leading icon (D-152).
     var showsIcon = true
+    /// The session acts without asking (simplify 5): a shield, the same sign as its header badge.
+    var actsWithoutAsking = false
 
     private var indicator: SidebarRowIndicator {
         SidebarPresentation.indicator(status: status, unread: unread)
@@ -51,6 +53,14 @@ struct SidebarSessionRow: View {
 
             Spacer(minLength: 8)
 
+            if actsWithoutAsking {
+                Image(systemName: "checkmark.shield")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ForkColor.tone(.approval))
+                    .accessibilityHidden(true)
+                    .accessibilityIdentifier("sessionActsWithoutAsking")
+            }
+
             indicatorView
 
             if let isConnected {
@@ -73,7 +83,7 @@ struct SidebarSessionRow: View {
             title: title,
             status: status,
             unread: unread,
-            extras: accessibilityExtras + (secondary.map { [$0] } ?? [])
+            extras: (actsWithoutAsking ? [GatewayApprovalChoice.headerWord] : []) + accessibilityExtras + (secondary.map { [$0] } ?? [])
         ))
     }
 

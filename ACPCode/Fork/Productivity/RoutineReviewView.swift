@@ -13,7 +13,6 @@ struct RoutineReviewView: View {
     @State private var showingTools = false
     @State private var showingFiles = false
     /// An agent that can run commands, waiting for the person's answer (fix 1). Nothing is saved until "Use it".
-    @State private var pendingShellRunner: String?
     /// Held here so leaving the rehearsal and coming back does not rehearse again.
     @StateObject private var rehearsal: RehearsalModel
 
@@ -236,63 +235,38 @@ struct RoutineReviewView: View {
         RoutineRunnerRules.showsReviewLine(current: routine.runner, shellId: model.shellRunnerId)
     }
 
-    /// The agent of the routine: a menu with two or more productivity agents, else the one name (plan 26.3).
-    /// The agent that can run commands says so in its label, and choosing it asks first (fix 1).
+    /// The agent of the routine: a menu when there is more than one to show, else the one name (plan 26.3). A runner
+    /// with shell commands is never offered; a routine that holds one shows it and can leave it (simplify 5).
     @ViewBuilder private func runnerRow(_ routine: ProdRoutine) -> some View {
-        let runners = BuilderAvailability.shared.productivityRunners
-        let shellId = model.shellRunnerId
-        if runners.count >= 2 {
+        let all = BuilderAvailability.shared.productivityRunners
+        let choices = RoutineRunnerRules.choices(all, current: routine.runner)
+        if choices.count >= 2 {
             Picker("Agent", selection: Binding(
                 get: { routine.runner ?? "" },
                 set: { id in
-                    guard !id.isEmpty else { return }
-                    switch RoutineRunnerRules.action(chosen: id, current: routine.runner, shellId: shellId) {
-                    case .save: Task { _ = await model.saveRunner(id) }
-                    case .confirm: pendingShellRunner = id
-                    case .unchanged: break
-                    }
+                    guard !id.isEmpty, id != routine.runner else { return }
+                    Task { _ = await model.saveRunner(id) }
                 }
             )) {
                 if routine.runner == nil { Text("Standard").tag("") }
-                ForEach(runners, id: \.id) { runner in
-                    if runner.id == shellId {
-                        Text(RoutineRunnerRules.label(name: runner.name, id: runner.id, shellId: shellId)).tag(runner.id)
-                    } else {
-                        RunnerIsolationLabel(runner: runner).tag(runner.id)
-                    }
+                ForEach(choices, id: \.id) { runner in
+                    RunnerIsolationLabel(runner: runner, title: GatewayRunnerRules.displayName(runner.id, runners: all))
+                        .tag(runner.id)
                 }
             }
             .accessibilityIdentifier("routineRunner")
             .forkCardRow(showsCommandsLine(routine) ? .middle : .last)
-            .confirmationDialog(RoutineRunnerRules.confirmTitle, isPresented: Binding(
-                get: { pendingShellRunner != nil },
-                set: { if !$0 { pendingShellRunner = nil } }
-            ), titleVisibility: .visible) {
-                Button(RoutineRunnerRules.useButton) {
-                    if let id = pendingShellRunner { Task { _ = await model.saveRunner(id) } }
-                    pendingShellRunner = nil
-                }
-                Button("Cancel", role: .cancel) { pendingShellRunner = nil }
-            } message: {
-                Text(RoutineRunnerRules.confirmText)
-            }
-            if RoutineRunnerRules.showsReviewLine(current: routine.runner, shellId: shellId) {
-                Text(RoutineRunnerRules.reviewLine)
-                    .font(ForkType.rowMeta)
-                    .foregroundStyle(ForkColor.tone(.approval))
-                    .accessibilityIdentifier("routineRunnerCommandsLine")
-                    .forkCardRow(.last)
-            }
-        } else if let runner = runners.first(where: { $0.id == routine.runner }) ?? runners.first {
-            LabeledContent("Agent", value: RoutineRunnerRules.label(name: runner.name, id: runner.id, shellId: shellId))
+        } else if let runner = all.first(where: { $0.id == routine.runner }) ?? choices.first {
+            LabeledContent("Agent", value: GatewayRunnerRules.displayName(runner.id, runners: all) ?? runner.name)
                 .accessibilityIdentifier("routineRunnerName")
                 .forkCardRow(showsCommandsLine(routine) ? .middle : .last)
-            if RoutineRunnerRules.showsReviewLine(current: routine.runner, shellId: shellId) {
-                Text(RoutineRunnerRules.reviewLine)
-                    .font(ForkType.rowMeta)
-                    .foregroundStyle(ForkColor.tone(.approval))
-                    .forkCardRow(.last)
-            }
+        }
+        if showsCommandsLine(routine), !choices.isEmpty {
+            Text(RoutineRunnerRules.reviewLine)
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.tone(.approval))
+                .accessibilityIdentifier("routineRunnerCommandsLine")
+                .forkCardRow(.last)
         }
     }
 

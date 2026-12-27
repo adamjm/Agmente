@@ -5,9 +5,21 @@ import ACPClient
 /// The runner choice for a new project (multi-runner). A gateway that lists one runner, or none, offers no choice,
 /// and no runner is sent, so the gateway uses its default.
 enum GatewayRunnerRules {
-    /// The runners the person may choose from: all of them when there are two or more, else none.
+    /// The runners the person may choose from: the agents with two or more, else none. A runner with `shellOf` is
+    /// the same agent with shell commands, so it is never listed here; the Productivity switch reaches it (simplify 5).
     static func choices(_ runners: [GatewayRunner]) -> [GatewayRunner] {
-        runners.count >= 2 ? runners : []
+        let agents = runners.filter { $0.shellOf == nil }
+        return agents.count >= 2 ? agents : []
+    }
+
+    /// The name a person sees for a runner. A runner with shell commands reads "<agent>, with shell", so a session or
+    /// routine that names it says so. Nil when the gateway does not list the runner.
+    static func displayName(_ id: String, runners: [GatewayRunner]) -> String? {
+        guard let runner = runners.first(where: { $0.id == id }) else { return nil }
+        if let base = runner.shellOf, let agent = runners.first(where: { $0.id == base }) {
+            return "\(agent.name), with shell"
+        }
+        return runner.name
     }
 
     /// The runner a new project starts with: the gateway's default when it is listed, else the first one.
@@ -25,7 +37,7 @@ enum GatewayRunnerRules {
     /// more, and the runner is one of them.
     static func projectRunnerName(_ project: GatewayProject, runners: [GatewayRunner]) -> String? {
         guard !choices(runners).isEmpty, let id = project.runner else { return nil }
-        return runners.first(where: { $0.id == id })?.name
+        return displayName(id, runners: runners)
     }
 }
 

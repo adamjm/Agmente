@@ -8,6 +8,8 @@ struct ProductivitySidebar: View {
     let waiting: Int?
     let failedRoutines: Int?
     let recent: [GatewaySession]
+    /// The gateway's runners, so a session with shell commands says so (simplify 5).
+    var runners: [GatewayRunner] = []
     let open: (ProductivityPage) -> Void
     let openSession: (String) -> Void
 
@@ -41,7 +43,7 @@ struct ProductivitySidebar: View {
                                           status: ForkStatusKind(session.status),
                                           unread: session.unread,
                                           isHighlighted: session.status == .running,
-                                          secondary: session.lastActivityDate.map { SidebarTimeText.text($0) },
+                                          secondary: secondary(session),
                                           showsIcon: false)
                     }
                     .buttonStyle(.plain)
@@ -49,6 +51,14 @@ struct ProductivitySidebar: View {
                 }
             }
         }
+    }
+
+    /// The time, then the runner when it is one with shell commands.
+    private func secondary(_ session: GatewaySession) -> String? {
+        let parts = [session.lastActivityDate.map { SidebarTimeText.text($0) },
+                     GatewaySessionRunnerRules.sessionLabel(session, project: nil, runners: runners)]
+            .compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     private func row<Trailing: View>(_ page: ProductivityPage, _ title: String, _ glyph: String, _ identifier: String,

@@ -11,9 +11,6 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
     /// The id of the runner (agent) the project was made with (multi-runner). Nil when the gateway sends
     /// none or an empty string, as it does for very old projects.
     public let runner: String?
-    /// True when the gateway answers this project's permission requests itself with an allow option
-    /// (D-124). False when the gateway sends none, as an older gateway does.
-    public let autoApprove: Bool
     /// True when the project has a `.bob/mcp.json` with at least one server, which the agent starts itself (simplify
     /// 4.1). The project screen says so. False when the gateway sends none.
     public let ownMcp: Bool
@@ -26,13 +23,12 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
     /// project, so nil means ordinary. An empty string decodes to nil.
     public let kind: String?
 
-    public init(id: String, name: String, path: String, defaultMode: String? = nil, runner: String? = nil, autoApprove: Bool = false, ownMcp: Bool = false, parentId: String? = nil, branch: String? = nil, kind: String? = nil) {
+    public init(id: String, name: String, path: String, defaultMode: String? = nil, runner: String? = nil, ownMcp: Bool = false, parentId: String? = nil, branch: String? = nil, kind: String? = nil) {
         self.id = id
         self.name = name
         self.path = path
         self.defaultMode = defaultMode
         self.runner = runner
-        self.autoApprove = autoApprove
         self.ownMcp = ownMcp
         self.parentId = parentId
         self.branch = branch
@@ -40,7 +36,7 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, path, defaultMode, runner, autoApprove, ownMcp, parentId, branch, kind
+        case id, name, path, defaultMode, runner, ownMcp, parentId, branch, kind
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,7 +46,6 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
         path = try container.decode(String.self, forKey: .path)
         defaultMode = try container.decodeIfPresent(String.self, forKey: .defaultMode)
         runner = try container.decodeIfPresent(String.self, forKey: .runner).flatMap { $0.isEmpty ? nil : $0 }
-        autoApprove = try container.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? false
         ownMcp = try container.decodeIfPresent(Bool.self, forKey: .ownMcp) ?? false
         parentId = try container.decodeIfPresent(String.self, forKey: .parentId).flatMap { $0.isEmpty ? nil : $0 }
         branch = try container.decodeIfPresent(String.self, forKey: .branch).flatMap { $0.isEmpty ? nil : $0 }
@@ -75,13 +70,18 @@ public struct GatewayRunner: Decodable, Equatable, Sendable {
     /// True when a coding session on this runner gets gateway MCP servers through the gateway's proxy
     /// (D-168). An older gateway does not send it, so it reads as false.
     public let mcpProxy: Bool
+    /// The id of the runner this one is the same agent as, with shell commands switched on (simplify 5). A runner
+    /// with this set is never offered as an agent: it is reached through the "Allow shell commands" switch of a
+    /// Productivity session. Nil for every other runner, and when the gateway sends none or an empty string.
+    public let shellOf: String?
 
-    public init(id: String, name: String, isolation: String? = nil, productivity: Bool = false, mcpProxy: Bool = false) {
+    public init(id: String, name: String, isolation: String? = nil, productivity: Bool = false, mcpProxy: Bool = false, shellOf: String? = nil) {
         self.id = id
         self.name = name
         self.isolation = isolation
         self.productivity = productivity
         self.mcpProxy = mcpProxy
+        self.shellOf = shellOf
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,10 +91,11 @@ public struct GatewayRunner: Decodable, Equatable, Sendable {
         isolation = (try? container.decodeIfPresent(String.self, forKey: .isolation)) ?? nil
         productivity = (try? container.decodeIfPresent(Bool.self, forKey: .productivity)) == true
         mcpProxy = (try? container.decodeIfPresent(Bool.self, forKey: .mcpProxy)) == true
+        shellOf = (try? container.decodeIfPresent(String.self, forKey: .shellOf)).flatMap { $0?.isEmpty == false ? $0 : nil }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, isolation, productivity, mcpProxy
+        case id, name, isolation, productivity, mcpProxy, shellOf
     }
 }
 
@@ -139,31 +140,27 @@ extension GatewaySessionStatus: Codable {
     }
 }
 
-/// The gateway's answer to `_acpcode/sessions/setAutoApprove` (D-124 amended): the session's stored value and the
-/// value that applies now. `enabled` is nil when the session inherits its project's switch.
+/// The gateway's answer to `_acpcode/sessions/setAutoApprove` (simplify 5): the session's setting as the gateway
+/// now stores it. `enabled` is true when the session acts without asking; false, or a missing value, is "Ask me".
 public struct GatewaySessionAutoApprove: Codable, Equatable, Hashable, Sendable {
     public let sessionId: String
-    /// The stored setting: true, false, or nil for inherit.
-    public let enabled: Bool?
-    /// The setting that applies to the next request: the stored value, else the project's switch.
-    public let effective: Bool
+    /// The stored setting. True acts without asking; false asks.
+    public let enabled: Bool
 
-    public init(sessionId: String, enabled: Bool?, effective: Bool) {
+    public init(sessionId: String, enabled: Bool) {
         self.sessionId = sessionId
         self.enabled = enabled
-        self.effective = effective
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionId, enabled, effective
+        case sessionId, enabled
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sessionId = try container.decode(String.self, forKey: .sessionId)
-        // A null `enabled` decodes to nil (inherit), so decodeIfPresent is used for it.
-        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled)
-        effective = try container.decode(Bool.self, forKey: .effective)
+        // A null or missing value is "Ask me", the same as false.
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
     }
 }
 
@@ -182,17 +179,16 @@ public struct GatewaySession: Codable, Equatable, Hashable, Sendable, Identifiab
     /// The id of the runner the session runs on (the session's own, else its project's). Nil when the gateway
     /// sends none or an empty string, as an older gateway does.
     public let runner: String?
-    /// The session's own auto-approve setting (D-124 amended). Nil means inherit: the session follows its project's
-    /// switch. True or false is the session's own choice, which overrides the project. Nil when an older gateway
-    /// does not send the field.
-    public let autoApprove: Bool?
+    /// The session's approval setting (simplify 5). True acts without asking; false, or a missing value from an older
+    /// gateway, asks the phone. There is no project switch any more.
+    public let autoApprove: Bool
 
     public var id: String { sessionId }
 
     /// True when the gateway flags this session as stalled (D-106).
     public var isStalled: Bool { stalled == true }
 
-    public init(sessionId: String, projectId: String, title: String?, status: GatewaySessionStatus, lastActivity: String, headSeq: Int, unread: Int, stalled: Bool? = nil, runner: String? = nil, autoApprove: Bool? = nil) {
+    public init(sessionId: String, projectId: String, title: String?, status: GatewaySessionStatus, lastActivity: String, headSeq: Int, unread: Int, stalled: Bool? = nil, runner: String? = nil, autoApprove: Bool = false) {
         self.sessionId = sessionId
         self.projectId = projectId
         self.title = title
@@ -220,14 +216,14 @@ public struct GatewaySession: Codable, Equatable, Hashable, Sendable, Identifiab
         unread = try container.decode(Int.self, forKey: .unread)
         stalled = try container.decodeIfPresent(Bool.self, forKey: .stalled)
         runner = try container.decodeIfPresent(String.self, forKey: .runner).flatMap { $0.isEmpty ? nil : $0 }
-        autoApprove = try container.decodeIfPresent(Bool.self, forKey: .autoApprove)
+        autoApprove = try container.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? false
     }
 
     /// `lastActivity` as a date, or nil when it is not in the gateway's format.
     public var lastActivityDate: Date? { GatewayDates.parse(lastActivity) }
 
-    /// A copy with the session's own auto-approve replaced (D-128). Every other field is kept.
-    public func withAutoApprove(_ value: Bool?) -> GatewaySession {
+    /// A copy with the session's approval setting replaced. Every other field is kept.
+    public func withAutoApprove(_ value: Bool) -> GatewaySession {
         GatewaySession(sessionId: sessionId, projectId: projectId, title: title, status: status, lastActivity: lastActivity,
                        headSeq: headSeq, unread: unread, stalled: stalled, runner: runner, autoApprove: value)
     }

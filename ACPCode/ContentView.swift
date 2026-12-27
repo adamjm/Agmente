@@ -235,6 +235,8 @@ struct ContentView: View {
             if oldServerId != newServerId {
                 previousServerId = oldServerId
                 pendingProductivityLink = nil // it was about the other server
+                // Its project, approval and text were chosen for the other server.
+                showingNewSessionSheet = false
                 tabs.reset()
                 AreaTabs.store(.code, in: .standard)
                 storedTab = nil
@@ -341,9 +343,18 @@ struct ContentView: View {
             get: { model.selectedServerViewModel?.sessionCreateError != nil },
             set: { if !$0 { model.selectedServerViewModel?.dismissSessionCreateError() } }
         )) {
+#if canImport(UIKit)
+            if let text = model.selectedServerViewModel?.unsentFirstMessage {
+                Button("Copy message") {
+                    UIPasteboard.general.string = text
+                    model.selectedServerViewModel?.dismissSessionCreateError()
+                }
+            }
+#endif
             Button("OK", role: .cancel) { model.selectedServerViewModel?.dismissSessionCreateError() }
         } message: {
-            Text(model.selectedServerViewModel?.sessionCreateError ?? "")
+            let error = model.selectedServerViewModel?.sessionCreateError ?? ""
+            Text(model.selectedServerViewModel?.unsentFirstMessage == nil ? error : "\(error)\n\nYour message was not sent.")
         }
         .alert("Delete Server", isPresented: .init(
             get: { serverToDelete != nil },
@@ -522,6 +533,7 @@ private extension ContentView {
                     guard let serverId = model?.selectedServerId else { return nil }
                     return RunnerControlMemory.offer(serverId: serverId, runnerId: runner)
                 },
+                preparedMessageProjectId: builderRequest.flatMap { $0.serverId == model.selectedServerId ? $0.projectId : nil },
                 onCancel: { showingNewSessionSheet = false },
                 onCreate: { project, mcpIDs, choice in
                     // The message belongs to the Agents project. It is kept while the sheet is open, so a start that
@@ -875,6 +887,10 @@ private extension ContentView {
                 mcpClient: { [weak model] in model?.selectedGatewayClient() },
                 onOpenSession: { sessionId in navigationPath.append(.session(sessionId)) },
                 onCreateSession: { project, mcpIDs, choice in await startSession(in: project, mcpIDs: mcpIDs, choice: choice) },
+                controlOffer: { [weak model] runner in
+                    guard let serverId = model?.selectedServerId else { return nil }
+                    return RunnerControlMemory.offer(serverId: serverId, runnerId: runner)
+                },
                 runners: model.selectedGatewayInfo?.runners ?? [],
                 defaultRunner: model.selectedGatewayInfo?.defaultRunner,
                 onDeleteSession: { session in
@@ -933,6 +949,7 @@ private extension ContentView {
             },
             onInsert: { validated in
                 model.updateServer(server.id, with: validated)
+                return nil
             },
             // D-105: Git credentials are offered only for the gateway this server is connected to.
             gitCredentialsClient: (model.selectedServerId == server.id && model.selectedServerViewModel?.isGatewayServer == true)
@@ -1210,6 +1227,7 @@ private struct SessionListPage: View {
             failedRoutines: areaModel.failedRoutines,
             recent: AreaRules.recentSessions(gatewayHome.sessions, workspace: workspaceIds)
                 .filter { sessionSearchText.isEmpty || ($0.title ?? "").localizedCaseInsensitiveContains(sessionSearchText) },
+            runners: model.selectedGatewayInfo?.runners ?? [],
             open: { navigate(to: .productivity($0)) },
             openSession: { navigate(to: .session($0)) }
         )

@@ -5,17 +5,15 @@ import ACPClient
 // `GatewayHomeSections`: sessions grouped by project, newest first, with the agent state and git chip on
 // each project header. Only the rows and headers are drawn differently.
 
-/// A project's line on its own screen: the unread count, the agent state, auto-approve and the git chip.
-/// Its context menu switches auto-approve.
+/// A project's line on its own screen: the unread count, the agent state and the git chip.
+/// The approval choice belongs to each session, not the project (simplify 5).
 struct SidebarProjectHeader: View {
     let section: GatewayProjectSection
     @ObservedObject var home: GatewayHomeModel
     var git: GitStore?
     /// Off where the screen already carries the project's name.
     var showsName = true
-    @State private var confirmingAutoApprove = false
 
-    private var autoApprove: Bool { section.project?.autoApprove ?? false }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -46,16 +44,6 @@ struct SidebarProjectHeader: View {
             if let agent = home.agentState(for: section.id) {
                 GatewayAgentStateLabel(projectId: section.id, agent: agent)
             }
-            if autoApprove {
-                Label("Auto-approve", systemImage: "checkmark.shield")
-                    .labelStyle(.titleAndIcon)
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(ForkColor.toneFill(.approval)))
-                    .foregroundStyle(ForkColor.tone(.approval))
-                    .accessibilityLabel("Auto-approve is on for this project")
-                    .accessibilityIdentifier("gatewayAutoApprove.\(section.id)")
-            }
             Spacer(minLength: 8)
             if let git, section.project != nil, git.supportsGit {
                 GitHomeChip(store: git, projectId: section.id)
@@ -67,35 +55,6 @@ struct SidebarProjectHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("gatewayProject.\(section.id)")
-        .contextMenu {
-            if let project = section.project {
-                if project.autoApprove {
-                    Button {
-                        Task { await home.setAutoApprove(projectId: project.id, enabled: false) }
-                    } label: {
-                        Label("Turn off auto-approve", systemImage: "shield")
-                    }
-                    .accessibilityIdentifier("gatewayAutoApproveOff.\(project.id)")
-                } else {
-                    Button {
-                        confirmingAutoApprove = true
-                    } label: {
-                        Label("Turn on auto-approve", systemImage: "checkmark.shield")
-                    }
-                    .accessibilityIdentifier("gatewayAutoApproveOn.\(project.id)")
-                }
-            }
-        }
-        .confirmationDialog("Auto-approve every tool call in \(section.title)?", isPresented: $confirmingAutoApprove, titleVisibility: .visible) {
-            Button("Turn on auto-approve", role: .destructive) {
-                if let project = section.project {
-                    Task { await home.setAutoApprove(projectId: project.id, enabled: true) }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The gateway will allow every tool call this project's agent asks for, with no prompt on your devices. This includes running commands and editing files. You can turn it off here at any time.")
-        }
     }
 }
 
@@ -155,7 +114,8 @@ struct SidebarGatewaySections: View {
                                             GatewaySessionRunnerRules.sessionLabel(session, project: row.section.project, runners: runners)]
                                     .compactMap { $0 }
                                     .joined(separator: ", "),
-                                showsIcon: false
+                                showsIcon: false,
+                                actsWithoutAsking: session.autoApprove
                             )
                             .overlay(alignment: .bottom) {
                                 GatewayContextBar(usage: home.usage[session.sessionId])

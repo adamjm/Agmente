@@ -135,23 +135,22 @@ struct ToolServerView: View {
         }
     }
 
+    /// One tool. The choice sits at the trailing edge beside the title when it fits, and below the title at large text
+    /// sizes (simplify 7b). "New" sits beside the name, and the Details control has no empty space above it.
     private func toolRow(_ tool: ProdTool) -> some View {
         let title = ToolText.line(tool.title)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(ForkType.rowTitle)
-            // The name the agent calls. A title alone could pass one tool off as another.
-            if tool.name != tool.title {
-                Text(ToolText.line(tool.name))
-                    .font(ForkType.rowMeta.monospaced())
-                    .foregroundStyle(ForkColor.textSecondary)
+        return VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    toolTitleBlock(tool, title: title)
+                    Spacer(minLength: 8)
+                    choiceMenu(tool, title: title)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    toolTitleBlock(tool, title: title)
+                    choiceMenu(tool, title: title)
+                }
             }
-            if tool.isNew {
-                Text("New").font(ForkType.rowMeta).foregroundStyle(ForkColor.tone(.approval))
-            }
-            if model.isEdited(tool.name) {
-                Text("Not saved").font(ForkType.rowMeta).foregroundStyle(ForkColor.tone(.approval))
-            }
-            choiceMenu(tool, title: title)
             if !tool.canAllow {
                 Text(ToolServerModel.stillAsksSentence)
                     .font(ForkType.rowMeta)
@@ -163,6 +162,27 @@ struct ToolServerView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("toolRow.\(tool.name)")
+    }
+
+    /// The title, the name the agent calls, and the marks that say what is pending.
+    private func toolTitleBlock(_ tool: ProdTool, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(title).font(ForkType.rowTitle)
+                if tool.isNew {
+                    Text("New").font(ForkType.rowMeta).foregroundStyle(ForkColor.tone(.approval))
+                }
+            }
+            // The name the agent calls. A title alone could pass one tool off as another.
+            if tool.name != tool.title {
+                Text(ToolText.line(tool.name))
+                    .font(ForkType.rowMeta.monospaced())
+                    .foregroundStyle(ForkColor.textSecondary)
+            }
+            if model.isEdited(tool.name) {
+                Text("Not saved").font(ForkType.rowMeta).foregroundStyle(ForkColor.tone(.approval))
+            }
+        }
     }
 
     private func choiceMenu(_ tool: ProdTool, title: String) -> some View {
@@ -207,7 +227,8 @@ struct ToolServerView: View {
         }
         .font(ForkType.rowMeta)
         .buttonStyle(.borderless)
-        .frame(minHeight: 44)
+        // The text sits at the top of the touch target, so the empty part of it falls below, not above (simplify 7b).
+        .frame(minHeight: 44, alignment: .top)
         .accessibilityIdentifier("toolDetails.\(tool.name)")
         if expanded.contains(tool.name) {
             let full = showingAllFor.contains(tool.name)

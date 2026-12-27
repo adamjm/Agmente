@@ -69,15 +69,16 @@ public enum GatewayRunnerMeta {
     }
 }
 
-/// The auto-approve of a new session on the plain `session/new` path (D-124 amended). Only a gateway server gets the
-/// key. Nil (inherit) sends nothing.
+/// The approval setting of a new session on the plain `session/new` path (simplify 5). Only a gateway server gets
+/// the key. "Ask me" is sent as false and not left out, so a gateway that still has the old project switch cannot
+/// turn it into acting without asking.
 public enum GatewayAutoApproveMeta {
-    /// The `_meta` key of session/new that carries the session's auto-approve (a boolean).
+    /// The `_meta` key of session/new that carries the session's approval setting (a boolean).
     public static let metaKey = "acpcode/autoApprove"
 
-    /// The `_meta` a session/new carries for `enabled`: nothing for a non-gateway server or inherit (nil).
-    public static func sessionNewMeta(isGateway: Bool, enabled: Bool?) -> [String: ACP.Value] {
-        guard isGateway, let enabled else { return [:] }
+    /// The `_meta` a session/new carries for `enabled`: the key for a gateway server only.
+    public static func sessionNewMeta(isGateway: Bool, enabled: Bool) -> [String: ACP.Value] {
+        guard isGateway else { return [:] }
         return [metaKey: .bool(enabled)]
     }
 }
@@ -91,12 +92,12 @@ public extension GatewayClient {
     /// Gateway refusals come back as `GatewayError.rpc`, with the gateway's text: -32602 (not a registered
     /// project or bad params), -32012, -32000. A session that was created but whose prompt was not sent comes
     /// back as `GatewayError.sessionCreatedPromptNotSent`, carrying the session id.
-    func createSession(cwd: String, prompt: String, mcpServers: [ACP.Value]? = nil, meta: [String: ACP.Value]? = nil, runner: String? = nil, autoApprove: Bool? = nil) async throws -> GatewaySessionCreateResult {
+    func createSession(cwd: String, prompt: String, mcpServers: [ACP.Value]? = nil, meta: [String: ACP.Value]? = nil, runner: String? = nil, autoApprove: Bool = false) async throws -> GatewaySessionCreateResult {
         var params: [String: ACP.Value] = ["cwd": .string(cwd), "prompt": GatewayPrompt.text(prompt)]
         if let mcpServers { params["mcpServers"] = .array(mcpServers) }
         if let meta, !meta.isEmpty { params["_meta"] = .object(meta) }
         if let runner, !runner.isEmpty { params["runner"] = .string(runner) }
-        if let autoApprove { params["autoApprove"] = .bool(autoApprove) } // D-124 amended: sent only when chosen
+        if autoApprove { params["autoApprove"] = .bool(true) } // simplify 5: absent means "Ask me"
         let result = try await call("_acpcode/sessions/create", .object(params))
         return try decode(GatewaySessionCreateResult.self, from: result, what: "session")
     }

@@ -111,6 +111,45 @@ final class PairingSaveTests: XCTestCase {
         XCTAssertEqual(PairingTarget.matching(host: "gateway.example.net:8443", in: servers), .existing(id))
     }
 
+    /// The app's own writer: a certificate the Keychain refuses must leave no server, key or pins behind, and the
+    /// caller is told (simplify 7a).
+    func testACertificateThatCannotBeSavedUndoesThePairing() throws {
+        let identity = try ClientIdentityStore.importPKCS12(ClientIdentityStoreTests.testP12, passphrase: "agmente-test")
+        let storage = SessionStorage.inMemory()
+        var saveAttempts = 0
+        let app = AppViewModel(storage: storage, defaults: defaults, shouldStartNetworkMonitoring: false,
+                               shouldConnectOnStartup: false,
+                               saveClientIdentity: { _, _ in saveAttempts += 1; throw PairingTestFailure() })
+        let keys = PairingTestKeys()
+        let keyId = UUID()
+        _ = try keys.makeKey(serverId: keyId)
+        var pairing = save(keyId: keyId, target: .newServer, writer: app, keys: keys)
+        pairing.clientIdentity = identity
+
+        XCTAssertThrowsError(try pairing.commit(paired()))
+
+        XCTAssertEqual(saveAttempts, 1)
+        XCTAssertTrue(app.servers.isEmpty)
+        XCTAssertTrue(storage.fetchServers().isEmpty)
+        XCTAssertNil(keys.keys[keyId])
+        XCTAssertNil(DeviceApprovalPins.load(serverId: keyId, defaults: defaults))
+    }
+
+    /// The by-hand form says the server was not saved instead of listing one that cannot connect.
+    func testAServerWhoseCertificateCannotBeSavedIsNotAdded() throws {
+        let identity = try ClientIdentityStore.importPKCS12(ClientIdentityStoreTests.testP12, passphrase: "agmente-test")
+        let storage = SessionStorage.inMemory()
+        let app = AppViewModel(storage: storage, defaults: defaults, shouldStartNetworkMonitoring: false,
+                               shouldConnectOnStartup: false,
+                               saveClientIdentity: { _, _ in throw PairingTestFailure() })
+
+        XCTAssertFalse(app.addServer(name: "By hand", scheme: "wss", host: "gateway.example.net", token: "t",
+                                     cfAccessClientId: "", cfAccessClientSecret: "", workingDirectory: "",
+                                     clientIdentity: identity))
+        XCTAssertTrue(app.servers.isEmpty)
+        XCTAssertTrue(storage.fetchServers().isEmpty)
+    }
+
     func testADifferentPortIsADifferentServer() {
         let servers = [existing(host: "gateway.example.net")]
         XCTAssertEqual(PairingTarget.matching(host: "gateway.example.net:8443", in: servers), .newServer)

@@ -174,44 +174,24 @@ final class GatewayHomeModelTests: XCTestCase {
         XCTAssertEqual(model.projects.map(\.name), ["NewServer"])
     }
 
-    func testSetAutoApproveUpdatesOnlyThatProjectAndAFailureKeepsTheOldValue() async {
-        let calls = fake(projects: [("p1", "Site"), ("p2", "API")], sessions: [])
-        let model = GatewayHomeModel()
-        model.configure { GatewayClient(calls) }
-        await model.refresh()
-        XCTAssertEqual(model.projects.map(\.autoApprove), [false, false], "off by default")
-
-        calls.results["_acpcode/projects/setAutoApprove"] = .object(["project": .object([
-            "id": .string("p1"), "name": .string("Site"), "path": .string("/srv/Site"), "autoApprove": .bool(true),
-        ])])
-        await model.setAutoApprove(projectId: "p1", enabled: true)
-        XCTAssertEqual(model.projects.map(\.autoApprove), [true, false], "only p1 changed, and in place")
-        XCTAssertNil(model.errorMessage)
-
-        calls.error = ACPServiceError.rpc(id: .number(1), error: .internalError("cannot save the project"))
-        await model.setAutoApprove(projectId: "p1", enabled: false)
-        XCTAssertEqual(model.projects.first?.autoApprove, true, "a refusal keeps what the gateway last said")
-        XCTAssertEqual(model.errorMessage, "cannot save the project")
-    }
-
     func testSetSessionAutoApproveUpdatesOnlyThatSessionAndAFailureKeepsTheOldValue() async {
         let calls = fake(projects: [("p1", "Site")], sessions: [("s1", "p1", "2026-11-06T08:00:00.000Z"), ("s2", "p1", "2026-11-06T09:00:00.000Z")])
         let model = GatewayHomeModel()
         model.configure { GatewayClient(calls) }
         await model.refresh()
-        XCTAssertEqual(model.sessions.map(\.autoApprove), [nil, nil], "inherit by default")
+        XCTAssertEqual(model.sessions.map(\.autoApprove), [false, false], "ask me by default")
 
-        calls.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s1"), "enabled": .bool(true), "effective": .bool(true)])
+        calls.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s1"), "enabled": .bool(true)])
         await model.setSessionAutoApprove(sessionId: "s1", enabled: true)
         XCTAssertEqual(model.sessions.first { $0.sessionId == "s1" }?.autoApprove, true)
-        XCTAssertNil(model.sessions.first { $0.sessionId == "s2" }?.autoApprove, "the other session is untouched")
+        XCTAssertEqual(model.sessions.first { $0.sessionId == "s2" }?.autoApprove, false, "the other session is untouched")
         XCTAssertNil(model.errorMessage)
 
-        calls.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s1"), "enabled": .null, "effective": .bool(false)])
-        await model.setSessionAutoApprove(sessionId: "s1", enabled: nil)
-        XCTAssertNil(model.sessions.first { $0.sessionId == "s1" }?.autoApprove, "back to inherit")
+        calls.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s1"), "enabled": .bool(false)])
+        await model.setSessionAutoApprove(sessionId: "s1", enabled: false)
+        XCTAssertEqual(model.sessions.first { $0.sessionId == "s1" }?.autoApprove, false, "turned back to ask me")
 
-        calls.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s1"), "enabled": .bool(true), "effective": .bool(true)])
+        calls.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s1"), "enabled": .bool(true)])
         await model.setSessionAutoApprove(sessionId: "s1", enabled: true)
         calls.error = ACPServiceError.rpc(id: .number(1), error: .internalError("cannot save the session"))
         await model.setSessionAutoApprove(sessionId: "s1", enabled: false)

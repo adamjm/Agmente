@@ -65,8 +65,7 @@ final class ProductivitySetupTests: XCTestCase {
     }
 
     func testTheCommandIsTheContractText() {
-        XCTAssertEqual(ProductivitySetupModel.command,
-                       "acpcode-gateway --config CONFIG_FILE productivity setup --model-url MODEL_SERVER_ADDRESS")
+        XCTAssertEqual(ProductivitySetupModel.command, "acpcode-gateway setup")
         // Pasted as it is, the line must not redirect, chain or expand anything.
         XCTAssertNil(ProductivitySetupModel.command.rangeOfCharacter(from: CharacterSet(charactersIn: "<>|&;$`*?()\"'\\")))
     }
@@ -90,6 +89,7 @@ final class ProductivitySetupTests: XCTestCase {
         XCTAssertTrue(ProductivitySetupModel.purpose.contains("calendar"))
         XCTAssertTrue(ProductivitySetupModel.purpose.contains("routines"))
         XCTAssertTrue(ProductivitySetupModel.reason.hasPrefix("You turn it on from the gateway machine"))
-        XCTAssertEqual(ProductivitySetupModel.afterCommand, "When it finishes, restart the gateway and come back here.")
+        XCTAssertEqual(ProductivitySetupModel.afterCommand, "Then restart the gateway, and come back here.")
+        XCTAssertFalse(ProductivitySetupModel.command.contains("CONFIG_FILE"), "no placeholder is left to fill in")
     }
 }

@@ -81,19 +81,11 @@ public struct GatewayClient: Sendable {
         return try decode(GatewayProject.self, from: result["project"] ?? result, what: "project")
     }
 
-    /// `_acpcode/projects/setAutoApprove` (D-124): switches one project's auto-approve on or off. Returns the
-    /// project as the gateway now stores it. Only a full-scope token may call it.
-    public func setAutoApprove(projectId: String, enabled: Bool) async throws -> GatewayProject {
-        let result = try await call("_acpcode/projects/setAutoApprove", .object(["projectId": .string(projectId), "enabled": .bool(enabled)]))
-        return try decode(GatewayProject.self, from: result["project"], what: "project")
-    }
-
-    /// `_acpcode/sessions/setAutoApprove` (D-124 amended): sets one session's auto-approve. `enabled` true or false
-    /// is the session's own choice; nil sends JSON null, which returns the session to its project's switch
-    /// (inherit). Returns the stored value and the effective value. Only a full-scope token may call it.
-    public func setSessionAutoApprove(sessionId: String, enabled: Bool?) async throws -> GatewaySessionAutoApprove {
-        let value: ACP.Value = enabled.map { .bool($0) } ?? .null
-        let result = try await call("_acpcode/sessions/setAutoApprove", .object(["sessionId": .string(sessionId), "enabled": value]))
+    /// `_acpcode/sessions/setAutoApprove` (simplify 5): sets whether one session acts without asking. `true` acts
+    /// without asking; `false` asks the phone. Returns the setting as the gateway now stores it. Only a full-scope
+    /// token may call it.
+    public func setSessionAutoApprove(sessionId: String, enabled: Bool) async throws -> GatewaySessionAutoApprove {
+        let result = try await call("_acpcode/sessions/setAutoApprove", .object(["sessionId": .string(sessionId), "enabled": .bool(enabled)]))
         return try decode(GatewaySessionAutoApprove.self, from: result, what: "session auto-approve")
     }
 

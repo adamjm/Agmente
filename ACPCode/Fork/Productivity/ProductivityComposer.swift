@@ -50,7 +50,7 @@ final class ProductivityComposerModel: ObservableObject {
                 unsentSessionId = nil
                 id = kept
             } else {
-                let tools = try await service.toolsServers().map(\.server).filter(NewAssistantSessionModel.startsOn).map(\.id)
+                let tools = NewAssistantSessionModel.sessionServerIds(try await service.toolsServers())
                 id = try await service.startSession(serverIds: tools, shell: false)
                 unsentSessionId = id
             }

@@ -2,8 +2,8 @@ import XCTest
 import ACP
 @testable import ACPClient
 
-// Per-session auto-approve (D-124 amended, sub-task 4): the model decodes the tri-state, the client sends
-// the request shape for on, off and inherit, and a non-gateway server gets no key.
+// The session's approval setting (simplify 5): one Bool per session, "Ask me" when absent. The client sends the
+// request shape for on and off, and a non-gateway server gets no key. The project switch is gone.
 
 private final class AutoApproveFakeGateway: GatewayCalling, @unchecked Sendable {
     var calls: [(method: String, params: ACP.Value?)] = []
@@ -25,26 +25,32 @@ final class GatewaySessionAutoApproveTests: XCTestCase {
 
     // MARK: decoding
 
-    func testAbsentAutoApproveDecodesAsInherit() throws {
-        XCTAssertNil(try decodeSession(nil).autoApprove, "an older gateway sends no field: inherit")
+    func testAbsentAutoApproveDecodesAsAskMe() throws {
+        XCTAssertFalse(try decodeSession(nil).autoApprove, "an older gateway sends no field: ask")
     }
 
-    func testTrueAndFalseDecodeAsTheSessionsOwnChoice() throws {
-        XCTAssertEqual(try decodeSession(#""autoApprove":true"#).autoApprove, true)
-        XCTAssertEqual(try decodeSession(#""autoApprove":false"#).autoApprove, false)
+    func testTrueAndFalseDecodeAsStored() throws {
+        XCTAssertTrue(try decodeSession(#""autoApprove":true"#).autoApprove)
+        XCTAssertFalse(try decodeSession(#""autoApprove":false"#).autoApprove)
     }
 
-    func testNullAutoApproveDecodesAsInherit() throws {
-        XCTAssertNil(try decodeSession(#""autoApprove":null"#).autoApprove)
+    func testNullAutoApproveDecodesAsAskMe() throws {
+        XCTAssertFalse(try decodeSession(#""autoApprove":null"#).autoApprove)
     }
 
-    func testSetResultDecodesStoredAndEffective() throws {
+    func testAnOldProjectSwitchFieldOnTheProjectIsIgnored() throws {
+        // An older gateway may still send the project's switch. The app does not read it any more.
+        let project = try JSONDecoder().decode(GatewayProject.self, from: Data(#"{"id":"p","name":"P","path":"/p","autoApprove":true}"#.utf8))
+        XCTAssertEqual(project.name, "P")
+    }
+
+    func testSetResultDecodesTheStoredSetting() throws {
         let on = try JSONDecoder().decode(GatewaySessionAutoApprove.self, from: Data(#"{"sessionId":"s","enabled":true,"effective":true}"#.utf8))
-        XCTAssertEqual(on.enabled, true)
-        XCTAssertTrue(on.effective)
-        let inherit = try JSONDecoder().decode(GatewaySessionAutoApprove.self, from: Data(#"{"sessionId":"s","enabled":null,"effective":false}"#.utf8))
-        XCTAssertNil(inherit.enabled, "null is inherit")
-        XCTAssertFalse(inherit.effective)
+        XCTAssertTrue(on.enabled)
+        let off = try JSONDecoder().decode(GatewaySessionAutoApprove.self, from: Data(#"{"sessionId":"s","enabled":false}"#.utf8))
+        XCTAssertFalse(off.enabled)
+        let missing = try JSONDecoder().decode(GatewaySessionAutoApprove.self, from: Data(#"{"sessionId":"s","enabled":null}"#.utf8))
+        XCTAssertFalse(missing.enabled, "null reads as ask me")
     }
 
     // MARK: request shape
@@ -59,38 +65,27 @@ final class GatewaySessionAutoApproveTests: XCTestCase {
 
     func testSetOnSendsTrue() async throws {
         let fake = AutoApproveFakeGateway()
-        fake.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s"), "enabled": .bool(true), "effective": .bool(true)])
+        fake.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s"), "enabled": .bool(true)])
         let client = GatewayClient(fake)
-        _ = try await client.setSessionAutoApprove(sessionId: "s", enabled: true)
+        let result = try await client.setSessionAutoApprove(sessionId: "s", enabled: true)
         XCTAssertEqual(fake.calls.last?.method, "_acpcode/sessions/setAutoApprove")
         let params = try sentParams(fake)
         XCTAssertEqual(params["sessionId"], .string("s"))
         XCTAssertEqual(params["enabled"], .bool(true))
+        XCTAssertTrue(result.enabled)
     }
 
     func testSetOffSendsFalse() async throws {
         let fake = AutoApproveFakeGateway()
-        fake.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s"), "enabled": .bool(false), "effective": .bool(false)])
+        fake.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s"), "enabled": .bool(false)])
         let client = GatewayClient(fake)
         _ = try await client.setSessionAutoApprove(sessionId: "s", enabled: false)
         XCTAssertEqual(try sentParams(fake)["enabled"], .bool(false))
     }
 
-    func testSetInheritSendsExplicitNull() async throws {
-        let fake = AutoApproveFakeGateway()
-        fake.results["_acpcode/sessions/setAutoApprove"] = .object(["sessionId": .string("s"), "enabled": .null, "effective": .bool(false)])
-        let client = GatewayClient(fake)
-        let result = try await client.setSessionAutoApprove(sessionId: "s", enabled: nil)
-        // Inherit is an explicit null on the wire, not an omitted key: the gateway reads absent differently.
-        let params = try sentParams(fake)
-        XCTAssertTrue(params.keys.contains("enabled"), "the key must be sent")
-        XCTAssertEqual(params["enabled"], .null)
-        XCTAssertNil(result.enabled)
-    }
-
     // MARK: session creation
 
-    func testCreateSessionSendsAutoApproveOnlyWhenChosen() async throws {
+    func testCreateSessionSendsAutoApproveOnlyWhenActingWithoutAsking() async throws {
         let fake = AutoApproveFakeGateway()
         fake.results["_acpcode/sessions/create"] = .object(["sessionId": .string("s"), "turnId": .string("t"), "status": .string("accepted")])
         let client = GatewayClient(fake)
@@ -98,24 +93,31 @@ final class GatewaySessionAutoApproveTests: XCTestCase {
         _ = try await client.createSession(cwd: "/p", prompt: "hi", autoApprove: true)
         XCTAssertEqual(try sentParams(fake)["autoApprove"], .bool(true))
 
-        _ = try await client.createSession(cwd: "/p", prompt: "hi", autoApprove: false)
-        XCTAssertEqual(try sentParams(fake)["autoApprove"], .bool(false))
-
         _ = try await client.createSession(cwd: "/p", prompt: "hi")
-        XCTAssertNil(try sentParams(fake)["autoApprove"], "inherit sends no key")
+        XCTAssertNil(try sentParams(fake)["autoApprove"], "ask me is the default: nothing is sent")
     }
 
     // MARK: session/new _meta
 
-    func testMetaCarriesTheChoiceOnlyForAGatewayServer() {
+    /// "Ask me" is said out loud, so an older gateway's project switch cannot turn it into acting.
+    func testMetaSaysAskMeOrActForAGatewayServer() {
         XCTAssertEqual(GatewayAutoApproveMeta.sessionNewMeta(isGateway: true, enabled: true)[GatewayAutoApproveMeta.metaKey], .bool(true))
         XCTAssertEqual(GatewayAutoApproveMeta.sessionNewMeta(isGateway: true, enabled: false)[GatewayAutoApproveMeta.metaKey], .bool(false))
-        XCTAssertTrue(GatewayAutoApproveMeta.sessionNewMeta(isGateway: true, enabled: nil).isEmpty, "inherit adds no key")
     }
 
-    func testNonGatewayServerGetsNoAutoApproveKeyEvenWhenChosen() {
+    func testNonGatewayServerGetsNoAutoApproveKey() {
         XCTAssertTrue(GatewayAutoApproveMeta.sessionNewMeta(isGateway: false, enabled: true).isEmpty)
         XCTAssertTrue(GatewayAutoApproveMeta.sessionNewMeta(isGateway: false, enabled: false).isEmpty)
-        XCTAssertTrue(GatewayAutoApproveMeta.sessionNewMeta(isGateway: false, enabled: nil).isEmpty)
+    }
+
+    // MARK: runners (one Assistant, simplify 5)
+
+    func testShellOfIsReadAndAnEmptyValueIsNil() throws {
+        let shell = try JSONDecoder().decode(GatewayRunner.self, from: Data(#"{"id":"assistant-shell","name":"Assistant","shellOf":"assistant"}"#.utf8))
+        XCTAssertEqual(shell.shellOf, "assistant")
+        let plain = try JSONDecoder().decode(GatewayRunner.self, from: Data(#"{"id":"bob","name":"Bob","shellOf":""}"#.utf8))
+        XCTAssertNil(plain.shellOf, "an empty value is no shell variant")
+        let old = try JSONDecoder().decode(GatewayRunner.self, from: Data(#"{"id":"bob","name":"Bob"}"#.utf8))
+        XCTAssertNil(old.shellOf, "an older gateway sends none")
     }
 }
