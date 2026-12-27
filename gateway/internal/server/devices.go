@@ -106,6 +106,15 @@ func (s *Server) forget(t config.Token) error {
 // file keeps the list in memory as it was, and is audited, so a bad edit never lets anyone in and
 // never drops a working phone by accident.
 func (s *Server) reloadDevices() error {
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
+	return s.reloadDevicesLocked()
+}
+
+// reloadDevicesLocked is reloadDevices for a caller that holds devicesMu. Reading the file and taking
+// its list have to be one step: a reload that read before a phone was added, and took its list after,
+// would drop that phone and revoke its key.
+func (s *Server) reloadDevicesLocked() error {
 	tokens, err := config.TokensWithDevices(s.cfg.StateDir, s.cfg.FileTokens)
 	if err != nil {
 		s.audit.Log("devices_reload_failed", audit.Fields{Reason: err.Error()})
@@ -120,32 +129,56 @@ func (s *Server) reloadDevices() error {
 	return errors.Join(errs...)
 }
 
-// AddDevice pairs a device: it is stored in devices.json and can connect at once. The caller has
-// checked that its token was made by this gateway. An entry that would stop the next start (a
-// clash with a config token, a bad value) is refused before anything is written.
-func (s *Server) AddDevice(d devices.Device) error {
+// AddDevice pairs a device with its signing key: both are stored or neither, and it can connect at
+// once. spki is nil for a device with no key. The caller has checked that its token was made by this
+// gateway. An entry that would stop the next start (a clash with a config token, a bad value) is
+// refused before anything is written.
+//
+// The key is stored first, because devices.json is what lets a phone in: a gateway that dies between
+// the two leaves a key that nothing can use, not a phone that cannot approve anything.
+func (s *Server) AddDevice(d devices.Device, spki []byte) error {
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
 	if _, err := config.AddDevices(s.cfg.FileTokens, []devices.Device{d}); err != nil {
 		return err
 	}
 	if s.isRevoked(d.ID) {
 		return fmt.Errorf("the id %q was revoked (revoke-token): pair the phone under another id", d.ID)
 	}
-	if err := devices.Add(s.cfg.StateDir, d); err != nil {
+	paired, err := devices.Read(s.cfg.StateDir)
+	if err != nil {
 		return err
+	}
+	if slices.ContainsFunc(paired, func(p devices.Device) bool { return p.ID == d.ID }) {
+		return fmt.Errorf("a device with id %q is already paired", d.ID) // its key stays
 	}
 	// A key left over from an earlier phone with this id must not sign for this one.
 	if err := s.revokeKey(d.ID); err != nil {
-		_, rerr := devices.Remove(s.cfg.StateDir, d.ID)
-		return errors.Join(err, rerr)
+		return err
+	}
+	if spki != nil {
+		if err := s.store.EnrolDeviceKey(context.Background(), d.ID, spki, d.Created); err != nil {
+			return err
+		}
+	}
+	if err := devices.Add(s.cfg.StateDir, d); err != nil {
+		return errors.Join(err, s.revokeKey(d.ID))
 	}
 	s.audit.Log("device_added", audit.Fields{Identity: d.Identity, Device: d.ID})
-	return s.reloadDevices()
+	err = s.reloadDevicesLocked()
+	if s.deviceListed(d.Identity, d.ID) {
+		return nil // what else the reload found is audited there, and is not this phone's failure
+	}
+	_, removeErr := devices.Remove(s.cfg.StateDir, d.ID)
+	return errors.Join(err, removeErr, s.revokeKey(d.ID), errors.New("the device list was not taken"))
 }
 
 // RemoveDevice removes a paired device. Its open sockets close at once, its next upgrade is
 // refused and its signing key is revoked. It reports whether a device with that id was there. It
 // is refused even when the key cannot be revoked; that error is returned.
 func (s *Server) RemoveDevice(id string) (bool, error) {
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
 	removed, err := devices.Remove(s.cfg.StateDir, id)
 	if err != nil || !removed {
 		return removed, err
@@ -160,5 +193,5 @@ func (s *Server) RemoveDevice(id string) (bool, error) {
 	for _, t := range gone {
 		errs = append(errs, s.forget(t))
 	}
-	return true, errors.Join(append(errs, s.reloadDevices())...)
+	return true, errors.Join(append(errs, s.reloadDevicesLocked())...)
 }

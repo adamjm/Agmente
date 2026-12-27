@@ -38,7 +38,7 @@ func pairedDevice(id, token string) devices.Device {
 
 func addPaired(t *testing.T, s *Server, d devices.Device) {
 	t.Helper()
-	if err := s.AddDevice(d); err != nil {
+	if err := s.AddDevice(d, nil); err != nil {
 		t.Fatalf("add device: %v", err)
 	}
 }
@@ -266,7 +266,7 @@ func TestAddDeviceRefusesWhatWouldStopTheNextStart(t *testing.T) {
 	for name, d := range cases {
 		t.Run(name, func(t *testing.T) {
 			s, _, _ := scopeTestServer(t)
-			if err := s.AddDevice(d); err == nil {
+			if err := s.AddDevice(d, nil); err == nil {
 				t.Fatal("added")
 			}
 			if _, err := os.Stat(devices.Path(s.cfg.StateDir)); !os.IsNotExist(err) {
@@ -281,7 +281,7 @@ func TestAddDeviceRefusesWhatWouldStopTheNextStart(t *testing.T) {
 func TestAddDeviceRefusesARevokedID(t *testing.T) {
 	s, _, _ := scopeTestServer(t)
 	s.setRevoked([]string{"old-phone"})
-	err := s.AddDevice(pairedDevice("old-phone", deviceTestToken))
+	err := s.AddDevice(pairedDevice("old-phone", deviceTestToken), nil)
 	if err == nil || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("want a refusal naming the revocation, got %v", err)
 	}

@@ -113,8 +113,15 @@ type Server struct {
 
 	draft draftMgr // the routine draft in progress and its maps (routine_draft.go)
 
+	// pair is the window a `pair` command opens and the /pair sockets it serves (pair.go, pair_control.go).
+	pair pairManager
+	// ctlLn is the control socket the `pair` command talks to (control.sock), and ctlStop removes it.
+	ctlLn   net.Listener
+	ctlStop func()
+
 	revokedMu sync.Mutex      // guards revoked
 	tokenMu   sync.RWMutex    // guards tokens
+	devicesMu sync.Mutex      // one change to the device list at a time (devices.go)
 	tokens    []config.Token  // the phones that may connect (devices.go)
 	revoked   map[string]bool // token ids refused at every upgrade and request (token_revoke.go)
 }
@@ -189,14 +196,17 @@ func (s *Server) Listen() (net.Listener, error) {
 	s.startHealth()        // the MCP server health checks (source_health.go)
 	s.startProposalSweep() // stored proposals: recovery at start, then expiry (proposals.go, executor.go)
 	s.startRetention()     // run sessions and cached items of removed servers (retention.go)
+	s.openControl()        // the `pair` command's socket (pair_control.go)
 	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.ListenHost, strconv.Itoa(s.cfg.ListenPort)))
 	if err != nil {
+		s.closeControl()
 		s.stopHealth()
 		s.closeWorkspaceMCP()
 		return nil, err
 	}
 	if err := s.connector.Listen(); err != nil { // the connector listener, when enabled (D-095)
 		_ = ln.Close()
+		s.closeControl()
 		s.stopHealth()
 		s.closeWorkspaceMCP()
 		return nil, err
@@ -207,6 +217,9 @@ func (s *Server) Listen() (net.Listener, error) {
 func (s *Server) Serve(ln net.Listener) error {
 	s.startScheduler()  // routine runs: recovery, then the 30 s poll (scheduler.go); no-op without the block
 	s.connector.Start() // no-op unless the connector is enabled
+	if s.ctlLn != nil {
+		go s.serveControl(s.ctlLn)
+	}
 	return s.http.Serve(ln)
 }
 
@@ -218,6 +231,8 @@ func (s *Server) Shutdown() {
 		s.stopCatalogueSync() // background catalogue listings stop with the gateway (D-168)
 	}
 	s.connector.Close()
+	s.endPairing()   // an open pairing window ends with the gateway (pair_control.go)
+	s.closeControl() // the socket goes, and the next gateway may make its own
 	s.stopHealth()
 	s.stopAgenda() // before the upstream clients close
 	s.closeWorkspaceMCP()
@@ -485,6 +500,12 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 	if s.limiter.isLocked(client) {
 		s.audit.Log("reject", audit.Fields{Client: client, Status: 429, Reason: "locked_out"})
 		reject(w, http.StatusTooManyRequests, map[string]string{"Retry-After": strconv.FormatInt(s.cfg.Limits.LockoutSeconds, 10)})
+		return
+	}
+	// /pair takes only the one-time secret of an open window (pair.go). The device token is never
+	// read on that path, and the secret is never read on the normal one.
+	if r.URL.Path == pairPath {
+		s.handlePairUpgrade(w, r, client)
 		return
 	}
 	// 3. Token (FR-1).

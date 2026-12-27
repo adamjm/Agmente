@@ -52,8 +52,8 @@ type command struct {
 func commands() map[string]command {
 	return map[string]command{
 		"setup": {run: setupCommand, listed: true, about: "set up this Mac, or convert an old config file"},
-		"pair": {run: func(_ string, args []string) int {
-			return pairCommand(args, os.Stdout, os.Stderr, isTerminal(os.Stdout))
+		"pair": {run: func(cfg string, args []string) int {
+			return pairCommand(cfg, args, os.Stdin, os.Stdout, os.Stderr, isTerminal(os.Stdout))
 		}, listed: true, about: "pair a phone so it can connect"},
 		"doctor":  {run: doctorCommand, listed: true, about: "check the setup and say what is wrong"},
 		"devices": {run: devicesCommand, listed: true, about: "list paired phones; devices remove <id> removes one"},

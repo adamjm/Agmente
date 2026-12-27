@@ -118,6 +118,9 @@ type Config struct {
 	ListenPort int
 	TrustProxy bool
 	Tokens     []Token
+	// Address is the host or host:port phones connect to, from a version 2 file's address key. It is
+	// empty for a version 1 file, which has none; pair needs it to make a code (simplify 3).
+	Address string
 	// Runners are the agents this gateway can run, in config order. DefaultRunner is the id a
 	// project gets when it names none. A project keeps the runner it was made with (store.Project).
 	Runners       []AgentRunner
@@ -764,6 +767,9 @@ func Load(path string) (*Config, error) {
 	var cfg *Config
 	if version == 2 {
 		cfg, err = loadV2(raw, path, programsFromState, false)
+		if err == nil {
+			cfg.Address, _ = raw.Get("address").StringValue()
+		}
 	} else {
 		cfg, err = validate(raw, false, false)
 	}
