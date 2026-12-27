@@ -174,6 +174,8 @@ All findings come from the review doc and from code at the versions below. Sourc
 | FR-107 | The setup never prints, stores or takes a key as an argument, and no socket method can run it or change the config. | Must | 28 |
 | FR-108 | The gateway gives the workspace's omp agents the saved model settings at each start. | Should | 28 |
 | FR-109 | The app says when Productivity is off on a gateway, how to turn it on, and lets the person hide the tab. | Should | 28 |
+| FR-110 | A host command builds the app, signs it with an App Store Connect API key and sends it to TestFlight, with no sign-in in Xcode and with the screen locked. It uploads only when told to. | Should | 29 |
+| FR-111 | The API key is never printed, never an argument and never in the repository, and only its owner can read it. | Must | 29 |
 
 ### 4.2 Non-functional
 
@@ -445,6 +447,8 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 | T-136 | Look for a key's value in the output, the config, the saved settings and the backup; send a setup method over a socket | Never there; method not found | FR-107 |
 | T-137 | Setup, then start the gateway with the written config; start a workspace agent; plant links in its home | `productivity` is `on`; the model files are in the home at each start; nothing is written outside it | FR-106, FR-108 |
 | T-138 | App: a gateway that reports on, off and nothing; hide the tab; turn it on | Today; the setup screen; no tab; hidden for that server only; shown again | FR-109 |
+| T-139 | The release script against a fake Apple API and a fake `xcodebuild`: key install, each refusal, build numbers, uncommitted files, an upload without `--yes`, a refused build | Nothing is uploaded unless told; the key appears in no output or argument | FR-110, FR-111 |
+| T-140 | A release with the real key while the Mac is locked, installed on the iPhone over the internet | The phone shows the new build number and keeps its servers | FR-110 |
 
 ## 8. Risks and open questions
 
