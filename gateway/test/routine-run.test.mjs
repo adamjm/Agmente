@@ -54,7 +54,8 @@ function admin(gw, args, stdin = '') {
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', reject);
     child.on('close', (code) => (code ? reject(new Error(`${args.join(' ')} failed (${code}): ${stderr}`)) : resolve(stdout)));
-    child.stdin.end(stdin);
+    if (stdin) child.stdin.end(stdin);
+    else child.stdin.end(); // a command that reads no input may be gone already
   });
 }
 
