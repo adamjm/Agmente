@@ -375,3 +375,13 @@ func checkWorkspaceRunner(id string, in productivityCheck) string {
 	}
 	return ""
 }
+
+// ShellOf names the runner that id is the shell variant of, or "" (simplify 5, D-179). The
+// productivity shell runner is the same agent as the productivity runner with shell commands on, so
+// it is never offered as an agent of its own: the app reaches it through a switch.
+func (c *Config) ShellOf(id string) string {
+	if c.Productivity == nil || id == "" || id != c.Productivity.ShellRunner {
+		return ""
+	}
+	return c.Productivity.Runner
+}

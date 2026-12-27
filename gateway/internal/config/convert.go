@@ -286,9 +286,8 @@ func (c *converter) convertDevices() {
 // projects name them.
 func (c *converter) convertAgents() {
 	cfg := c.cfg
-	if cfg.DefaultRunner == assistantShellID {
-		c.refuse("defaultRunner is %s: version 2 makes that runner from assistant and cannot make it the default", assistantShellID)
-		return
+	if cfg.ShellDefaultNote != "" {
+		c.note("%s", cfg.ShellDefaultNote)
 	}
 	order := []AgentRunner{}
 	for _, r := range cfg.Runners {

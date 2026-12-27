@@ -102,7 +102,8 @@ var schemaV9 = []string{
 }
 
 // schemaV10 adds the project's auto-approve switch (D-124): 1 means the gateway answers the
-// project's permission requests with an allow option. NULL and 0 mean it asks the phone.
+// project's permission requests with an allow option. NULL and 0 mean it asks the phone. Schema 26
+// ended the switch, and nothing reads the column now (D-179).
 var schemaV10 = []string{
 	`ALTER TABLE projects ADD COLUMN auto_approve INTEGER`,
 }
@@ -120,7 +121,7 @@ var schemaV11 = []string{
 // schemaV12 adds the per-session auto-approve setting (D-124 amended). sessions.auto_approve is
 // NULL to inherit the project's switch, 1 to answer the session's permission requests with an
 // allow option, and 0 to ask the phone even when the project is on. Every session made before
-// this version reads as inherit.
+// this version reads as inherit. Schema 26 cleared every value, so NULL now means off (D-179).
 var schemaV12 = []string{
 	`ALTER TABLE sessions ADD COLUMN auto_approve INTEGER`,
 }
@@ -162,6 +163,15 @@ var schemaV25 = []string{
 	`UPDATE tool_catalog SET rule = 'asks' WHERE rule = 'off' AND owner_off = 0`,
 	`CREATE TABLE IF NOT EXISTS tool_marks (mark_key TEXT NOT NULL, tool_name TEXT NOT NULL, send INTEGER NOT NULL, owner_off INTEGER NOT NULL, PRIMARY KEY (mark_key, tool_name)) WITHOUT ROWID`,
 	`CREATE TABLE IF NOT EXISTS proposal_tool (proposal_id TEXT PRIMARY KEY, schema_hash TEXT NOT NULL) WITHOUT ROWID`,
+}
+
+// schemaV26 ends the project's auto-approve switch and clears every session's stored setting (simplify
+// 5, D-179). "Act without asking" is one choice per session, made again for each session, so nothing
+// carries over from the old switch or from an old session setting: after this, NULL and 0 both mean
+// "ask the phone". The projects column is kept but no code reads it.
+var schemaV26 = []string{
+	`UPDATE projects SET auto_approve = NULL`,
+	`UPDATE sessions SET auto_approve = NULL`,
 }
 
 // schemaV22 adds two partial indexes on the event log (docs/design/goals-build-plan.md, phase 23).
@@ -371,7 +381,7 @@ func (s *Store) migrate() error {
 	steps := []struct {
 		version int
 		stmts   []string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}, {18, schemaV18}, {19, schemaV19}, {20, schemaV20}, {21, schemaV21}, {22, schemaV22}, {23, schemaV23}, {24, schemaV24}, {25, schemaV25}, {27, schemaV27}}
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}, {18, schemaV18}, {19, schemaV19}, {20, schemaV20}, {21, schemaV21}, {22, schemaV22}, {23, schemaV23}, {24, schemaV24}, {25, schemaV25}, {26, schemaV26}, {27, schemaV27}}
 	for _, step := range steps {
 		if version >= step.version {
 			continue
@@ -463,9 +473,6 @@ type Project struct {
 	// that is not the project's own runner (D-125). It is never stored. It makes container, lock and
 	// file names carry the runner, so the project's own agent keeps the names it always had.
 	Secondary bool
-	// AutoApprove makes the gateway answer this project's permission requests with an allow
-	// option instead of asking the phone (D-124). Off by default.
-	AutoApprove bool
 	// Kind is KindProductivity for the one workspace of the productivity area (plan 4.2). "" is a
 	// project of code: the column is NULL for it, and it is read back as "".
 	Kind string
@@ -517,23 +524,6 @@ func (s *Store) CreateProject(ctx context.Context, p Project) error {
 	return err
 }
 
-// SetAutoApprove turns a project's auto-approve switch on or off (D-124). It returns the project as
-// stored, or nil when no project has this id.
-func (s *Store) SetAutoApprove(ctx context.Context, id string, on bool) (*Project, error) {
-	v := 0
-	if on {
-		v = 1
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET auto_approve = ? WHERE id = ?`, v, id)
-	if err != nil {
-		return nil, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return nil, err
-	}
-	return s.ProjectByID(ctx, id)
-}
-
 // AssignUnsetRunners gives every project with no runner the id runner, once. The gateway calls it
 // at start with its configured default, so projects made before multi-runner keep the agent they
 // were made with. It returns how many projects it changed.
@@ -546,17 +536,15 @@ func (s *Store) AssignUnsetRunners(ctx context.Context, runner string) (int64, e
 }
 
 // projectColumns is the SELECT list of every project read, in the order scanProject reads it.
-const projectColumns = `id, name, path, COALESCE(default_mode, ''), created, COALESCE(deny_paths, ''), COALESCE(watch_skip, ''), COALESCE(runner, ''), COALESCE(auto_approve, 0), COALESCE(parent_id, ''), COALESCE(branch, ''), COALESCE(kind, '')`
+const projectColumns = `id, name, path, COALESCE(default_mode, ''), created, COALESCE(deny_paths, ''), COALESCE(watch_skip, ''), COALESCE(runner, ''), COALESCE(parent_id, ''), COALESCE(branch, ''), COALESCE(kind, '')`
 
 // scanProject reads one row of projectColumns.
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var deny, skip string
-	var auto int
-	if err := row.Scan(&p.ID, &p.Name, &p.Path, &p.DefaultMode, &p.Created, &deny, &skip, &p.Runner, &auto, &p.ParentID, &p.Branch, &p.Kind); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.Path, &p.DefaultMode, &p.Created, &deny, &skip, &p.Runner, &p.ParentID, &p.Branch, &p.Kind); err != nil {
 		return Project{}, err
 	}
-	p.AutoApprove = auto == 1
 	var err error
 	if p.DenyPaths, err = parseList("stored denyPaths", deny); err != nil {
 		return Project{}, err
@@ -706,38 +694,30 @@ func (s *Store) SessionRunner(ctx context.Context, sessionID string) (string, er
 	return r.String, err
 }
 
-// SetSessionAutoApprove records a session's auto-approve setting (D-124 amended). A nil v clears
-// it back to inherit, so the session follows its project's switch again. The caller checks that
-// the session exists.
-func (s *Store) SetSessionAutoApprove(ctx context.Context, sessionID string, v *bool) error {
-	var val sql.NullInt64
-	if v != nil {
-		val = sql.NullInt64{Valid: true, Int64: 0}
-		if *v {
-			val.Int64 = 1
-		}
+// SetSessionAutoApprove records whether a session acts without asking (simplify 5, D-179). The
+// caller checks that the session exists; for an unknown id the update changes no row.
+func (s *Store) SetSessionAutoApprove(ctx context.Context, sessionID string, on bool) error {
+	v := 0
+	if on {
+		v = 1
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET auto_approve = ? WHERE session_id = ?`, val, sessionID)
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET auto_approve = ? WHERE session_id = ?`, v, sessionID)
 	return err
 }
 
-// SessionAutoApprove returns a session's auto-approve setting: nil when it inherits the project's
-// switch (NULL), including when the session has no row. Any read error is returned to the caller,
-// which must then ask the phone.
-func (s *Store) SessionAutoApprove(ctx context.Context, sessionID string) (*bool, error) {
+// SessionAutoApprove returns whether a session acts without asking. NULL, 0 and a missing row all
+// mean no: every session asks the phone until its owner turns it on (D-179). A read error is
+// returned, and the caller then asks the phone.
+func (s *Store) SessionAutoApprove(ctx context.Context, sessionID string) (bool, error) {
 	var v sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT auto_approve FROM sessions WHERE session_id = ?`, sessionID).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	if !v.Valid {
-		return nil, nil
-	}
-	on := v.Int64 == 1
-	return &on, nil
+	return v.Valid && v.Int64 == 1, nil
 }
 
 // SetSessionTitle records the title the agent gave a session.

@@ -139,6 +139,9 @@ type Config struct {
 	// FileTokens are the tokens the config file holds (version 1 only). Tokens is the full list: these
 	// plus the paired devices of the state folder (devices.json), which Load adds.
 	FileTokens []Token
+	// ShellDefaultNote is not empty when the file named the shell runner as defaultRunner and the
+	// productivity runner was used instead (D-179). The gateway audits it; doctor and the dry run show it.
+	ShellDefaultNote string
 	// IgnoredKeys are keys of the old file that this build no longer uses. The gateway audits them.
 	IgnoredKeys []string
 	// Connector is the remote connector block (D-095). Enabled is false unless the block says so.
@@ -401,6 +404,15 @@ func validate(raw *jsonv.Value, v2, mayMake bool) (*Config, error) {
 		mayMake:       mayMake,
 	})
 	errs = append(errs, prodErrs...)
+	// The shell runner is reached through the productivity shell switch, never as the default agent
+	// of a project (simplify 5, D-179). An older file may name it, and that gateway ran: an upgrade
+	// must not stop it, so the productivity runner is used instead and the gateway says so. A version 2
+	// file cannot name it (the id is reserved there).
+	shellDefaultNote := ""
+	if prodCfg != nil && agents.defaultRunner != "" && agents.defaultRunner == prodCfg.ShellRunner {
+		shellDefaultNote = fmt.Sprintf("defaultRunner %q is the shell runner, which is only reached through the shell switch: %q is used instead", prodCfg.ShellRunner, prodCfg.Runner)
+		agents.defaultRunner = prodCfg.Runner
+	}
 
 	mcpProxyPort := 0
 	if mp := raw.Get("mcpProxyPort"); !mp.IsNull() {
@@ -422,26 +434,27 @@ func validate(raw *jsonv.Value, v2, mayMake bool) (*Config, error) {
 		return nil, &Error{errs}
 	}
 	return &Config{
-		MCPProxyPort:   mcpProxyPort,
-		Push:           pushCfg,
-		Runner:         runner,
-		ListenHost:     host,
-		ListenPort:     int(port),
-		TrustProxy:     trustProxy,
-		Tokens:         tokens,
-		FileTokens:     tokens,
-		IgnoredKeys:    ignored,
-		Runners:        agents.runners(),
-		DefaultRunner:  agents.defaultRunner,
-		SecretsFile:    secretsFile,
-		SecretNames:    secretNames,
-		SecretsIgnored: secretsIgnored,
-		Connector:      connectorCfg,
-		GitHosts:       gitHosts,
-		Productivity:   prodCfg,
-		Builder:        builderCfg,
-		Roots:          roots,
-		StateDir:       filepath.Clean(stateDir),
+		MCPProxyPort:     mcpProxyPort,
+		Push:             pushCfg,
+		Runner:           runner,
+		ListenHost:       host,
+		ListenPort:       int(port),
+		TrustProxy:       trustProxy,
+		Tokens:           tokens,
+		FileTokens:       tokens,
+		IgnoredKeys:      ignored,
+		ShellDefaultNote: shellDefaultNote,
+		Runners:          agents.runners(),
+		DefaultRunner:    agents.defaultRunner,
+		SecretsFile:      secretsFile,
+		SecretNames:      secretNames,
+		SecretsIgnored:   secretsIgnored,
+		Connector:        connectorCfg,
+		GitHosts:         gitHosts,
+		Productivity:     prodCfg,
+		Builder:          builderCfg,
+		Roots:            roots,
+		StateDir:         filepath.Clean(stateDir),
 		Limits: Limits{
 			MaxMessageBytes:           limits["maxMessageBytes"],
 			MaxAgentsPerIdentity:      limits["maxAgentsPerIdentity"],

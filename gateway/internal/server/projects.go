@@ -59,8 +59,6 @@ type projectJSON struct {
 	WatchSkip []string `json:"watchSkip,omitempty"`
 	// Runner is the id of the agent this project runs (multi-runner). Fixed at creation.
 	Runner string `json:"runner"`
-	// AutoApprove is true when the gateway answers this project's permission requests itself (D-124).
-	AutoApprove bool `json:"autoApprove"`
 	// ParentID and Branch are set for a worktree project (D-125): the project it was made from and its
 	// git branch. Left out for an ordinary project.
 	ParentID string `json:"parentId,omitempty"`
@@ -71,7 +69,7 @@ type projectJSON struct {
 }
 
 func toProjectJSON(p store.Project) projectJSON {
-	out := projectJSON{ID: p.ID, Name: p.Name, Path: p.Path, DenyPaths: p.DenyPaths, WatchSkip: p.WatchSkip, Runner: p.Runner, AutoApprove: p.AutoApprove, ParentID: p.ParentID, Branch: p.Branch}
+	out := projectJSON{ID: p.ID, Name: p.Name, Path: p.Path, DenyPaths: p.DenyPaths, WatchSkip: p.WatchSkip, Runner: p.Runner, ParentID: p.ParentID, Branch: p.Branch}
 	if p.Kind == store.KindProductivity {
 		out.Kind = store.KindProductivity
 	}
@@ -155,8 +153,6 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 		return s.addProjectList(ctx, who, params, "denyPaths")
 	case "_acpcode/projects/addWatchSkip":
 		return s.addProjectList(ctx, who, params, "watchSkip")
-	case "_acpcode/projects/setAutoApprove":
-		return s.setAutoApprove(ctx, who, params)
 	case "_acpcode/sessions/setAutoApprove":
 		return s.setSessionAutoApprove(ctx, who, params)
 	case "_acpcode/sessions/index":

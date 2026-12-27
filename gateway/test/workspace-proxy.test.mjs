@@ -61,7 +61,8 @@ function admin(gw, args, stdin = '') {
       if (code !== 0) reject(new Error(`${args.join(' ')} failed (${code}): ${stderr}`));
       else resolve(stdout);
     });
-    child.stdin.end(stdin);
+    if (stdin) child.stdin.end(stdin);
+    else child.stdin.end(); // a command that reads no input may be gone already
   });
 }
 

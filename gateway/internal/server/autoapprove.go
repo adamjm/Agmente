@@ -1,12 +1,13 @@
 package server
 
-// Per-project auto-approve (D-124, amends D-009 for the projects that opt in).
-//
-// A project with auto_approve on has its session/request_permission answered by the gateway with
-// an allow option, at once, with no phone involved. It is off by default and it is the owner's
-// switch for one project (`_acpcode/projects/setAutoApprove`, full scope only). Nothing else here
-// changes the approval queue: a project with the switch off, a request with no allow option, or any
-// read error all fall through to the phones exactly as before.
+// Acting without asking (D-124, amended by D-179 of the simplification). A session with its own
+// setting on has its session/request_permission answered by the gateway with an allow option, at
+// once, with no phone involved. The setting is per session and off for every session: the
+// project-wide switch is gone (`_acpcode/projects/setAutoApprove` is method not found), and an
+// upgrade cleared every stored value (schema 26). Only the owner's full-scope token may turn a
+// session on or off (`_acpcode/sessions/setAutoApprove`). Nothing else here changes the approval
+// queue: a session that asks, a request with no allow option, or any read error all fall through to
+// the phones exactly as before.
 
 import (
 	"context"
@@ -38,33 +39,40 @@ func allowOutcome(options *jsonv.Value) *jsonv.Value {
 	return nil
 }
 
-// autoApproves reports whether a permission request in the session is answered automatically. The
-// session's own setting wins when it is set (D-124 amended); when it is inherit (NULL), the
-// project's switch decides. An empty session id uses the project's switch. Any read error means no:
-// the request goes to the phones.
-func (s *Server) autoApproves(ctx context.Context, projectID, sessionID string) bool {
-	p, err := s.store.ProjectByID(ctx, projectID)
-	if err != nil || p == nil || p.Kind == store.KindProductivity {
-		return false // the workspace never auto-approves (D-142)
-	}
-	if sessionID != "" {
-		v, err := s.store.SessionAutoApprove(ctx, sessionID)
-		if err != nil {
-			return false
-		}
-		if v != nil {
-			return *v
-		}
-	}
-	return p.AutoApprove
+// inTurn reports whether the session is open in this agent with a turn running here. The agent names
+// the session in its permission request and is not trusted to name the right one: an idle session,
+// or one another agent holds, must not lend its setting to this request (D-179).
+func (a *projectAgent) inTurn(sid string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.live[sid] != nil && a.turnPendingLocked(sid)
 }
 
-// tryAutoApprove answers the permission request itself when the project's switch is on and the
+// autoApproves reports whether a permission request in the session is answered automatically: only
+// when the session is one of this project's and its own setting is on. The workspace never acts
+// without asking (D-142), and an empty session id, a read error or an unknown project all mean the
+// phone is asked.
+func (s *Server) autoApproves(ctx context.Context, projectID, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	p, err := s.store.ProjectByID(ctx, projectID)
+	if err != nil || p == nil || p.Kind == store.KindProductivity {
+		return false
+	}
+	if owner, err := s.store.SessionProject(ctx, sessionID); err != nil || owner != projectID {
+		return false
+	}
+	on, err := s.store.SessionAutoApprove(ctx, sessionID)
+	return err == nil && on
+}
+
+// tryAutoApprove answers the permission request itself when the session acts without asking and the
 // request offers an allow option. It reports whether it did. The approval is recorded and closed
 // like any other (answered_by "auto"), and subscribers get approval_answered, so the phone shows
 // what happened. No push is sent: nobody has to act.
 func (s *Server) tryAutoApprove(a *projectAgent, proc *agentProcess, agentID *jsonv.Value, sessionID string, params *jsonv.Value) bool {
-	if !s.autoApproves(context.Background(), a.id, sessionID) {
+	if !a.inTurn(sessionID) || !s.autoApproves(context.Background(), a.id, sessionID) {
 		return false
 	}
 	outcome := allowOutcome(params.Get("options"))
@@ -80,49 +88,22 @@ func (s *Server) tryAutoApprove(a *projectAgent, proc *agentProcess, agentID *js
 	return true
 }
 
-// setAutoApprove answers `_acpcode/projects/setAutoApprove {projectId, enabled}`.
-func (s *Server) setAutoApprove(ctx context.Context, who audit.Who, params *jsonv.Value) (any, *rpcError) {
-	id, ok := params.Get("projectId").StringValue()
-	if !ok || id == "" {
-		return nil, invalidParams("projectId is required")
-	}
-	v := params.Get("enabled")
-	if v == nil || v.Kind != jsonv.Bool {
-		return nil, invalidParams("enabled must be true or false")
-	}
-	if ws, err := s.projectIsWorkspace(ctx, id); err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"}
-	} else if ws {
-		s.audit.Log("workspace_refused", with(who, audit.Fields{Project: id, Reason: "auto_approve"}))
-		return nil, refusedInWorkspace("auto-approve cannot be set in the productivity workspace")
-	}
-	p, err := s.store.SetAutoApprove(ctx, id, v.B)
-	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot save the project"}
-	}
-	if p == nil {
-		return nil, invalidParams("unknown project")
-	}
-	reason := "auto_approve_off"
-	if v.B {
-		reason = "auto_approve_on"
-	}
-	s.audit.Log("project_updated", with(who, audit.Fields{Project: id, Reason: reason}))
-	return map[string]any{"project": toProjectJSON(*p)}, nil
-}
-
-// recordSessionAutoApprove stores the auto-approve a session was created with, once the agent has
-// accepted the session (D-124 amended). The agent already has the session, so a store error is
-// audited and does not fail it; the session then reads as inherit.
+// recordSessionAutoApprove stores the setting a session was created with, once the agent has
+// accepted the session. It is written for off too: an agent that answers with an id already in use
+// must not hand the new session the old one's "on". The agent already has the session, so a store
+// error is audited and does not fail it.
 func (s *Server) recordSessionAutoApprove(sid string, on bool) {
-	if err := s.store.SetSessionAutoApprove(context.Background(), sid, &on); err != nil {
+	if err := s.store.SetSessionAutoApprove(context.Background(), sid, on); err != nil {
 		s.audit.Log("store_error", audit.Fields{Reason: "session_auto_approve"})
 	}
 }
 
-// setSessionAutoApprove answers `_acpcode/sessions/setAutoApprove {sessionId, enabled}` (D-124
-// amended). enabled is true (on), false (off) or null (inherit the project's switch). The result
-// gives the stored tri-state and the effective value. Full scope only (scope.go).
+// setSessionAutoApprove answers `_acpcode/sessions/setAutoApprove {sessionId, enabled}`. enabled is
+// true (act without asking) or false; null means false, so a client that sends null asks the phone.
+// An absent key is refused, so a client that drops it cannot change the owner's choice by accident.
+// The result gives the setting as stored; `effective` repeats it, because an app from before D-179
+// refuses an answer without it and would report a failure for a change that was made. A workspace
+// session is always off, so only turning it on is refused. Full scope only (scope.go).
 func (s *Server) setSessionAutoApprove(ctx context.Context, who audit.Who, params *jsonv.Value) (any, *rpcError) {
 	sid, ok := params.Get("sessionId").StringValue()
 	if !ok || sid == "" {
@@ -130,16 +111,14 @@ func (s *Server) setSessionAutoApprove(ctx context.Context, who audit.Who, param
 	}
 	v := params.Get("enabled")
 	if v == nil {
-		// An absent key is refused: a client that drops it must not silently reset the owner's choice.
 		return nil, invalidParams("enabled is required: true, false or null")
 	}
-	var val *bool
+	var on bool
 	switch {
 	case v.IsNull():
-		val = nil // inherit, sent as an explicit null
+		on = false // null asks the phone, as false does
 	case v.Kind == jsonv.Bool:
-		b := v.B
-		val = &b
+		on = v.B
 	default:
 		return nil, invalidParams("enabled must be true, false or null")
 	}
@@ -152,25 +131,17 @@ func (s *Server) setSessionAutoApprove(ctx context.Context, who audit.Who, param
 	}
 	if ws, err := s.projectIsWorkspace(ctx, pid); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read projects"}
-	} else if ws {
+	} else if ws && on {
 		s.audit.Log("workspace_refused", with(who, audit.Fields{Project: pid, Reason: "auto_approve"}))
 		return nil, refusedInWorkspace("auto-approve cannot be set in the productivity workspace")
 	}
-	if err := s.store.SetSessionAutoApprove(ctx, sid, val); err != nil {
+	if err := s.store.SetSessionAutoApprove(ctx, sid, on); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot save the session"}
 	}
-	reason := "session_inherit"
-	if val != nil {
-		reason = "session_auto_approve_off"
-		if *val {
-			reason = "session_auto_approve_on"
-		}
+	reason := "session_auto_approve_off"
+	if on {
+		reason = "session_auto_approve_on"
 	}
 	s.audit.Log("session_updated", with(who, audit.Fields{Project: pid, Reason: reason}))
-	stored := any(nil)
-	if val != nil {
-		stored = *val
-	}
-	effective := s.autoApproves(ctx, pid, sid)
-	return map[string]any{"sessionId": sid, "enabled": stored, "effective": effective}, nil
+	return map[string]any{"sessionId": sid, "enabled": on, "effective": on}, nil
 }

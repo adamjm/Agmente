@@ -370,6 +370,9 @@ func (s *Server) initializeResult() *jsonv.Value {
 		r := jsonv.Obj()
 		r.Set("id", jsonv.Str(a.ID))
 		r.Set("name", jsonv.Str(a.Name))
+		if shell := s.cfg.ShellOf(a.ID); shell != "" {
+			r.Set("shellOf", jsonv.Str(shell)) // simplify 5: the shell variant of an agent, never listed as one of its own
+		}
 		// Isolation and workspace eligibility come from the runner's own block (D-167, FR-102).
 		rb := s.cfg.RunnerOf(a.ID)
 		r.Set("isolation", jsonv.Str(isolationOf(rb.Kind)))
@@ -768,9 +771,9 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 		reply(id, nil, rerr)
 		return
 	}
-	var autoApprove *bool // session/new: the session's auto-approve, read before the key is removed
+	var autoApprove bool // session/new: the session's auto-approve, read before the key is removed
 	if method == "session/new" {
-		// The auto-approve key is checked before routing, so a bad value starts no agent (D-124 amended).
+		// The auto-approve key is checked before routing, so a bad value starts no agent (D-179).
 		v, rerr := requestAutoApprove(msg.Get("params"))
 		if rerr != nil {
 			reply(id, nil, rerr)

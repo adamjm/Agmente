@@ -1,7 +1,7 @@
 package server
 
 // The approval queue (FR-22, NFR-10, PLAN 3.9, D-009, D-031). A project the owner switched to
-// auto-approve is the one exception to D-009 (D-124, autoapprove.go).
+// a session that acts without asking is the one exception to D-009 (D-124, D-179, autoapprove.go).
 //
 // Every session/request_permission from an agent becomes an approval with a gateway id
 // (acpcode-perm-<n>). The phones answer it, with `_acpcode/approvals/answer` or with a plain
@@ -9,7 +9,7 @@ package server
 // answered elsewhere. With no answer within limits.approvalTimeoutSeconds, the gateway sends a
 // reject option, or `cancelled` when the request offers none. No path here sends an allow option
 // on its own (D-009): the only answers the gateway writes itself are rejectOutcome and cancelled,
-// and allowOutcome for a project with auto-approve on (D-124).
+// and allowOutcome for a session that acts without asking (D-179).
 
 import (
 	"context"

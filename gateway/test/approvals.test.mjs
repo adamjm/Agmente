@@ -235,23 +235,20 @@ test('a gateway restart closes open approvals, and new approval ids do not repea
   }
 });
 
-test('D-124: a project with autoApprove on answers permission requests itself with an allow option; off asks the phone', async () => {
+test('D-179: a session that acts without asking answers with an allow option; a session that asks waits for the phone', async () => {
   const gw = await startGateway();
   try {
     const a = (await connect(gw.url, auth())).ws;
-    const { project, sessionId } = await useProject(gw, a);
-    assert.equal(project.autoApprove, false, 'off by default');
+    const { sessionId } = await useProject(gw, a);
 
     // Bad input is refused and changes nothing.
-    assert.equal((await rpc(a, '_acpcode/projects/setAutoApprove', { projectId: project.id })).error.code, -32602);
-    assert.equal((await rpc(a, '_acpcode/projects/setAutoApprove', { projectId: project.id, enabled: 'yes' })).error.code, -32602);
-    assert.equal((await rpc(a, '_acpcode/projects/setAutoApprove', { projectId: 'nope', enabled: true })).error.code, -32602);
+    assert.equal((await rpc(a, '_acpcode/sessions/setAutoApprove', { sessionId })).error.code, -32602);
+    assert.equal((await rpc(a, '_acpcode/sessions/setAutoApprove', { sessionId, enabled: 'yes' })).error.code, -32602);
+    assert.equal((await rpc(a, '_acpcode/sessions/setAutoApprove', { sessionId: 'nope', enabled: true })).error.code, -32602);
 
     // On: the turn finishes with no phone answer; the agent got allow_once, not allow_always.
-    const on = await rpc(a, '_acpcode/projects/setAutoApprove', { projectId: project.id, enabled: true });
-    assert.equal(on.result.project.autoApprove, true);
-    const listed = (await rpc(a, '_acpcode/projects/list', {})).result.projects.find((p) => p.id === project.id);
-    assert.equal(listed.autoApprove, true);
+    const on = await rpc(a, '_acpcode/sessions/setAutoApprove', { sessionId, enabled: true });
+    assert.deepEqual(on.result, { sessionId, enabled: true, effective: true });
     assert.deepEqual((await rpc(a, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'run it [permission]' }] })).result, { stopReason: 'end_turn' });
     let answers = await agentAnswers(a);
     assert.equal(answers.length, 1);
@@ -268,25 +265,11 @@ test('D-124: a project with autoApprove on answers permission requests itself wi
     assert.deepEqual(answers.at(-1).response.result.outcome, { outcome: 'selected', optionId: 'proceed_once' });
 
     // Off again: the request waits for the phone as before.
-    assert.equal((await rpc(a, '_acpcode/projects/setAutoApprove', { projectId: project.id, enabled: false })).result.project.autoApprove, false);
+    assert.deepEqual((await rpc(a, '_acpcode/sessions/setAutoApprove', { sessionId, enabled: false })).result, { sessionId, enabled: false, effective: false });
     const { turn, req } = await askPermission(a, collect(a), sessionId);
     assert.equal((await rpc(a, '_acpcode/approvals/pending', {})).result.approvals.length, 1, 'asked the phone');
     assert.deepEqual((await answer(a, { approvalId: req.id, optionId: 'cancel' })).result, {});
     await turn;
-    a.close();
-  } finally {
-    await gw.stop();
-  }
-});
-
-test('D-124: the switch is per project: another project still asks the phone', async () => {
-  const gw = await startGateway();
-  try {
-    const a = (await connect(gw.url, auth())).ws;
-    const { project } = await useProject(gw, a);
-    await rpc(a, '_acpcode/projects/setAutoApprove', { projectId: project.id, enabled: true });
-    const list = (await rpc(a, '_acpcode/projects/list', {})).result.projects;
-    for (const p of list) assert.equal(p.autoApprove, p.id === project.id, `${p.name}`);
     a.close();
   } finally {
     await gw.stop();

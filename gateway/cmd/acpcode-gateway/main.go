@@ -201,6 +201,9 @@ func run(cfgArg string, args []string) int {
 	for _, key := range cfg.IgnoredKeys {
 		logger.Log("config_ignored", audit.Fields{Reason: key})
 	}
+	if cfg.ShellDefaultNote != "" {
+		logger.Log("config_ignored", audit.Fields{Reason: cfg.ShellDefaultNote})
+	}
 	// Multi-runner: the stored projects must name runners the config still has (PrepareRunners).
 	if err := server.PrepareRunners(context.Background(), cfg, db); err != nil {
 		fmt.Fprintf(os.Stderr, "cannot start: %v\n", err)
@@ -309,20 +312,23 @@ func printSummary(cfg *config.Config) int {
 		StateDir      string        `json:"stateDir"`
 		Limits        config.Limits `json:"limits"`
 		Push          any           `json:"push"`
+		// Set only when the file's defaultRunner was replaced (D-179).
+		DefaultRunnerNote string `json:"defaultRunnerNote,omitempty"`
 		// Left out when the block is absent, so such a summary is unchanged.
 		Productivity *config.Productivity `json:"productivity,omitempty"`
 	}{
-		Listen:        fmt.Sprintf("%s:%d", cfg.ListenHost, cfg.ListenPort),
-		Runner:        cfg.Runner,
-		TrustProxy:    cfg.TrustProxy,
-		Tokens:        tokens,
-		DefaultRunner: cfg.DefaultRunner,
-		Runners:       runnerLines(cfg.Runners),
-		Roots:         roots,
-		StateDir:      cfg.StateDir,
-		Limits:        cfg.Limits,
-		Push:          pushSummary(cfg.Push),
-		Productivity:  cfg.Productivity,
+		Listen:            fmt.Sprintf("%s:%d", cfg.ListenHost, cfg.ListenPort),
+		Runner:            cfg.Runner,
+		TrustProxy:        cfg.TrustProxy,
+		Tokens:            tokens,
+		DefaultRunner:     cfg.DefaultRunner,
+		DefaultRunnerNote: cfg.ShellDefaultNote,
+		Runners:           runnerLines(cfg),
+		Roots:             roots,
+		StateDir:          cfg.StateDir,
+		Limits:            cfg.Limits,
+		Push:              pushSummary(cfg.Push),
+		Productivity:      cfg.Productivity,
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
@@ -454,16 +460,17 @@ func runningGateway(stateDir string) (int, bool) {
 type runnerLine struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
-	Kind           string   `json:"kind"` // the runner's own block kind (D-167)
+	ShellOf        string   `json:"shellOf,omitempty"` // the agent this runner is the shell variant of (simplify 5)
+	Kind           string   `json:"kind"`              // the runner's own block kind (D-167)
 	Command        string   `json:"command"`
 	EnvPassthrough []string `json:"envPassthrough"`
 	Image          string   `json:"image,omitempty"`
 }
 
-func runnerLines(rs []config.AgentRunner) []runnerLine {
+func runnerLines(cfg *config.Config) []runnerLine {
 	out := []runnerLine{}
-	for _, r := range rs {
-		out = append(out, runnerLine{ID: r.ID, Name: r.Name, Kind: r.Runner.Kind, Command: strings.Join(r.Command, " "), EnvPassthrough: append([]string{}, r.EnvPassthrough...), Image: r.Image})
+	for _, r := range cfg.Runners {
+		out = append(out, runnerLine{ID: r.ID, Name: r.Name, ShellOf: cfg.ShellOf(r.ID), Kind: r.Runner.Kind, Command: strings.Join(r.Command, " "), EnvPassthrough: append([]string{}, r.EnvPassthrough...), Image: r.Image})
 	}
 	return out
 }

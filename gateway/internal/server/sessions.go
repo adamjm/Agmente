@@ -20,11 +20,11 @@ type sessionJSON struct {
 	LastActivity string     `json:"lastActivity"`
 	HeadSeq      int64      `json:"headSeq"`
 	Unread       int64      `json:"unread"`
-	Usage        *usageJSON `json:"usage,omitempty"`       // C1: left out until the agent reports usage
-	Stalled      bool       `json:"stalled"`               // a running turn with no event for limits.stallSeconds, no approval open (D-106)
-	LastEventAt  string     `json:"lastEventAt"`           // when this gateway last saw an event for the session (D-106)
-	Runner       string     `json:"runner,omitempty"`      // the session's recorded runner, else its project's runner (D-125)
-	AutoApprove  *bool      `json:"autoApprove,omitempty"` // the session's stored auto-approve; omitted when inherit (D-124 amended)
+	Usage        *usageJSON `json:"usage,omitempty"`  // C1: left out until the agent reports usage
+	Stalled      bool       `json:"stalled"`          // a running turn with no event for limits.stallSeconds, no approval open (D-106)
+	LastEventAt  string     `json:"lastEventAt"`      // when this gateway last saw an event for the session (D-106)
+	Runner       string     `json:"runner,omitempty"` // the session's recorded runner, else its project's runner (D-125)
+	AutoApprove  bool       `json:"autoApprove"`      // the session's setting: true acts without asking, false asks (D-179)
 }
 
 // usageJSON is a session's last reported usage (C1, D-092). Remaining context is size - used; the
@@ -120,8 +120,8 @@ func (s *Server) sessionIndex(ctx context.Context, who audit.Who, params *jsonv.
 			status = "running"
 		}
 		seen := events[r.SessionID] // in memory: the stall rule's clock (D-106)
-		// The stored tri-state (D-124 amended). A read error leaves the field out: the phone shows
-		// inherit, and the gateway still decides per request with the store.
+		// The stored setting (D-179). A read error reads as off, which is the safe answer: the phone
+		// is asked, and the gateway still decides per request with the store.
 		autoApprove, _ := s.store.SessionAutoApprove(ctx, r.SessionID)
 		out = append(out, sessionJSON{
 			AutoApprove: autoApprove,

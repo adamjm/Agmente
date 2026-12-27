@@ -50,7 +50,7 @@ type pendingRequest struct {
 	fence   *reload           // the gateway's session/list that ends that load's replay window
 	mcpIDs  []string          // session/new: the gateway MCP servers the session takes, recorded on success (D-107)
 	mcpRec  bool              // session/new: record mcpIDs when the agent accepts the session (D-107)
-	autoApp *bool             // session/new: the session's auto-approve, recorded when the agent accepts it (D-124 amended); nil is inherit
+	autoApp bool              // session/new: the session's auto-approve, recorded when the agent accepts it (D-124, D-179)
 	reply   chan *jsonv.Value // the gateway's own requests
 	sent    bool              // session/prompt: the prompt is written to the agent (D-106)
 	cancel  bool              // session/prompt: a stop asked for a cancel before the prompt was written (D-106)
@@ -499,13 +499,13 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 				a.mu.Lock()
 				a.live[sid] = &liveSession{result: copyResult(result, "sessionId")}
 				a.mu.Unlock()
-				a.recordSession(sid, p.c)
-				a.recordRunner(sid) // D-125: only when this agent is not the project's own
-				if p.autoApp != nil {
-					a.s.recordSessionAutoApprove(sid, *p.autoApp) // D-124 amended: the phone's choice at creation
-				}
-				if p.mcpRec {
-					a.s.recordSessionMCP(sid, p.mcpIDs) // D-107: the set the session took
+				// An agent that answers with another project's session id changes nothing of that session.
+				if a.recordSession(sid, p.c) {
+					a.recordRunner(sid)                          // D-125: only when this agent is not the project's own
+					a.s.recordSessionAutoApprove(sid, p.autoApp) // D-179: the phone's choice at creation
+					if p.mcpRec {
+						a.s.recordSessionMCP(sid, p.mcpIDs) // D-107: the set the session took
+					}
 				}
 				if p.draft != nil {
 					a.s.draftRecorded(p.draft)
@@ -605,11 +605,13 @@ func (a *projectAgent) setModel(sid, model string) {
 	ls.result = res
 }
 
-func (a *projectAgent) recordSession(sid string, c *client) {
-	if err := a.s.store.RecordSession(context.Background(), sid, a.id); err != nil {
+func (a *projectAgent) recordSession(sid string, c *client) bool {
+	err := a.s.store.RecordSession(context.Background(), sid, a.id)
+	if err != nil {
 		a.s.audit.Log("store_error", a.fields(audit.Fields{Reason: "record_session"}))
 	}
 	a.attach(sid, c)
+	return err == nil
 }
 
 func (a *projectAgent) attach(sid string, c *client) {
@@ -642,7 +644,7 @@ func (a *projectAgent) detach(c *client) {
 
 // agentRequest handles a request from the agent. A permission request goes to the sockets
 // attached to its session under a gateway id; the first answer goes back (D-009: the gateway
-// itself never answers one, except for a project with auto-approve on, D-124). Other agent requests
+// itself never answers one, except for a session that acts without asking, D-179). Other agent requests
 // are refused: the phone offers no fs or terminal.
 func (a *projectAgent) agentRequest(proc *agentProcess, msg *jsonv.Value, method string, id *jsonv.Value) {
 	if method == "elicitation/create" {
@@ -657,7 +659,7 @@ func (a *projectAgent) agentRequest(proc *agentProcess, msg *jsonv.Value, method
 	if a.s.draftPermission(a, proc, id, sid) { // a routine draft never gets an approval (routine_draft.go)
 		return
 	}
-	if a.s.tryAutoApprove(a, proc, id, sid, msg.Get("params")) { // D-124: this project's owner opted in
+	if a.s.tryAutoApprove(a, proc, id, sid, msg.Get("params")) { // D-179: the owner turned this session on
 		return
 	}
 	gwID := a.s.addPermission(a, proc, id, sid, msg.Get("params"))
@@ -681,7 +683,7 @@ func (a *projectAgent) agentRequest(proc *agentProcess, msg *jsonv.Value, method
 // forward sends a phone message to the project's agent, starting it if needed. A load or resume
 // (reopen is its session) never reaches an agent in which the session is live: the gateway answers
 // it itself (FR-20, D-029).
-func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isRequest bool, sid, reopen string, autoApprove *bool) *rpcError {
+func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isRequest bool, sid, reopen string, autoApprove bool) *rpcError {
 	if reopen != "" && !isRequest {
 		// A load sent as a notification has no answer to give, and would make the agent replay
 		// history outside the guard.
@@ -793,7 +795,7 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			}
 			p := &pendingRequest{c: c, id: msg.Get("id"), method: method, session: reopen, turn: turn, turnID: turnID, reload: rl}
 			if method == "session/new" {
-				p.autoApp = autoApprove // D-124 amended: recorded only once the agent accepts the session
+				p.autoApp = autoApprove // D-179: recorded only once the agent accepts the session
 			}
 			if turn != "" {
 				turnReq = p
