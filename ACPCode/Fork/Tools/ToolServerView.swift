@@ -5,8 +5,11 @@ import ACPClient
 /// tools, a test, and edit and delete. Choices are saved together, after Face ID, against the revision on screen.
 struct ToolServerView: View {
     @StateObject private var model: ToolServerModel
+    @StateObject private var sources: ToolServerSourcesModel
     @ObservedObject var admin: GatewayMCPAdminModel
     private let serverId: String
+    /// The tool row a proposal points to. The list scrolls to it once the review sheet is closed.
+    @State private var scrollTarget: String?
 
     @State private var allowingFor: ToolAllowTarget?
     @State private var expanded: Set<String> = []
@@ -35,11 +38,18 @@ struct ToolServerView: View {
         self.serverId = serverId
         self.admin = admin
         _model = StateObject(wrappedValue: ToolServerModel(service: service, gate: gate, serverId: serverId))
+        _sources = StateObject(wrappedValue: ToolServerSourcesModel(
+            serverId: serverId, service: service, gate: gate,
+            signUse: { kind, proposal in
+                try await admin.useForAgenda(serverId: serverId, kind: kind, proposal: proposal)
+            }))
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
             toolsSection
+            ToolServerSourcesRows(model: sources, admin: admin)
             if let saveFailure {
                 Section {
                     Text(saveFailure).foregroundStyle(ForkColor.tone(.error))
@@ -83,9 +93,13 @@ struct ToolServerView: View {
         .holdsProductivityReloads()
         .task {
             await model.load()
+            await sources.load()
             if admin.approval == .unknown { await admin.refreshApproval() }
         }
-        .refreshable { await model.load() }
+        .refreshable {
+            await model.load()
+            await sources.load()
+        }
         .confirmationDialog(
             allowingFor?.question ?? "",
             isPresented: Binding(get: { allowingFor != nil }, set: { if !$0 { allowingFor = nil } }),
@@ -106,6 +120,18 @@ struct ToolServerView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(GatewayMCPAdminCopyText.deleteMessage)
+        }
+        .sheet(item: $sources.review) { _ in
+            SourceReviewSheet(model: sources, admin: admin, onShowTool: { name in
+                model.query = "" // a search could hide the row
+                scrollTarget = "toolRow.\(name)"
+            })
+        }
+        .onChange(of: scrollTarget) { _, target in
+            guard let target else { return }
+            withAnimation { proxy.scrollTo(target, anchor: .center) }
+            scrollTarget = nil
+        }
         }
     }
 
@@ -160,6 +186,7 @@ struct ToolServerView: View {
                 detailsView(tool)
             }
         }
+        .id("toolRow.\(tool.name)")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("toolRow.\(tool.name)")
     }

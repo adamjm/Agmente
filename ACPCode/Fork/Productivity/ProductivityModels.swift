@@ -98,6 +98,9 @@ struct ProdTask: Identifiable, Equatable {
     var assistantNote: ProdAssistantNote? = nil
     /// The assistant's note that preparation is missing for this task. Shown apart from `assistantNote`.
     var missingPreparation: ProdAssistantNote? = nil
+    /// Where the task comes from, shown only when the gateway's own list and a server both have tasks in the answer
+    /// (simplify-build-plan 6). Nil otherwise.
+    var sourceName: String? = nil
 }
 
 struct ProdDay: Identifiable, Equatable {
@@ -128,6 +131,8 @@ struct ProdToday: Equatable {
     var configured = true
     /// False when the gateway's rules do not allow adding tasks from the phone.
     var canAddTask = true
+    /// True when the gateway reads a calendar from a server.
+    var calendarInUse = true
 }
 
 /// A routine's narrowing word, and a tool's choice. `runs` is Allow on the Tools screen, `asks` is Ask, `off` is Off

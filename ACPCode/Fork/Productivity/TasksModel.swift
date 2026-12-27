@@ -26,8 +26,11 @@ final class TasksModel: ObservableObject {
     @Published private(set) var lastAnswered: Date?
     /// The reason an add or a done did not happen (not a connection problem).
     @Published private(set) var actionMessage: String?
-    /// False when the gateway has no calendar or task server mapped yet.
-    @Published private(set) var configured = true
+    /// False when tasks cannot be added or finished here: an older gateway with no task server mapped. A gateway with
+    /// its own task list is always ready (simplify-build-plan 6).
+    @Published private(set) var tasksReady = true
+    /// A task of the gateway's own list that was just finished, while "Undo" is offered.
+    @Published private(set) var undoable: ProdTask?
     /// False when the gateway does not allow adding tasks from the phone.
     @Published private(set) var canAddTask = true
     /// The sources that did not answer on the last read, as plain lines.
@@ -45,6 +48,7 @@ final class TasksModel: ObservableObject {
     /// Counts loads, so an older answer never replaces a newer one.
     private var loadGeneration = 0
     private var completing: Set<String> = []
+    private var undoClear: Task<Void, Never>?
 
     init(service: any ProductivityService, queue: PendingTaskQueue? = nil, cache: ProductivityCache? = nil,
          serverId: String? = nil, queueURL: URL? = nil, now: @escaping () -> Date = { Date() }, calendar: Calendar? = nil) {
@@ -151,7 +155,8 @@ final class TasksModel: ObservableObject {
             let status = try? await service.today()
             guard generation == loadGeneration else { return }
             if let status {
-                configured = status.configured
+                tasksReady = AgendaSourceRules.tasksReady(configured: status.configured, canAddTask: status.canAddTask,
+                                                          hasTasks: !fetched.isEmpty)
                 canAddTask = status.canAddTask
                 sourceErrors = status.errors.filter { $0.source == "Tasks" }
             }
@@ -184,7 +189,7 @@ final class TasksModel: ObservableObject {
     /// Adds a task. Offline, or when the connection drops, it waits in the queue with the same client id.
     func add(title: String) async {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, canAddTask, configured else { return }
+        guard !text.isEmpty, canAddTask, tasksReady else { return }
         actionMessage = nil
         let clientId = UUID()
         if isOffline {
@@ -235,6 +240,10 @@ final class TasksModel: ObservableObject {
                 tasks[index].doneAt = now()
             }
             saveCache()
+            // Only the gateway's own tasks can be reopened from here; a server's task stays done.
+            if AgendaSourceRules.isOwnTask(task.id) {
+                offerUndo(task)
+            }
         } catch {
             if productivityIsConnectionError(error) {
                 isOffline = true
@@ -242,6 +251,49 @@ final class TasksModel: ObservableObject {
                 actionMessage = message(for: error)
             }
         }
+    }
+
+    static let undoUnknownText = "The undo may not have reached your Mac. Check the task when it is back."
+
+    /// Reopens the task that was just finished. The offer ends on its own after a short time.
+    func undo() async {
+        guard let task = undoable else { return }
+        clearUndo()
+        actionMessage = nil
+        do {
+            try await service.undoCompleteTask(id: task.id)
+            if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+                tasks[index].doneAt = nil
+                saveCache()
+            } else {
+                // A refresh since then no longer listed the finished task.
+                await load(flushQueue: false)
+            }
+        } catch {
+            if productivityIsConnectionError(error) {
+                isOffline = true
+                actionMessage = Self.undoUnknownText
+            } else {
+                // The task may be gone: the list is read again, and the reason is said after it.
+                await load(flushQueue: false)
+                actionMessage = message(for: error)
+            }
+        }
+    }
+
+    private func offerUndo(_ task: ProdTask) {
+        undoable = task
+        undoClear?.cancel()
+        undoClear = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: AgendaSourceRules.undoSeconds * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.undoable = nil
+        }
+    }
+
+    private func clearUndo() {
+        undoClear?.cancel()
+        undoable = nil
     }
 
     func removeQueued(id: UUID) {

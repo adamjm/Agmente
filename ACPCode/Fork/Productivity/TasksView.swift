@@ -6,6 +6,7 @@ struct TasksView: View {
     @FocusState private var composerFocused: Bool
     @State private var draft = ""
     @State private var showsAllLater = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let service: any ProductivityService
 
     /// Rows of "Later" shown before "Show all".
@@ -47,7 +48,7 @@ struct TasksView: View {
         .forkCardList()
         .navigationTitle("Tasks")
         .toolbar {
-            if model.canAddTask && model.configured {
+            if model.canAddTask && model.tasksReady {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         composerFocused = true
@@ -60,7 +61,7 @@ struct TasksView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if model.canAddTask && model.configured {
+            if model.canAddTask && model.tasksReady {
                 composer
             }
         }
@@ -70,8 +71,30 @@ struct TasksView: View {
 
     @ViewBuilder
     private var loadedContent: some View {
-        if !model.configured {
-            Section { AgendaSetupView() }
+        if !model.tasksReady {
+            Section {
+                Text("Tasks are not set up on this gateway yet.")
+                    .font(ForkType.rowMeta)
+                    .foregroundStyle(ForkColor.textSecondary)
+                    .forkPageRow()
+            }
+        }
+        // Nothing can be sent while the Mac cannot be reached, so no undo is offered then.
+        if let done = model.undoable, !model.isOffline {
+            Section {
+                undoLayout {
+                    Text(verbatim: "Done: \(done.title)")
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Undo") { Task { await model.undo() } }
+                        .buttonStyle(.borderless)
+                        .forkHitTarget()
+                        .accessibilityIdentifier("tasksUndo")
+                }
+                .forkPageRow()
+            }
         }
         if !model.sourceErrors.isEmpty {
             Section {
@@ -83,7 +106,7 @@ struct TasksView: View {
                 }
             }
         }
-        if model.configured && !model.hasNothingSaved {
+        if model.tasksReady && !model.hasNothingSaved {
             Section {
                 Text(verbatim: "\(model.openCount) open")
                     .font(ForkType.rowMeta)
@@ -91,9 +114,9 @@ struct TasksView: View {
                     .forkPageRow()
             }
         }
-        if model.configured && model.isEmpty {
+        if model.tasksReady && model.isEmpty {
             Section {
-                Text(model.hasNothingSaved ? "Nothing saved yet." : "No open tasks")
+                Text(emptyText)
                     .foregroundStyle(ForkColor.textSecondary)
                     .forkPageRow()
             }
@@ -154,6 +177,20 @@ struct TasksView: View {
         }
     }
 
+    /// Beside the title, or under it at accessibility text sizes.
+    private var undoLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ForkSpacing.s4))
+            : AnyLayout(HStackLayout(spacing: ForkSpacing.s12))
+    }
+
+    /// The empty screen says how to add a task, where one can be added.
+    private var emptyText: String {
+        if model.hasNothingSaved { return "Nothing saved yet." }
+        if model.canAddTask && !model.isOffline { return "No open tasks. Type one below, or tap + to add one." }
+        return "No open tasks"
+    }
+
     private var composer: some View {
         HStack(spacing: ForkSpacing.s8) {
             TextField("Add a task", text: $draft)
@@ -201,6 +238,11 @@ struct TasksView: View {
                 Text(verbatim: task.title)
                     .font(ForkType.rowTitle)
                     .strikethrough(done)
+                if let source = task.sourceName {
+                    Text(verbatim: source)
+                        .font(ForkType.rowMeta)
+                        .foregroundStyle(ForkColor.textSecondary)
+                }
                 Text(verbatim: model.detail(for: task))
                     .font(ForkType.rowMeta)
                     .foregroundStyle(ForkColor.textSecondary)

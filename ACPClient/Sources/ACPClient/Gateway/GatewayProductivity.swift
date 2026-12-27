@@ -158,11 +158,14 @@ public struct GatewayProductivityInfo: Equatable, Sendable {
     public let openTasks: Int
     /// Routines whose latest run failed.
     public let failedRoutines: Int
+    /// Which server is used for tasks and for calendar. Nil on a gateway that predates `sources`.
+    public let sources: GatewayAgendaSources?
 
     public init(
         workspaceProjectId: String, workspacePath: String, runner: String, shellRunner: String, timezone: String,
-        workingHours: [String], approvals: Int, openTasks: Int, failedRoutines: Int
+        workingHours: [String], approvals: Int, openTasks: Int, failedRoutines: Int, sources: GatewayAgendaSources? = nil
     ) {
+        self.sources = sources
         self.workspaceProjectId = workspaceProjectId
         self.workspacePath = workspacePath
         self.runner = runner
@@ -190,7 +193,8 @@ extension GatewayWorkspace {
             workingHours: (result["workingHours"]?.arrayValue ?? []).compactMap(\.stringValue),
             approvals: counts["approvals"]?.intValue ?? 0,
             openTasks: counts["openTasks"]?.intValue ?? 0,
-            failedRoutines: counts["failedRoutines"]?.intValue ?? 0
+            failedRoutines: counts["failedRoutines"]?.intValue ?? 0,
+            sources: GatewayAgendaSources(gatewayValue: result["sources"])
         )
     }
 }

@@ -412,6 +412,15 @@ final class FlakyProductivityService: ProductivityService {
     /// Thrown by the next `addTask` calls, in order, before the sample is used. Each call is recorded in `addClientIds`.
     var scriptedAddErrors: [Error] = []
     private(set) var addClientIds: [UUID] = []
+    /// What `today()` says about the mapping and about adding. Nil keeps the sample's value.
+    var configuredOverride: Bool?
+    var canAddOverride: Bool?
+    /// Thrown by `undoCompleteTask` when set, after the connection check.
+    var undoError: Error?
+    /// The gateway no longer lists a finished task.
+    var dropsDoneTasks = false
+    var listsNoTasks = false
+    private(set) var undoCalls = 0
 
     init(now: Date) {
         base = SampleProductivityService(now: now)
@@ -424,13 +433,17 @@ final class FlakyProductivityService: ProductivityService {
     func today() async throws -> ProdToday {
         try check()
         if let todayError { throw todayError }
-        return try await base.today()
+        var answer = try await base.today()
+        if let configuredOverride { answer.configured = configuredOverride }
+        if let canAddOverride { answer.canAddTask = canAddOverride }
+        return answer
     }
     func upcoming() async throws -> [ProdDay] { try check(); return try await base.upcoming() }
     func tasks() async throws -> [ProdTask] {
         try check()
         if let tasksError { throw tasksError }
-        return try await base.tasks() + extraTasks
+        if listsNoTasks { return [] }
+        return try await base.tasks() + extraTasks.filter { !dropsDoneTasks || $0.doneAt == nil }
     }
     func pendingProposals() async throws -> [ProdProposal] { try check(); return try await base.pendingProposals() }
     func proposal(id: String) async throws -> ProdProposal { try check(); return try await base.proposal(id: id) }
@@ -457,7 +470,21 @@ final class FlakyProductivityService: ProductivityService {
         try check()
         completeCalls += 1
         if slowComplete { try await Task.sleep(nanoseconds: 20_000_000) }
+        // Tasks added for a test are not in the sample, so they are finished here.
+        if let index = extraTasks.firstIndex(where: { $0.id == id }) {
+            extraTasks[index].doneAt = Date()
+            return
+        }
         try await base.completeTask(id: id)
+    }
+
+    func undoCompleteTask(id: String) async throws {
+        try check()
+        undoCalls += 1
+        if let undoError { throw undoError }
+        if let index = extraTasks.firstIndex(where: { $0.id == id }) {
+            extraTasks[index].doneAt = nil
+        }
     }
 
     func toolsServers() async throws -> [ToolsServer] { try check(); return try await base.toolsServers() }

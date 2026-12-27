@@ -111,6 +111,23 @@ final class GatewayToolsService: ToolsService {
         return try await gateway { try await self.workspace.setServerDefault(serverId: serverId, enabled: enabled) }
     }
 
+    /// Which server the gateway reads for tasks and calendar. Nil when the gateway predates the answer.
+    func agendaSources() async throws -> GatewayAgendaSources? {
+        try requireCurrent()
+        return try await gateway { try await self.workspace.info() }.sources
+    }
+
+    /// What the gateway would read from a server for one kind. Nothing is stored here.
+    func sourceProposal(serverId: String, kind: GatewaySourceKind) async throws -> GatewaySourceProposal {
+        try requireCurrent()
+        return try await gateway { try await self.workspace.proposeSource(serverId: serverId, kind: kind) }
+    }
+
+    func clearSource(serverId: String, kind: GatewaySourceKind) async throws {
+        try requireCurrent()
+        try await gateway { try await self.workspace.clearSource(serverId: serverId, kind: kind) }
+    }
+
     // MARK: Mapping
 
     static func prodRule(_ choice: GatewayToolChoice) -> ProdRule {

@@ -19,6 +19,8 @@ protocol ProductivityService: ToolsService {
     func edit(id: String, argsHash: String, arguments: [ProdProposal.Argument]) async throws -> ProdProposal
     func addTask(title: String, clientId: UUID) async throws -> ProdTask
     func completeTask(id: String) async throws
+    /// Reopens a task of the gateway's own list that was just finished (simplify-build-plan 6, "Undo").
+    func undoCompleteTask(id: String) async throws
     /// Asks the gateway to read the calendar and task servers now (pull to refresh, 6.1).
     func refresh() async
     func startSession(serverIds: [String], shell: Bool) async throws -> String
@@ -69,6 +71,7 @@ extension ProductivityService {
     func draftCancel(draftId: String) async throws -> ProdDraft { throw ProductivityError.unavailable }
     func upcomingAndPlanning() async throws -> (days: [ProdDay], planning: [ProdPlanItem]) { (try await upcoming(), []) }
     func planTask(serverId: String, itemId: String) async throws -> String { throw ProductivityError.unavailable }
+    func undoCompleteTask(id: String) async throws { throw ProductivityError.unavailable }
 }
 
 enum ProductivityError: Error, Equatable {

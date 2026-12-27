@@ -1,9 +1,8 @@
 import SwiftUI
 import ACPClient
 
-// The gateway home in the sidebar style (FR-26). It uses the same model, ordering, search and actions as
-// `GatewayHomeSections`: sessions grouped by project, newest first, with the agent state and git chip on
-// each project header. Only the rows and headers are drawn differently.
+// The gateway home in the sidebar (FR-26): sessions grouped by project, newest first, with the agent state and
+// git chip on each project header.
 
 /// A project's line on its own screen: the unread count, the agent state and the git chip.
 /// The approval choice belongs to each session, not the project (simplify 5).

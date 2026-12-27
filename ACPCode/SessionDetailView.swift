@@ -44,16 +44,9 @@ struct SessionDetailView: View {
     @State private var scrollToBottomAction: (() -> Void)?
     @State private var scrollPosition: UUID?
 
-    /// The agent's title when it sent one (FR-33), else the gateway's (it names a session from its first prompt),
-    /// else the session summary's title.
+    /// The agent's title when it sent one (FR-33), else the one the app lists the session under.
     private var sessionDisplayTitle: String {
-        if let title = sessionViewModel.forkMeta.title { return title }
-        let id = serverViewModel.sessionId
-        if serverViewModel.isGatewayServer,
-           let title = model.gatewayHome.sessions.first(where: { $0.sessionId == id })?.title, !title.isEmpty {
-            return title
-        }
-        return serverViewModel.sessionSummaries.first(where: { $0.id == id })?.title ?? "Session"
+        sessionViewModel.forkMeta.title ?? model.sessionDisplayTitle(for: serverViewModel.sessionId)
     }
 
     /// The session's runner (and branch, for a worktree project) on a gateway that lists two or more runners.

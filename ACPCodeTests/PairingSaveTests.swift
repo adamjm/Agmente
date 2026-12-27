@@ -150,6 +150,27 @@ final class PairingSaveTests: XCTestCase {
         XCTAssertTrue(storage.fetchServers().isEmpty)
     }
 
+    /// An edit whose new certificate the Keychain refuses changes nothing and says so (simplify 7a).
+    func testAnEditWhoseCertificateCannotBeSavedChangesNothing() throws {
+        let identity = try ClientIdentityStore.importPKCS12(ClientIdentityStoreTests.testP12, passphrase: "agmente-test")
+        let storage = SessionStorage.inMemory()
+        let app = AppViewModel(storage: storage, defaults: defaults, shouldStartNetworkMonitoring: false,
+                               shouldConnectOnStartup: false,
+                               saveClientIdentity: { _, _ in throw PairingTestFailure() })
+        XCTAssertTrue(app.addServer(name: "Mac", scheme: "wss", host: "gateway.example.net", token: "t",
+                                    cfAccessClientId: "", cfAccessClientSecret: "", workingDirectory: ""))
+        let id = try XCTUnwrap(app.servers.first?.id)
+
+        let message = app.updateServer(id, with: ValidatedServerConfiguration(
+            name: "Mac", scheme: "wss", host: "other.example.net", token: "t", cfAccessClientId: "",
+            cfAccessClientSecret: "", workingDirectory: "", serverType: .acp, agentInfo: nil, localOnly: false,
+            spkiPins: "", clientIdentity: identity, clientIdentityChanged: true))
+
+        XCTAssertEqual(message, AppViewModel.certificateNotSavedOnEditText)
+        XCTAssertEqual(app.servers.first?.host, "gateway.example.net", "the edit is not half applied")
+        XCTAssertEqual(storage.fetchServers().first?.host, "gateway.example.net")
+    }
+
     func testADifferentPortIsADifferentServer() {
         let servers = [existing(host: "gateway.example.net")]
         XCTAssertEqual(PairingTarget.matching(host: "gateway.example.net:8443", in: servers), .newServer)

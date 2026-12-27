@@ -561,10 +561,6 @@ private extension ContentView {
         }
     }
 
-    func sessionTitle(for sessionId: String) -> String {
-        model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
-    }
-
     @ViewBuilder
     var rootContent: some View {
         if model.selectedServerId == nil {
@@ -776,10 +772,11 @@ private extension ContentView {
         case .today:
             TodayView(service: service, onStartSession: { openStartedSession($0.sessionId) },
                       cache: cache, serverId: service.draftScope, queueURL: queue,
-                      onOpenSession: openStartedSession)
+                      onOpenSession: openStartedSession, onOpenTools: { openLinkedProductivityPage(.tools) })
         case .upcoming:
             UpcomingView(service: service, cache: cache, serverId: service.draftScope,
-                         onStartSession: { openStartedSession($0.sessionId) }, onOpenSession: openStartedSession)
+                         onStartSession: { openStartedSession($0.sessionId) }, onOpenSession: openStartedSession,
+                         onOpenTools: { openLinkedProductivityPage(.tools) })
                 .navigationTitle("Upcoming")
         default:
             TasksView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue)
@@ -814,7 +811,7 @@ private extension ContentView {
     func destinationView(_ destination: NavigationDestination) -> some View {
         switch destination {
         case .session(let sessionId):
-            let title = sessionTitle(for: sessionId)
+            let title = model.sessionDisplayTitle(for: sessionId)
             // Phase 1: Open session in .task to avoid side effects in view body,
             // then conditionally render SessionDetailView with the current session's view model.
             // Use .id() to force re-render when session state changes.
@@ -949,7 +946,6 @@ private extension ContentView {
             },
             onInsert: { validated in
                 model.updateServer(server.id, with: validated)
-                return nil
             },
             // D-105: Git credentials are offered only for the gateway this server is connected to.
             gitCredentialsClient: (model.selectedServerId == server.id && model.selectedServerViewModel?.isGatewayServer == true)
@@ -1269,7 +1265,7 @@ private struct SessionListPage: View {
         if let serverViewModel = model.selectedServerViewModel,
            serverViewModel.selectedSessionId == sessionId,
            let sessionViewModel = serverViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -1286,7 +1282,7 @@ private struct SessionListPage: View {
         if let codexViewModel = model.selectedCodexServerViewModel,
            codexViewModel.selectedSessionId == sessionId,
            let sessionViewModel = codexViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -2073,23 +2069,6 @@ private struct SessionRow: View {
     }
 }
 
-private struct SessionCardStyle: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(colorScheme == .dark ? Color(.secondarySystemBackground) : Color.white)
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.05), radius: 10, y: 6)
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color(.systemGray5).opacity(colorScheme == .dark ? 0.4 : 1), lineWidth: colorScheme == .dark ? 0.5 : 1)
-            )
-    }
-}
-
 private struct NewSessionSheet: View {
     @Binding var workingDirectory: String
     let usedWorkingDirectories: [String]
@@ -2375,7 +2354,7 @@ private struct FolderSessionsView: View {
         if let serverViewModel = model.selectedServerViewModel,
            serverViewModel.selectedSessionId == sessionId,
            let sessionViewModel = serverViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -2392,7 +2371,7 @@ private struct FolderSessionsView: View {
         if let codexViewModel = model.selectedCodexServerViewModel,
            codexViewModel.selectedSessionId == sessionId,
            let sessionViewModel = codexViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -2564,12 +2543,6 @@ private struct DrawerEntryModifier: ViewModifier {
                 }
             }
 #endif
-    }
-}
-
-extension View {
-    func sessionCardStyle() -> some View {
-        self.modifier(SessionCardStyle())
     }
 }
 

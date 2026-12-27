@@ -228,8 +228,10 @@ final class TodayModel: ObservableObject {
         return now.timeIntervalSince(checkedAt) > Double(2 * refreshSeconds)
     }
 
-    /// False when the gateway has no calendar or task server mapped yet.
-    var isConfigured: Bool { today?.configured ?? true }
+    /// False when no server is used for calendar. Tasks do not depend on it (simplify-build-plan 6).
+    var calendarInUse: Bool {
+        today?.calendarInUse ?? true
+    }
 
     /// Source errors reported by the gateway, shown per source.
     var sourceErrors: [ProdSourceError] {

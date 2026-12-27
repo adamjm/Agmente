@@ -22,4 +22,20 @@ protocol ToolsService: AnyObject {
     /// Whether new sessions get the server. It changes nothing else of the entry and needs no signature, so it works for
     /// every kind of server. Returns what the gateway now holds.
     func setDefault(serverId: String, enabled: Bool) async throws -> Bool
+    /// Which server the gateway reads for tasks and calendar (simplify-build-plan 6). Nil when this service has no
+    /// such answer, so the screens keep their older behaviour.
+    func agendaSources() async throws -> GatewayAgendaSources?
+    /// What the gateway would read from a server for one kind. It stores nothing; the owner approves a use separately.
+    func sourceProposal(serverId: String, kind: GatewaySourceKind) async throws -> GatewaySourceProposal
+    /// Stops using a server for one kind. It needs no signature: it only takes a server away.
+    func clearSource(serverId: String, kind: GatewaySourceKind) async throws
+}
+
+/// Services without the source calls answer them as unavailable, or as "no answer" for the read.
+extension ToolsService {
+    func agendaSources() async throws -> GatewayAgendaSources? { nil }
+    func sourceProposal(serverId: String, kind: GatewaySourceKind) async throws -> GatewaySourceProposal {
+        throw ProductivityError.unavailable
+    }
+    func clearSource(serverId: String, kind: GatewaySourceKind) async throws { throw ProductivityError.unavailable }
 }

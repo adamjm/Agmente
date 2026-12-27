@@ -122,6 +122,15 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         selectedServerViewModelAny?.sessionSummaries ?? []
     }
 
+    /// The title of a session of the selected server: the gateway's own for one it lists (it names a session from its
+    /// first prompt, D-127), else the app's saved one.
+    func sessionDisplayTitle(for sessionId: String) -> String {
+        if let title = gatewayHome.sessions.first(where: { $0.sessionId == sessionId })?.title, !title.isEmpty {
+            return title
+        }
+        return serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+    }
+
     /// The sessions this app already holds for a connection (D-113): its in-memory list if it has one, else the
     /// local Core Data cache. It opens no connection.
     func cachedSessionSummaries(forServerId serverId: UUID) -> [SessionSummary] {
@@ -945,6 +954,9 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     /// The text the add-server form shows when the certificate could not be stored (simplify 7a).
     static let certificateNotSavedText = "The client certificate could not be saved on this iPhone, so the server was not added. Import the certificate again."
 
+    /// The same, for an edit.
+    static let certificateNotSavedOnEditText = "The client certificate could not be saved on this iPhone, so nothing was changed. Import the certificate again."
+
     /// Adds a validated server. Returns the text to show when it was not saved, else nil.
     func addValidatedServer(_ config: ValidatedServerConfiguration) -> String? {
         let saved = addServer(
@@ -980,8 +992,25 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         (serverViewModels[serverId] as? ServerViewModel)?.forgetGatewayInfo()
     }
 
-    func updateServer(_ id: UUID, with config: ValidatedServerConfiguration) {
-        guard let index = servers.firstIndex(where: { $0.id == id }) else { return }
+    /// Saves an edit. Returns the text to show when nothing was saved, else nil.
+    @discardableResult
+    func updateServer(_ id: UUID, with config: ValidatedServerConfiguration) -> String? {
+        guard let index = servers.firstIndex(where: { $0.id == id }) else { return nil }
+        // The certificate first: when the Keychain refuses it, the edit is not half applied (simplify 7a).
+        if config.clientIdentityChanged {
+            if let identity = config.clientIdentity {
+                // Saving removes the old one first, so it is put back when the new one is refused.
+                let previous = ClientIdentityStore.shared.load(serverId: id)
+                do {
+                    try saveClientIdentity(identity, id)
+                } catch {
+                    if let previous { try? saveClientIdentity(previous, id) }
+                    return Self.certificateNotSavedOnEditText
+                }
+            } else {
+                try? ClientIdentityStore.shared.delete(serverId: id)
+            }
+        }
 
         let baseUpdated = ACPServerConfiguration(
             id: id,
@@ -996,16 +1025,8 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             serverType: config.serverType,
             localOnly: config.localOnly
         )
-        var updatedWithPins = baseUpdated
-        updatedWithPins.spkiPins = config.spkiPins
-        if config.clientIdentityChanged {
-            if let identity = config.clientIdentity {
-                try? saveClientIdentity(identity, id)
-            } else {
-                try? ClientIdentityStore.shared.delete(serverId: id)
-            }
-        }
-        let updated = updatedWithPins
+        var updated = baseUpdated
+        updated.spkiPins = config.spkiPins
 
         let connectionChanged = servers[index].scheme != updated.scheme ||
                                 servers[index].localOnly != updated.localOnly ||
@@ -1042,6 +1063,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
                 await connectInitializeAndFetchSessions()
             }
         }
+        return nil
     }
 
     /// Adds a server and saves it. Returns false, and adds nothing, when its client certificate could not be stored

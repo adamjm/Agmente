@@ -23,6 +23,8 @@ struct TodayView: View {
     private let serverId: String?
     private let onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)?
     private let onOpenSession: ((String) -> Void)?
+    /// Opens Tools, for the one line that asks for a calendar. Nil hides the button.
+    private let onOpenTools: (() -> Void)?
 
     /// `onStartSession` opens the session that Return started with the composer's text. Without it, Return keeps the draft.
     /// `onOpenSession` opens the session that "Plan it" starts in the Upcoming segment.
@@ -30,12 +32,14 @@ struct TodayView: View {
     init(service: any ProductivityService,
          onStartSession: ((ProductivityComposerModel.StartedSession) -> Void)? = nil,
          cache: ProductivityCache? = nil, serverId: String? = nil, queueURL: URL? = nil,
-         onOpenSession: ((String) -> Void)? = nil) {
+         onOpenSession: ((String) -> Void)? = nil,
+         onOpenTools: (() -> Void)? = nil) {
         self.service = service
         self.cache = cache
         self.serverId = serverId
         self.onStartSession = onStartSession
         self.onOpenSession = onOpenSession
+        self.onOpenTools = onOpenTools
         _model = StateObject(wrappedValue: TodayModel(service: service, cache: cache, serverId: serverId,
                                                       queue: PendingTaskQueues.shared(for: queueURL)))
     }
@@ -73,7 +77,7 @@ struct TodayView: View {
                 }
             case .upcoming:
                 UpcomingView(service: service, cache: cache, serverId: serverId, showsComposer: false,
-                             onOpenSession: onOpenSession)
+                             onOpenSession: onOpenSession, onOpenTools: onOpenTools)
             }
             // Outside the switch, so the draft survives a change of segment. Offline, nothing can be sent from here.
             if !model.isOffline {
@@ -207,9 +211,10 @@ struct TodayView: View {
                 }
             } else {
                 approvalsSection
-                if !model.isConfigured {
-                    Section { AgendaSetupView() }
-                } else if isWide {
+                if !model.calendarInUse {
+                    Section { AgendaSetupView(onOpenTools: onOpenTools).forkPageRow() }
+                }
+                if isWide {
                     wideTasksSection
                 } else {
                     daySection

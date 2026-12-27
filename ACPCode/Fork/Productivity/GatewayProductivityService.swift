@@ -145,6 +145,18 @@ final class GatewayProductivityService: ProductivityService {
         try await toolRules.setDefault(serverId: serverId, enabled: enabled)
     }
 
+    func agendaSources() async throws -> GatewayAgendaSources? {
+        try await toolRules.agendaSources()
+    }
+
+    func sourceProposal(serverId: String, kind: GatewaySourceKind) async throws -> GatewaySourceProposal {
+        try await toolRules.sourceProposal(serverId: serverId, kind: kind)
+    }
+
+    func clearSource(serverId: String, kind: GatewaySourceKind) async throws {
+        try await toolRules.clearSource(serverId: serverId, kind: kind)
+    }
+
     // MARK: Sessions
 
     func startSession(serverIds: [String], shell: Bool) async throws -> String {
@@ -294,18 +306,33 @@ final class GatewayProductivityService: ProductivityService {
 
     func completeTask(id: String) async throws {
         try requireCurrent()
-        // The id is "serverId/itemId"; a server id is 32 hex digits, so the first slash ends it.
-        guard let slash = id.firstIndex(of: "/") else {
-            throw ProductivityError.refused("This task can't be completed here.")
-        }
-        let serverId = String(id[..<slash])
-        let itemId = String(id[id.index(after: slash)...])
-        guard !serverId.isEmpty, !itemId.isEmpty else {
+        guard let parts = Self.taskIdParts(id) else {
             throw ProductivityError.refused("This task can't be completed here.")
         }
         _ = try await agendaWrite(verb: "Completing tasks") {
-            try await self.workspace.completeTask(serverId: serverId, itemId: itemId)
+            try await self.workspace.completeTask(serverId: parts.serverId, itemId: parts.itemId)
         }
+    }
+
+    /// Reopens a task of the gateway's own list (`act` `task_undo`). A server's task cannot be reopened from the phone.
+    func undoCompleteTask(id: String) async throws {
+        try requireCurrent()
+        guard AgendaSourceRules.isOwnTask(id), let parts = Self.taskIdParts(id) else {
+            throw ProductivityError.refused("This task can't be undone here.")
+        }
+        _ = try await agendaWrite(verb: "Undoing tasks") {
+            try await self.workspace.undoTask(serverId: parts.serverId, itemId: parts.itemId)
+        }
+    }
+
+    /// The server id and item id of a task id "serverId/itemId". A server id is 32 hex digits, so the first slash ends
+    /// it. Nil when either part is empty.
+    static func taskIdParts(_ id: String) -> (serverId: String, itemId: String)? {
+        guard let slash = id.firstIndex(of: "/") else { return nil }
+        let serverId = String(id[..<slash])
+        let itemId = String(id[id.index(after: slash)...])
+        guard !serverId.isEmpty, !itemId.isEmpty else { return nil }
+        return (serverId, itemId)
     }
 
     /// An agenda read. The gateway's own error text is never shown.
@@ -327,7 +354,7 @@ final class GatewayProductivityService: ProductivityService {
         } catch GatewayProductivityError.rpc(_, _, let reason) {
             switch reason {
             case "rule_off": throw ProductivityError.refused("\(verb) is turned off on your Mac.")
-            case "no_mapping": throw ProductivityError.refused("Tasks are not set up on your Mac.")
+            case "no_mapping": throw ProductivityError.refused("Tasks are not set up on this gateway yet.")
             case "server_offline": throw ProductivityError.serverUnreachable
             case "not_sent": throw ProductivityError.notSent
             case "in_progress": throw ProductivityError.inProgress

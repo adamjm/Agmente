@@ -39,7 +39,6 @@ enum SettingsServerForms {
             onValidate: validator(model),
             onInsert: { validated in
                 model.updateServer(server.id, with: validated)
-                return nil
             },
             gitCredentialsClient: offersGitCredentials ? { [weak model] in model?.selectedGatewayClient() } : nil,
             gitCredentialsScheme: server.scheme
