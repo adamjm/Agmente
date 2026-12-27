@@ -48,7 +48,6 @@ type pendingRequest struct {
 	modelID string            // set_model: the model asked for (unstable; verify: not in upstream ACP schema)
 	reload  *reload           // a load or resume the gateway let through after a restart (FR-20)
 	fence   *reload           // the gateway's session/list that ends that load's replay window
-	mcp     *jsonv.Value      // session/new, load, resume: the mcpServers list the phone sent (D-088)
 	mcpIDs  []string          // session/new: the gateway MCP servers the session takes, recorded on success (D-107)
 	mcpRec  bool              // session/new: record mcpIDs when the agent accepts the session (D-107)
 	autoApp *bool             // session/new: the session's auto-approve, recorded when the agent accepts it (D-124 amended); nil is inherit
@@ -97,14 +96,13 @@ type projectAgent struct {
 	live     map[string]*liveSession         // sessions open in the current process
 	reloads  map[string]*reload              // by session
 
-	path          string                  // the project folder, for the gateway's own session/load
-	canClose      bool                    // the agent offers session/close (FR-24)
-	lastActive    time.Time               // the last request, agent line or busy check of the project
-	sessionActive map[string]time.Time    // the same, per live session
-	mcp           map[string]*jsonv.Value // the mcpServers list the phone last sent, per session (D-088, F2)
-	reapDone      bool                    // leftovers under the project's name were dealt with since the last exit (D-106)
-	eventAt       map[string]time.Time    // when each session last had an event in this process (D-106)
-	turnEnds      map[string]turnEnd      // turns ended per session, for the turn-scope stop (D-106)
+	path          string               // the project folder, for the gateway's own session/load
+	canClose      bool                 // the agent offers session/close (FR-24)
+	lastActive    time.Time            // the last request, agent line or busy check of the project
+	sessionActive map[string]time.Time // the same, per live session
+	reapDone      bool                 // leftovers under the project's name were dealt with since the last exit (D-106)
+	eventAt       map[string]time.Time // when each session last had an event in this process (D-106)
+	turnEnds      map[string]turnEnd   // turns ended per session, for the turn-scope stop (D-106)
 
 	wsKey   string      // the proxy key of the workspace session/new just built, taken by forward (workspace_proxy.go)
 	wsDraft *draftState // the routine draft of that session/new, if it is one, taken the same way
@@ -117,7 +115,6 @@ func newProjectAgent(s *Server, id string) *projectAgent {
 		s: s, id: id, key: id, changed: make(chan struct{}),
 		pending: map[int64]*pendingRequest{}, sessions: map[string]map[*client]struct{}{}, users: map[*client]struct{}{},
 		live: map[string]*liveSession{}, reloads: map[string]*reload{}, sessionActive: map[string]time.Time{},
-		mcp: map[string]*jsonv.Value{},
 	}
 }
 
@@ -501,9 +498,6 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 				}
 				a.mu.Lock()
 				a.live[sid] = &liveSession{result: copyResult(result, "sessionId")}
-				if p.mcp != nil {
-					a.mcp[sid] = p.mcp
-				}
 				a.mu.Unlock()
 				a.recordSession(sid, p.c)
 				a.recordRunner(sid) // D-125: only when this agent is not the project's own
@@ -519,11 +513,6 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 			}
 		case "session/load", "session/resume":
 			if p.session != "" {
-				if p.mcp != nil {
-					a.mu.Lock()
-					a.mcp[p.session] = p.mcp
-					a.mu.Unlock()
-				}
 				a.recordSession(p.session, p.c)
 			}
 		case "session/set_mode":
@@ -537,9 +526,6 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 		case "session/delete", "session/close":
 			a.mu.Lock()
 			delete(a.live, p.sid)
-			if p.c != nil {
-				delete(a.mcp, p.sid) // the phone ended the session; the gateway's own closes keep the list (D-088)
-			}
 			a.mu.Unlock()
 			// The gateway's own closes (p.c == nil) revoked when they were sent: a later load may
 			// already hold a new token.
@@ -754,7 +740,7 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			params := jsonv.Obj()
 			params.Set("sessionId", jsonv.Str(sid))
 			params.Set("cwd", jsonv.Str(a.path))
-			params.Set("mcpServers", a.s.loadMCPLocked(a, sid, a.keptMCPLocked(sid))) // the phone's list (D-088, F2) and the session's stored set (D-107)
+			params.Set("mcpServers", a.s.loadMCPList(a, sid)) // the gateway's own servers for the session (D-107, D-178)
 			if a.s.workspaceClaude(context.Background(), a) {
 				harness.ApplyClaude(params) // the gateway's own load, the same options (FR-103)
 			}
@@ -779,20 +765,11 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 			}
 			return busyError(sid, running)
 		}
-		if rerr := a.s.codeReservedRefusal(c.who, a, method, sid, msg.Get("params")); rerr != nil {
-			a.mu.Unlock()
-			if !isRequest {
-				a.s.audit.Log("dropped", with(c.who, audit.Fields{Method: method, Project: a.id}))
-				return nil
-			}
-			return rerr
-		}
 		a.touchLocked(key)
 		a.users[c] = struct{}{}
 		if reopen != "" {
 			if ls := a.live[reopen]; ls != nil {
 				result := ls.result.Marshal()
-				a.mcp[reopen] = mcpKept(msg.Get("params")) // the list the phone last sent (D-088)
 				a.attachLocked(reopen, c)
 				a.mu.Unlock()
 				a.s.reopenLive(a, c, msg.Get("id"), reopen, method, result)
@@ -825,7 +802,6 @@ func (a *projectAgent) forward(c *client, msg *jsonv.Value, method string, isReq
 				harness.ApplyClaude(msg.Get("params")) // FR-103: the gateway's Claude Code options, never the phone's
 			}
 			if mcpMethods[method] {
-				p.mcp = mcpKept(msg.Get("params"))                                        // recorded for the session when the agent accepts it (D-088)
 				p.mcpIDs, p.mcpRec = a.s.mcpForRequest(a, method, key, msg.Get("params")) // the agent's list (D-107)
 				p.mcpKey, a.wsKey = a.wsKey, ""                                           // a workspace session/new's proxy key (workspace_proxy.go)
 				p.draft, a.wsDraft = a.wsDraft, nil

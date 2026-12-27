@@ -82,6 +82,8 @@ async function setup() {
   await rule('read_mail', 'runs', 'read');
   await rule('send_mail', 'asks', 'send');
   await rule('archive_mail', 'runs', 'change');
+  // A new tool asks (D-178); the owner sets label_mail Off, as the admin would.
+  await rule('label_mail', 'off', 'change');
   const { ws } = await connect(gw.url, auth());
 
   const save = async (agent, extra = {}) => {

@@ -11,25 +11,46 @@ func reviewed(class Class, rule Rule) Tool {
 	return Tool{ServerID: "srv", Name: "t", Class: class, Rule: rule, SchemaHash: "h1", ReviewedHash: "h1", Reversible: true}
 }
 
-func TestNewToolIsOff(t *testing.T) {
-	// A new tool has no reviewed hash yet, so whatever rule the row holds, it acts as off.
-	tool := Tool{ServerID: "srv", Name: "t", Class: ClassRead, Rule: RuleRuns, SchemaHash: "h1"}
-	if got := Effective(tool, ""); got != RuleOff {
-		t.Fatalf("new tool effective = %q, want off", got)
+// A tool nobody has reviewed asks, whatever rule the row holds (D-178). It is held in a live session,
+// queued in a run, and only recorded in a rehearsal. It is never run by itself.
+func TestNewToolAsks(t *testing.T) {
+	tool := Tool{ServerID: "srv", Name: "t", Class: ClassRead, Rule: RuleRuns, Reversible: true, SchemaHash: "h1"}
+	if got := Effective(tool, ""); got != RuleAsks {
+		t.Fatalf("new tool effective = %q, want asks", got)
 	}
-	if d := Decide(tool, ModeSession, ""); d != DecisionRefuse {
-		t.Fatalf("new tool decision = %q, want refuse", d)
+	if d := Decide(tool, ModeSession, ""); d != DecisionHoldForOwner {
+		t.Fatalf("new tool in a session = %q, want hold", d)
+	}
+	if d := Decide(tool, ModeRun, ""); d != DecisionQueueAsProposal {
+		t.Fatalf("new tool in a run = %q, want queue", d)
+	}
+	if d := Decide(tool, ModeRehearsal, ""); d != DecisionRecordOnly {
+		t.Fatalf("new read tool in a rehearsal = %q, want record", d)
 	}
 }
 
-func TestChangedToolIsOff(t *testing.T) {
+// A changed tool asks again, also when the owner had set it to runs (D-178).
+func TestChangedToolAsks(t *testing.T) {
 	tool := reviewed(ClassRead, RuleRuns)
 	tool.SchemaHash = "h2" // schema changed after review
-	if got := Effective(tool, ""); got != RuleOff {
-		t.Fatalf("changed tool effective = %q, want off", got)
+	if got := Effective(tool, ""); got != RuleAsks {
+		t.Fatalf("changed tool effective = %q, want asks", got)
 	}
 	if got := Effective(reviewed(ClassRead, RuleRuns), ""); got != RuleRuns {
 		t.Fatalf("unchanged reviewed tool effective = %q, want runs", got)
+	}
+}
+
+// A tool the owner set off stays off after its definition changes (D-178).
+func TestOwnerOffStaysOffAfterChange(t *testing.T) {
+	tool := reviewed(ClassRead, RuleOff)
+	tool.SchemaHash = "h2"
+	tool.OwnerOff = true
+	if got := Effective(tool, ""); got != RuleOff {
+		t.Fatalf("owner-off changed tool effective = %q, want off", got)
+	}
+	if d := Decide(tool, ModeSession, ""); d != DecisionRefuse {
+		t.Fatalf("owner-off tool in a session = %q, want refuse", d)
 	}
 }
 
@@ -89,33 +110,6 @@ func TestNarrowOnlyMakesStricter(t *testing.T) {
 func TestUnknownNarrowIsOff(t *testing.T) {
 	if got := Effective(reviewed(ClassRead, RuleRuns), "maybe"); got != RuleOff {
 		t.Fatalf("unknown narrow effective = %q, want off", got)
-	}
-}
-
-func TestValidateSetRefusesSendRuns(t *testing.T) {
-	err := ValidateSet(reviewed(ClassSend, RuleOff), RuleRuns)
-	if !errors.Is(err, ErrSendCannotRun) {
-		t.Fatalf("send set runs err = %v, want ErrSendCannotRun", err)
-	}
-	if err.Error() != "send_cannot_run" {
-		t.Fatalf("error text = %q, want send_cannot_run", err.Error())
-	}
-	for _, rule := range []Rule{RuleAsks, RuleOff} {
-		if err := ValidateSet(reviewed(ClassSend, RuleOff), rule); err != nil {
-			t.Errorf("send set %q err = %v, want nil", rule, err)
-		}
-	}
-	if err := ValidateSet(reviewed(ClassChange, RuleOff), RuleRuns); err != nil {
-		t.Errorf("change set runs err = %v, want nil", err)
-	}
-}
-
-func TestValidateSetRefusesUnknownValues(t *testing.T) {
-	if err := ValidateSet(reviewed(ClassRead, RuleOff), "yes"); !errors.Is(err, ErrUnknownRule) {
-		t.Errorf("unknown rule err = %v, want ErrUnknownRule", err)
-	}
-	if err := ValidateSet(Tool{Class: "x"}, RuleOff); !errors.Is(err, ErrUnknownClass) {
-		t.Errorf("unknown class err = %v, want ErrUnknownClass", err)
 	}
 }
 
@@ -227,7 +221,7 @@ func TestDecideNarrowApplies(t *testing.T) {
 }
 
 func TestSentinelErrorTextsAreCodes(t *testing.T) {
-	for _, err := range []error{ErrSendCannotRun, ErrWidensRules, ErrUnknownRule, ErrUnknownClass} {
+	for _, err := range []error{ErrWidensRules, ErrUnknownRule} {
 		if strings.ContainsAny(err.Error(), " \n") {
 			t.Errorf("error %q is not a code", err.Error())
 		}
@@ -259,33 +253,26 @@ func TestIrreversibleNeverRuns(t *testing.T) {
 		if got := Decide(tool, ModeRun, ""); got != DecisionQueueAsProposal {
 			t.Errorf("%s irreversible run decision = %q, want queue-as-proposal", class, got)
 		}
-		want := ErrIrreversibleRuns
-		if class == ClassSend {
-			want = ErrSendCannotRun
-		}
-		if err := ValidateSet(tool, RuleRuns); !errors.Is(err, want) {
-			t.Errorf("%s irreversible set runs err = %v, want %v", class, err, want)
-		}
 		if err := ValidateNarrow(tool, RuleRuns); !errors.Is(err, ErrWidensRules) {
 			t.Errorf("%s irreversible narrow runs err = %v, want ErrWidensRules", class, err)
 		}
-	}
-	// A new tool is irreversible until the owner says otherwise, and the owner can still set asks.
-	if err := ValidateSet(irreversible(ClassRead, RuleOff), RuleAsks); err != nil {
-		t.Errorf("irreversible set asks err = %v, want nil", err)
 	}
 	// Reversible read tools keep their runs.
 	if got := Effective(reviewed(ClassRead, RuleRuns), ""); got != RuleRuns {
 		t.Errorf("reversible read runs effective = %q, want runs", got)
 	}
-	if err := ValidateSet(reviewed(ClassRead, RuleOff), RuleRuns); err != nil {
-		t.Errorf("reversible read set runs err = %v, want nil", err)
-	}
 }
 
-func TestIrreversibleRefusalText(t *testing.T) {
-	err := ValidateSet(irreversible(ClassChange, RuleOff), RuleRuns)
-	if err == nil || err.Error() != "irreversible_runs" {
-		t.Fatalf("error text = %v, want irreversible_runs", err)
+// The note on a held or queued call: a tool nobody reviewed, or whose definition changed, is marked
+// new. An owner-off tool is not marked, because it is refused (D-178).
+func TestUnreviewedNote(t *testing.T) {
+	if !Unreviewed(Tool{SchemaHash: "h1", Rule: RuleAsks}) {
+		t.Fatal("a never reviewed tool is not marked unreviewed")
+	}
+	if Unreviewed(Tool{SchemaHash: "h1", OwnerOff: true}) {
+		t.Fatal("an owner-off tool is marked unreviewed")
+	}
+	if Unreviewed(Tool{SchemaHash: "h1", ReviewedHash: "h1", Rule: RuleAsks}) {
+		t.Fatal("a reviewed tool is marked unreviewed")
 	}
 }

@@ -216,13 +216,6 @@ func (s *Server) workspaceGate(ctx context.Context, who audit.Who, a *projectAge
 	if rerr := s.workspaceHarnessRefusal(ctx, a.id, a.runnerName()); rerr != nil {
 		return refuse(reasonHarnessNotProved, rerr)
 	}
-	// Phone MCP entries are refused until the gateway proxy is the only server (FR-53). An empty list
-	// is no entry, so it passes.
-	if list := params.Get("mcpServers"); !list.IsNull() && !(list.Kind == jsonv.Array && len(list.Arr) == 0) {
-		rerr := invalidParams("the productivity workspace takes no phone MCP servers")
-		rerr.Data = map[string]string{"reason": "phone_servers"}
-		return refuse("mcp", rerr)
-	}
 	// Auto-approve cannot be set in the workspace, at creation either (D-142).
 	if v := metaAutoApprove(params); !v.IsNull() {
 		return refuse("auto_approve", forbidden(method))

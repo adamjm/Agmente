@@ -32,7 +32,7 @@ func TestOpenUsesWALAndCreatesTheSchemaOnce(t *testing.T) {
 		t.Fatalf("journal_mode = %q, %v", mode, err)
 	}
 	var tables int
-	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table'`).Scan(&tables); err != nil || tables != 26 { // + harness_records (schema 23) // ask_sessions (schema 21); gateway_identity, device_keys, device_key_nonces (schema 18); run_notes (schema 17); act_claims (schema 16); items, item_sources (schema 15); tool_catalog etc.; proposals (schema 14). projects, sessions, events, reads, approvals, snapshots, push_tokens, session_usage, git_credentials (D-105), session_mcp (D-107), tool_catalog, tool_sources, routines, routine_versions, routine_runs (schema 13)
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table'`).Scan(&tables); err != nil || tables != 28 { // + tool_marks, proposal_tool (schema 25); + harness_records (schema 23) // ask_sessions (schema 21); gateway_identity, device_keys, device_key_nonces (schema 18); run_notes (schema 17); act_claims (schema 16); items, item_sources (schema 15); tool_catalog etc.; proposals (schema 14). projects, sessions, events, reads, approvals, snapshots, push_tokens, session_usage, git_credentials (D-105), session_mcp (D-107), tool_catalog, tool_sources, routines, routine_versions, routine_runs (schema 13)
 		t.Fatalf("tables = %d, %v", tables, err)
 	}
 	s.Close()

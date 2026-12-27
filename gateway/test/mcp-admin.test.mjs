@@ -193,13 +193,14 @@ test('an edit that keeps the address keeps the stored header; a moved address ne
     assert.equal(needs.error?.data?.reason, 'secrets_needed', JSON.stringify(needs));
     const list = await LIST(ws);
     assert.equal(list.result.servers[0].url, 'https://mcp.example.test/mcp', 'a refused move changed the URL');
-    // The stored header still reaches the agent: a new session gets it, from the list and the secrets file.
+    // The stored header is kept, but it never reaches the agent: a gateway server reaches the agent only
+    // through the proxy, which holds the header (K5, D-178). A new session carries no header value.
     assert.ok((await rpc(ws, '_acpcode/projects/create', { name: 'test', path: h.dirs.project })).result?.project);
     const sess = await rpc(ws, 'session/new', { cwd: h.dirs.project, mcpServers: [] });
     assert.ok(sess.result?.sessionId, JSON.stringify(sess));
     const sent = calls(h).filter((c) => c.method === 'session/new').at(-1);
-    const docs = (sent.params.mcpServers ?? []).find((m) => m.name === 'docs');
-    assert.deepEqual(docs?.headers, [{ name: 'X-Api-Key', value: SECRET }]);
+    assert.equal(JSON.stringify(sent).includes(SECRET), false, 'the stored header reached the agent');
+    assert.equal((sent.params.mcpServers ?? []).find((m) => m.name === 'docs'), undefined, 'the entry itself reached the agent');
     ws.close();
   } finally {
     await h.cleanup();
@@ -297,7 +298,7 @@ test('test: a sandbox none server is refused as host_only and is not started', a
   }
 });
 
-test('a signed put lists the server in the background: its tools appear on the rules list, Off', async () => {
+test('a signed put lists the server in the background: its tools appear on the rules list, as asks (D-178)', async () => {
   const h = await boot();
   const mcp = createServer((req, res) => {
     let body = '';
@@ -323,7 +324,7 @@ test('a signed put lists the server in the background: its tools appear on the r
       listing = hostCmd(h, ['tool-rule', 'list', id]).stdout;
     }
     assert.ok(listing.includes('"echo"'), `the tools did not appear: ${listing}`);
-    assert.match(listing.split('\n').find((l) => l.includes('"echo"')), /off/i, 'a new tool must be Off');
+    assert.match(listing.split('\n').find((l) => l.includes('"echo"')), /rule=asks/, 'a new tool asks until the owner reviews it');
     ws.close();
   } finally {
     mcp.close();

@@ -94,7 +94,7 @@ func (w *workspaceMCP) hold(ctx context.Context, c proxy.Call) bool {
 	id := s.nextPermID()
 	title := c.ServerName + ": " + c.Tool
 	if c.Unreviewed {
-		// A coding session's tool that nobody has reviewed: the owner is told so (D-168).
+		// A tool that nobody has reviewed as it is now: the owner is told so (D-178).
 		title = "Not reviewed: " + title
 	}
 	meta := jsonv.Obj()

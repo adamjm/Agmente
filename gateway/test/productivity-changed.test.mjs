@@ -93,7 +93,7 @@ test('a full-scope socket that read the rules is told once when a rule is saved,
     const got = await rpc(reader, '_acpcode/mcp/rules/get', { serverId: id });
     const hash = got.result.tools.find((t) => t.name === 'read_mail').schemaHash;
     const set = await rpc(reader, '_acpcode/mcp/rules/set', {
-      serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: hash, reversible: true }],
+      serverId: id, revision: 0, tools: [{ name: 'read_mail', choice: 'allow', because: 'reads', reviewedHash: hash }],
     });
     assert.equal(set.error, undefined, JSON.stringify(set));
 

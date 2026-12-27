@@ -333,6 +333,9 @@ func (s *Server) initializeResult() *jsonv.Value {
 	for _, e := range extensions {
 		exts.Arr = append(exts.Arr, jsonv.Str(e))
 	}
+	if s.proxyConfigured() { // D-178: the one-choice tool rules work with or without the productivity block
+		exts.Arr = append(exts.Arr, jsonv.Str("toolChoice"))
+	}
 	if s.cfg.Productivity != nil { // plan 5.2: the productivity methods exist only with the block
 		exts.Arr = append(exts.Arr, jsonv.Str("productivity"), jsonv.Str("builder")) // builder: D-165
 	}
@@ -733,12 +736,10 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 		return
 	}
 
-	if mcpMethods[method] {
-		// The phone's MCP list is checked before routing, so a refused list reaches no agent (D-084).
-		if rerr := s.checkMCPList(who, method, msg.Get("params")); rerr != nil {
-			reply(id, nil, rerr)
-			return
-		}
+	// The phone's MCP list and agent options are removed before routing, so no agent sees them (D-178).
+	if rerr := s.ignorePhoneMCP(who, method, msg.Get("params")); rerr != nil {
+		reply(id, nil, rerr)
+		return
 	}
 	var autoApprove *bool // session/new: the session's auto-approve, read before the key is removed
 	if method == "session/new" {

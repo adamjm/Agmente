@@ -1,11 +1,11 @@
 package server
 
-// The gateway's own MCP server list (D-107). The Mac admin keeps it (internal/mcpservers and the
-// `mcp-server` command). A phone lists it, and picks which of its servers a session enables by id.
-// The gateway resolves the ids on the host and sends the full entries to the agent, inside the
-// session request's mcpServers, next to the phone's own entries (D-084 as revised by D-107). The
-// set a session takes is stored per session and read at each load, so a restart keeps it, and a
-// change takes effect at the session's next load.
+// The gateway's own MCP server list (D-107). The owner keeps it (internal/mcpservers, the
+// `mcp-server` command and the signed socket methods). A phone lists it, and picks which of its
+// servers a session enables by id. An agent never gets an entry: its session request carries the
+// gateway's MCP proxy, or nothing when it cannot reach the proxy (D-178). The set a session takes is
+// stored per session and read at each load, so a restart keeps it, and a change takes effect at the
+// session's next load.
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"acpcode/gateway/internal/audit"
+	"acpcode/gateway/internal/config"
 	"acpcode/gateway/internal/jsonv"
 	"acpcode/gateway/internal/mcpservers"
 )
@@ -46,8 +47,37 @@ func (s *Server) serveMCPServers(ctx context.Context, who audit.Who, method stri
 	case "_acpcode/mcp/servers/setEnabled":
 		result, rerr := s.setSessionMCP(ctx, who, params)
 		return result, rerr, true
+	case "_acpcode/mcp/servers/setDefault":
+		result, rerr := s.setServerDefault(who, params)
+		return result, rerr, true
 	}
 	return nil, nil, false
+}
+
+// setServerDefault answers _acpcode/mcp/servers/setDefault {id, enabled} (D-178): whether new sessions
+// are given the server. It needs no signature, because a phone may already switch a listed server on
+// for one session, and the tool choices still decide what runs. It changes nothing else of the entry.
+func (s *Server) setServerDefault(who audit.Who, params *jsonv.Value) (any, *rpcError) {
+	if who.Scope != config.ScopeFull {
+		return nil, forbidden("_acpcode/mcp/servers/setDefault")
+	}
+	id, ok := params.Get("id").StringValue()
+	if !ok || !mcpservers.ValidID(id) {
+		return nil, invalidParams("id is required")
+	}
+	if v := params.Get("enabled"); v == nil || v.Kind != jsonv.Bool {
+		return nil, invalidParams("enabled must be true or false")
+	}
+	on := params.Get("enabled").B
+	e, found, err := s.library().SetDefault(id, on)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot change the MCP server list"}
+	}
+	if !found {
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown server", Data: map[string]string{"reason": "unknown_server"}}
+	}
+	s.audit.Log("mcp_default_set", with(who, audit.Fields{Reason: fmt.Sprintf("enabled=%t", on)}))
+	return map[string]any{"id": id, "defaultEnabled": e.DefaultEnabled}, nil
 }
 
 // library is the gateway's MCP server list. It is read from the files each time it is used.
@@ -239,17 +269,12 @@ func dropEnabledIDs(params *jsonv.Value) {
 	}
 }
 
-// agentEntry is one server ready for the agent: its name, for the duplicate check, and its JSON.
-type agentEntry struct {
-	name  string
-	value *jsonv.Value
-}
-
-// mcpForRequest rewrites the mcpServers of a session request, which is the list the agent receives,
-// and returns the ids the session takes (D-107). A session/new takes the ids in its _meta, or the
-// defaults when none are sent; the caller records them once the agent accepts the session. A load
-// or resume takes the set stored for the session (sid). The phone's own entries stay first. It must
-// be called with a.mu held, and before the request is written to the agent.
+// mcpForRequest sets the mcpServers of a session request: the list the agent receives (D-178). The
+// phone's list was removed before routing (ignorePhoneMCP), so this sets the gateway's own only. A
+// session/new takes the ids in its _meta, or the defaults; the caller records them once the agent
+// accepts the session. A load or resume takes the set stored for the session (sid). An agent that
+// cannot reach the proxy gets an empty list: no gateway server, and no entry with its secrets (K5).
+// It must be called with a.mu held, and before the request is written to the agent.
 func (s *Server) mcpForRequest(a *projectAgent, method, sid string, params *jsonv.Value) (ids []string, record bool) {
 	if params == nil || params.Kind != jsonv.Object {
 		return nil, false
@@ -264,38 +289,28 @@ func (s *Server) mcpForRequest(a *projectAgent, method, sid string, params *json
 		}
 		return s.workspaceMCPForRequest(a, method, sid, params) // the proxy is the only server (FR-53)
 	}
-	if s.codeProxyMissing(a) {
-		if method == "session/new" {
-			dropEnabledIDs(params)
-		}
-		s.audit.Log("mcp_refused", a.fields(audit.Fields{Method: method, Reason: "proxy_unavailable"}))
-		params.Set("mcpServers", s.mergeMCP(a, mcpKept(params), nil))
-		return nil, false
-	}
 	if method != "session/new" {
-		params.Set("mcpServers", s.loadMCPLocked(a, sid, mcpKept(params)))
+		params.Set("mcpServers", s.loadMCPList(a, sid))
 		return nil, false
 	}
-	if s.codeProxyOn(a) && len(s.codeServers(s.codeSessionIDs(a, params))) > 0 {
+	if s.codeProxyMissing(a) {
+		dropEnabledIDs(params)
+		s.audit.Log("mcp_refused", a.fields(audit.Fields{Method: method, Reason: "proxy_unavailable"}))
+		params.Set("mcpServers", emptyList())
+		return nil, false
+	}
+	if s.codeProxyOn(a) {
 		return s.codeSessionNew(a, params) // the proxy, not the entries (D-168)
 	}
-	given, ok := enabledIDsValue(params)
-	var want []string
-	if ok {
-		want, _ = mcpIDsValue(given)
-	} else {
-		want = s.defaultMCPIDs(a)
-	}
 	dropEnabledIDs(params)
-	entries, kept := s.agentMCPEntries(a, want)
-	params.Set("mcpServers", s.mergeMCP(a, mcpKept(params), entries))
-	return kept, true
+	params.Set("mcpServers", emptyList()) // no proxy on this runner: no gateway server (K5)
+	return nil, false
 }
 
-// loadMCPLocked is the list a session's load carries: the phone's own entries, then the enabled
-// gateway servers stored for the session. It must be called with a.mu held.
-func (s *Server) loadMCPLocked(a *projectAgent, sid string, own *jsonv.Value) *jsonv.Value {
-	// Also the gateway's own load after an idle stop: the workspace gets no server there either.
+// loadMCPList is the mcpServers a session's load or resume carries, and the gateway's own load after
+// an idle stop, a restart or a close: the gateway's servers for the session, through the proxy, or none
+// (D-178). It must be called with a.mu held.
+func (s *Server) loadMCPList(a *projectAgent, sid string) *jsonv.Value {
 	if ws, err := s.projectIsWorkspace(context.Background(), a.id); err != nil || ws {
 		if err != nil {
 			return emptyList()
@@ -304,18 +319,12 @@ func (s *Server) loadMCPLocked(a *projectAgent, sid string, own *jsonv.Value) *j
 	}
 	if s.codeProxyMissing(a) {
 		s.audit.Log("mcp_refused", a.fields(audit.Fields{Method: "session/load", Reason: "proxy_unavailable"}))
-		return s.mergeMCP(a, own, nil)
+		return emptyList()
 	}
 	if s.codeProxyOn(a) {
-		return s.codeLoadList(a, sid, own) // the proxy, not the entries (D-168)
+		return s.codeLoadList(a, sid)
 	}
-	ids, err := s.store.SessionMCP(context.Background(), sid)
-	if err != nil {
-		s.audit.Log("store_error", a.fields(audit.Fields{Reason: "session_mcp"}))
-		ids = nil
-	}
-	entries, _ := s.agentMCPEntries(a, ids)
-	return s.mergeMCP(a, own, entries)
+	return emptyList()
 }
 
 // defaultMCPIDs is the set a new session takes when the phone sends none.
@@ -326,72 +335,6 @@ func (s *Server) defaultMCPIDs(a *projectAgent) []string {
 		return nil
 	}
 	return ids
-}
-
-// agentMCPEntries resolves ids to the entries the agent receives. An id the list no longer holds is
-// dropped and audited with the id only; it never fails the session (D-107). It returns the ids that
-// were sent.
-func (s *Server) agentMCPEntries(a *projectAgent, ids []string) ([]agentEntry, []string) {
-	found, missing, err := s.library().Resolve(ids)
-	if err != nil {
-		s.audit.Log("store_error", a.fields(audit.Fields{Reason: "mcp_list"}))
-		return nil, nil
-	}
-	for _, id := range missing {
-		s.audit.Log("mcp_missing", a.fields(audit.Fields{Reason: "id=" + id}))
-	}
-	out := make([]agentEntry, 0, len(found))
-	kept := make([]string, 0, len(found))
-	for _, f := range found {
-		out = append(out, agentEntry{name: f.Entry.Name, value: agentServerJSON(f)})
-		kept = append(kept, f.Entry.ID)
-	}
-	return out, kept
-}
-
-// mergeMCP appends the gateway's entries to the phone's. A gateway entry whose name the phone
-// already uses is dropped and audited, so the agent never gets two servers with one name.
-func (s *Server) mergeMCP(a *projectAgent, own *jsonv.Value, entries []agentEntry) *jsonv.Value {
-	out := &jsonv.Value{Kind: jsonv.Array}
-	names := map[string]bool{}
-	if own != nil {
-		for _, e := range own.Arr {
-			if n, ok := e.Get("name").StringValue(); ok {
-				names[n] = true
-			}
-			out.Arr = append(out.Arr, e)
-		}
-	}
-	for _, en := range entries {
-		if names[en.name] {
-			s.audit.Log("mcp_missing", a.fields(audit.Fields{Reason: "name_in_use"}))
-			continue
-		}
-		names[en.name] = true
-		out.Arr = append(out.Arr, en.value)
-	}
-	return out
-}
-
-// agentServerJSON is one gateway server as an ACP mcpServers entry (stdio or http). The secret
-// values are copied in here, and nowhere else.
-func agentServerJSON(f mcpservers.Full) *jsonv.Value {
-	o := jsonv.Obj()
-	o.Set("name", jsonv.Str(f.Entry.Name))
-	if f.Entry.Transport == "http" {
-		o.Set("type", jsonv.Str("http"))
-		o.Set("url", jsonv.Str(f.Entry.URL))
-		o.Set("headers", pairsJSON(f.Secrets.Headers))
-		return o
-	}
-	o.Set("command", jsonv.Str(f.Entry.Command))
-	args := make([]*jsonv.Value, 0, len(f.Secrets.Args))
-	for _, a := range f.Secrets.Args {
-		args = append(args, jsonv.Str(a))
-	}
-	o.Set("args", &jsonv.Value{Kind: jsonv.Array, Arr: args})
-	o.Set("env", pairsJSON(f.Secrets.Env))
-	return o
 }
 
 // pairsJSON is an array of {name, value} objects, as ACP sends headers and environment variables.

@@ -35,14 +35,17 @@ const refused = (res, code, reason) => {
   if (reason) assert.equal(res.error.data?.reason, reason, JSON.stringify(res));
 };
 
-test('other runners, phone MCP entries and auto-approve are refused; no request reaches an agent', async () => {
+test('other runners and auto-approve are refused; a phone MCP list is ignored and counted; no request reaches an agent', async () => {
   const h = await boot();
   try {
     refused(await h.newSession({ _meta: { 'acpcode/runner': 'bob' } }), -32602);
-    refused(await h.newSession({ mcpServers: [{ name: 'x', command: '/bin/x', args: [], env: [] }] }), -32602, 'phone_servers');
+    assert.equal(h.gw.spawned(), 0, 'no agent started');
+    // A phone list is removed before routing and counted, not refused (D-178): the session starts with the proxy only.
+    const phone = await h.newSession({ mcpServers: [{ name: 'x', command: '/bin/x', args: [], env: [] }] });
+    assert.ok(phone.result?.sessionId, JSON.stringify(phone));
+    assert.equal(h.gw.audit.find((l) => l.event === 'mcp_phone_ignored')?.reason, 'count=1');
     refused(await h.newSession({ _meta: { 'acpcode/autoApprove': true } }), -32003);
     refused(await rpc(h.ws, '_acpcode/projects/setAutoApprove', { projectId: h.workspace.id, enabled: true }), -32001, 'productivity');
-    assert.equal(h.gw.spawned(), 0, 'no agent started');
 
     const made = await h.newSession();
     const sid = made.result?.sessionId;
@@ -51,9 +54,10 @@ test('other runners, phone MCP entries and auto-approve are refused; no request 
     refused(await rpc(h.ws, '_acpcode/mcp/servers/setEnabled', { sessionId: sid, ids: [] }), -32001, 'productivity');
     // The workspace agent gets exactly one MCP server: the gateway proxy (FR-53, D-139). It has no list.
     const sent = h.calls().filter((c) => c.method === 'session/new').map((c) => c.params.mcpServers);
-    assert.equal(sent.length, 1);
-    assert.deepEqual(sent[0].map((s) => [s.name, s.type]), [['gw', 'http']]);
-    assert.match(sent[0][0].url, /^http:\/\/localhost:\d+\/mcp$/, "the agent must be given localhost (D-122)");
+    // Two sessions were made (the one with a phone list, and this one); no refused request reached the agent.
+    assert.equal(sent.length, 2);
+    for (const list of sent) assert.deepEqual(list.map((s) => [s.name, s.type]), [['gw', 'http']]);
+    assert.match(sent.at(-1)[0].url, /^http:\/\/localhost:\d+\/mcp$/, "the agent must be given localhost (D-122)");
   } finally {
     await h.stop();
   }
