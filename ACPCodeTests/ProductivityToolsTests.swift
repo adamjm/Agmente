@@ -4,18 +4,21 @@ import ACPClient
 @testable import ACPCode
 
 /// The sample service, with the calls the screens make recorded, and switches to make a save fail or the gateway offline.
+/// Shared by the Tools, routine and builder tests.
 @MainActor
 final class ToolsTestService: ProductivityService {
     let base: SampleProductivityService
     var offline = false
     var saveError: ProductivityError?
-    /// Makes every Notes tool Runs in what `servers()` returns, to check that unreviewed tools still show Off.
+    /// Makes every Notes tool Allow in what `toolsServers()` returns, to check that unreviewed tools still show Ask.
     var forceRunsOnNotes = false
-    /// When set, every tool reports the reversible flag, and the ones named here are reversible.
-    var reportingReversible: Set<String>?
     private(set) var savedCalls: [(serverId: String, tools: [ProdTool])] = []
+    /// Changes what the gateway would answer, as another device or a changed server definition would.
+    var change: ((ProdServer) -> ProdServer)?
+    var defaultError: ProductivityError?
+    private(set) var defaultCalls: [(serverId: String, enabled: Bool)] = []
     private(set) var startCalls: [(serverIds: [String], shell: Bool)] = []
-    /// Runs while `servers()` is on its way, as a person's tap would.
+    /// Runs while `toolsServers()` is on its way, as a person's tap would.
     var beforeServersReturn: (() -> Void)?
     var routineSwitchError: ProductivityError?
 
@@ -36,15 +39,15 @@ final class ToolsTestService: ProductivityService {
     func addTask(title: String, clientId: UUID) async throws -> ProdTask { try await base.addTask(title: title, clientId: clientId) }
     func completeTask(id: String) async throws { try await base.completeTask(id: id) }
 
-    func servers() async throws -> [ProdServer] {
+    func toolsServers() async throws -> [ToolsServer] {
         if offline { throw ProductivityError.offline }
         beforeServersReturn?()
-        var list = try await base.servers()
+        var list = try await base.toolsServers()
         if forceRunsOnNotes {
-            list = list.map { server in
-                guard server.id == "notes" else { return server }
-                var copy = server
-                copy.tools = server.tools.map { tool in
+            list = list.map { row in
+                guard row.id == "notes" else { return row }
+                var copy = row
+                copy.server.tools = row.server.tools.map { tool in
                     var runs = tool
                     runs.rule = .runs
                     return runs
@@ -52,17 +55,8 @@ final class ToolsTestService: ProductivityService {
                 return copy
             }
         }
-        if let reporting = reportingReversible {
-            list = list.map { server in
-                var copy = server
-                copy.tools = server.tools.map { tool in
-                    var marked = tool
-                    marked.reportsReversible = true
-                    marked.reversible = reporting.contains(tool.name)
-                    return marked
-                }
-                return copy
-            }
+        if let change {
+            list = list.map { ToolsServer(server: change($0.server), entry: $0.entry) }
         }
         return list
     }
@@ -71,6 +65,12 @@ final class ToolsTestService: ProductivityService {
         savedCalls.append((serverId: serverId, tools: tools))
         if let saveError { throw saveError }
         try await base.saveRules(serverId: serverId, tools: tools)
+    }
+
+    func setDefault(serverId: String, enabled: Bool) async throws -> Bool {
+        defaultCalls.append((serverId: serverId, enabled: enabled))
+        if let defaultError { throw defaultError }
+        return try await base.setDefault(serverId: serverId, enabled: enabled)
     }
 
     func startSession(serverIds: [String], shell: Bool) async throws -> String {
@@ -95,142 +95,9 @@ final class ToolsTestService: ProductivityService {
     }
 }
 
-/// Tests for the Tools, Tool rules and New sandboxed session models (plan 6.6 to 6.8).
+/// New sandboxed session (plan 6.8): which servers start on, and the shell switch.
 @MainActor
-struct ProductivityToolsTests {
-
-    // MARK: - Tools (6.6)
-
-    @Test func summaryCountsRunsAsksAndOff() async {
-        let model = ToolsModel(service: ToolsTestService())
-        await model.load()
-        let mail = model.servers.first { $0.id == "mail" }!
-        #expect(model.summary(for: mail) == "3 run by themselves, 2 ask, 3 off")
-        let calendar = model.servers.first { $0.id == "calendar" }!
-        #expect(model.summary(for: calendar) == "1 runs by itself, 2 ask")
-    }
-
-    @Test func needsAttentionHoldsOfflineAndReviewServers() async {
-        let model = ToolsModel(service: ToolsTestService())
-        await model.load()
-        #expect(model.ready.map(\.id) == ["mail", "calendar"])
-        #expect(model.needsAttention.map(\.id) == ["tasks", "notes"])
-    }
-
-    @Test func reviewAndOfflineRowsSayWhy() async {
-        let model = ToolsModel(service: ToolsTestService())
-        await model.load()
-        let notes = model.servers.first { $0.id == "notes" }!
-        let tasks = model.servers.first { $0.id == "tasks" }!
-        #expect(model.attentionText(for: notes) == "2 new or changed tools are off")
-        #expect(model.badge(for: notes)?.text == "Review")
-        #expect(model.attentionText(for: tasks)?.hasPrefix("Can't be reached since") == true)
-        #expect(model.badge(for: tasks)?.text == "Offline")
-    }
-
-    @Test func usedByNamesEachRoutineOnce() async {
-        let model = ToolsModel(service: ToolsTestService())
-        await model.load()
-        #expect(model.routineTitle == "3 routines")
-        #expect(model.routineDetail == "Morning review and 2 more")
-    }
-
-    @Test func gatewayOfflineKeepsTheLastListAndSaysSo() async {
-        let service = ToolsTestService()
-        let model = ToolsModel(service: service)
-        await model.load()
-        service.offline = true
-        await model.load()
-        #expect(model.isOffline)
-        #expect(model.servers.count == 4)
-        #expect(model.errorMessage == ProductivityError.offline.message)
-    }
-
-    // MARK: - Tool rules (6.7)
-
-    @Test func sendToolCannotBeRuns() async {
-        let model = ToolRulesModel(service: ToolsTestService(), serverId: "mail", gate: OpenProductivityGate())
-        await model.load()
-        #expect(model.allowedRules("send_message") == [.asks, .off])
-        #expect(model.disabledReason("send_message", .runs) == "Always asks")
-        #expect(model.setRule(.runs, for: "send_message") == false)
-        #expect(model.rule("send_message") == .asks)
-    }
-
-    @Test func deleteToolCannotBeRunsEvenWhenMovedToReads() async {
-        let model = ToolRulesModel(service: ToolsTestService(), serverId: "mail", gate: OpenProductivityGate())
-        await model.load()
-        #expect(model.setRule(.runs, for: "delete_message") == false)
-        #expect(model.moveTool("delete_message") == false)
-        #expect(model.toolClass("delete_message") == .send)
-        #expect(model.rule("delete_message") == .off)
-    }
-
-    @Test func changeToolCanBeRunsAndMovedToReads() async {
-        let model = ToolRulesModel(service: ToolsTestService(), serverId: "mail", gate: OpenProductivityGate())
-        await model.load()
-        #expect(model.setRule(.runs, for: "create_draft"))
-        #expect(model.moveTool("create_draft"))
-        #expect(model.readRows.map(\.name).contains("create_draft"))
-        #expect(model.rule("create_draft") == .runs)
-    }
-
-    @Test func newToolsAreOffUntilSavedEvenIfTheGatewaySentRuns() async {
-        let service = ToolsTestService()
-        service.forceRunsOnNotes = true
-        let model = ToolRulesModel(service: service, serverId: "notes", gate: OpenProductivityGate())
-        await model.load()
-        #expect(model.reviewRows.map(\.name) == ["search_notes", "create_note"])
-        #expect(model.reviewRows.allSatisfy { $0.review == "New" })
-        #expect(model.rule("search_notes") == .off)
-        #expect(model.hasUnsavedChanges == false)
-    }
-
-    @Test func noSaveHappensWithoutTheGate() async {
-        let service = ToolsTestService()
-        let model = ToolRulesModel(service: service, serverId: "mail", gate: OpenProductivityGate(result: false))
-        await model.load()
-        model.setRule(.asks, for: "move_message")
-        let saved = await model.save()
-        #expect(saved == false)
-        #expect(service.savedCalls.isEmpty)
-        #expect(model.hasUnsavedChanges)
-    }
-
-    @Test func saveWithTheGateSendsTheRulesAndReloads() async {
-        let service = ToolsTestService()
-        let model = ToolRulesModel(service: service, serverId: "mail", gate: OpenProductivityGate(result: true))
-        await model.load()
-        model.setRule(.asks, for: "move_message")
-        let saved = await model.save()
-        #expect(saved)
-        #expect(service.savedCalls.count == 1)
-        #expect(service.savedCalls.first?.tools.first { $0.name == "move_message" }?.rule == .asks)
-        #expect(model.hasUnsavedChanges == false)
-        #expect(model.rule("move_message") == .asks)
-    }
-
-    @Test func staleRevisionAsksForAReload() async {
-        let service = ToolsTestService()
-        service.saveError = .staleVersion
-        let model = ToolRulesModel(service: service, serverId: "mail", gate: OpenProductivityGate(result: true))
-        await model.load()
-        model.setRule(.asks, for: "move_message")
-        let saved = await model.save()
-        #expect(saved == false)
-        #expect(model.errorMessage == "Changed elsewhere. Reload.")
-        #expect(model.hasUnsavedChanges)
-    }
-
-    @Test func movingASendingToolIsRefused() async {
-        let model = ToolRulesModel(service: ToolsTestService(), serverId: "mail", gate: OpenProductivityGate())
-        await model.load()
-        #expect(model.moveTool("send_message") == false)
-        #expect(model.toolClass("send_message") == .send)
-    }
-
-    // MARK: - New sandboxed session (6.8)
-
+struct NewAssistantSessionTests {
     @Test func sessionStartsWithReachableServersThatAreReviewed() async {
         let model = NewAssistantSessionModel(service: ToolsTestService())
         await model.load()
@@ -307,26 +174,6 @@ struct ProductivityToolsTests {
         #expect(service.startCalls.isEmpty)
     }
 
-    // MARK: - Review fixes
-
-    @Test func newToolsCanBeSavedAsOffWithoutAnotherChange() async {
-        let service = ToolsTestService()
-        let model = ToolRulesModel(service: service, serverId: "notes", gate: OpenProductivityGate())
-        await model.load()
-        #expect(model.canSave)
-        #expect(await model.save())
-        #expect(service.savedCalls.first?.tools.allSatisfy { $0.rule == .off } == true)
-        #expect(model.reviewRows.isEmpty)
-        #expect(model.canSave == false)
-    }
-
-    @Test func searchNeverHidesToolsWaitingForReview() async {
-        let model = ToolRulesModel(service: ToolsTestService(), serverId: "notes", gate: OpenProductivityGate())
-        await model.load()
-        model.searchText = "no such tool"
-        #expect(model.reviewRows.count == 2)
-    }
-
     @Test func reloadKeepsTheSwitchesThePersonSet() async {
         let model = NewAssistantSessionModel(service: ToolsTestService())
         await model.load()
@@ -344,5 +191,13 @@ struct ProductivityToolsTests {
         await model.start(onStart: { _ in })
         await model.start(onStart: { _ in })
         #expect(service.startCalls.count == 1)
+    }
+
+    @Test func theSubtitleUsesTheWordsOfTheToolsScreen() async {
+        let model = NewAssistantSessionModel(service: ToolsTestService())
+        await model.load()
+        let mail = model.servers.first { $0.id == "mail" }
+        #expect(mail.map(model.subtitle) == "3 allowed, 2 ask")
+        #expect(!NewAssistantSessionModel.sandboxNote.contains("rule"))
     }
 }

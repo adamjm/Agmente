@@ -100,6 +100,13 @@ struct ProjectDetailView: View {
                             .accessibilityIdentifier("projectDetailRunner")
                         ProjectIsolationNote(runners: runners)
                     }
+                    if project.ownMcp {
+                        // The owner should know these servers come from the project folder, not from the gateway's Tools.
+                        Text(ProjectDetailCopy.ownMcp)
+                            .font(.footnote)
+                            .foregroundStyle(ForkColor.textSecondary)
+                            .accessibilityIdentifier("projectDetailOwnMcp")
+                    }
                     SidebarProjectHeader(
                         section: GatewayProjectSection(project: project, sessions: sessions),
                         home: home,
@@ -218,4 +225,10 @@ private struct OptionalGitSheet: ViewModifier {
             content
         }
     }
+}
+
+/// The words of the project screen that are not from the gateway.
+enum ProjectDetailCopy {
+    /// Shown when the project has its own MCP servers in its folder (`ownMcp`). The gateway's Tools do not reach them.
+    static let ownMcp = "This project has its own MCP servers. Bob starts them itself."
 }

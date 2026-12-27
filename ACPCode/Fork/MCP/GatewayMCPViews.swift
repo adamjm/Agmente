@@ -8,8 +8,6 @@ enum GatewayMCPCopy {
         "Applies to this session only. Changing it later needs a new session. "
             + NewSessionCopy.mcpReviewLine(runnerHasProxy: runnerHasProxy)
     }
-    /// What a coding session does with a server's tools, in words (goals build plan, Phase 24).
-    static let askFirst = "A new tool starts as not reviewed. Open its server to set what it may do."
     static let footerFailed = "MCP servers could not be loaded. The session will start without them."
     static let footerSession = "The change applies from your next message in this session."
     static let turnOpen = "Wait for the current answer to finish, then try again."

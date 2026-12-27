@@ -23,24 +23,18 @@ final class GatewayProductivityService: ProductivityService {
         let runner: String
     }
 
-    /// The rules of one server as the owner last read them, by tool name.
-    private struct ShownRules {
-        var revision: Int
-        var tools: [String: GatewayRuleTool]
-    }
-
     /// List rows never carry arguments (only `get` does), so the inbox does not repeat this text for them.
     static let argumentsMissingText = "Its arguments are no longer kept, so this cannot be approved here."
     static let rehearsalText = "A rehearsal cannot be approved. Nothing runs from it."
-    static let sendCannotRunText = "A tool that sends can only ask, never run."
-    /// `productivity/act` refused a task write for a tool that is not marked as undoable.
-    static let irreversibleActText = "Mark this tool as reversible on your Mac or in Tools to use it."
+    /// `productivity/act` refused a task write for a tool that is not allowed as one that can be undone.
+    static let irreversibleActText = "Set the tool to Allow in Tools to use it."
 
     let workspace: GatewayWorkspace
+    /// The tools of the gateway's MCP servers (simplify 4.2). Settings and Productivity read the same rules.
+    let toolRules: GatewayToolsService
     /// False once the app is on another connection than the one these screens were made for.
     private let isCurrent: () -> Bool
     private let startSessionCall: (StartRequest) async throws -> String
-    private var shownRules: [String: ShownRules] = [:]
     /// How long a run is polled between reads. Tests shorten it.
     var runPollNanoseconds: UInt64 = 2_000_000_000
     /// The saved server this service was made for.
@@ -49,6 +43,7 @@ final class GatewayProductivityService: ProductivityService {
     init(
         workspace: GatewayWorkspace,
         scope: String = "",
+        mcpServers: @escaping () async throws -> [GatewayMCPServer] = { [] },
         isCurrent: @escaping () -> Bool,
         startSession: @escaping (StartRequest) async throws -> String
     ) {
@@ -56,6 +51,7 @@ final class GatewayProductivityService: ProductivityService {
         self.draftScope = scope
         self.isCurrent = isCurrent
         self.startSessionCall = startSession
+        self.toolRules = GatewayToolsService(workspace: workspace, mcpServers: mcpServers, isCurrent: isCurrent)
     }
 
     // MARK: Proposals
@@ -137,82 +133,16 @@ final class GatewayProductivityService: ProductivityService {
 
     // MARK: Tool rules
 
-    func servers() async throws -> [ProdServer] {
-        let listed = try await gateway { try await self.workspace.rulesServers() }
-        var out: [ProdServer] = []
-        for server in listed {
-            let ruleSet = try await gateway { try await self.workspace.rules(serverId: server.id) }
-            shownRules[server.id] = ShownRules(
-                revision: ruleSet.revision,
-                tools: Dictionary(ruleSet.tools.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-            )
-            let offline = server.state == .offline
-            out.append(ProdServer(
-                id: server.id,
-                name: server.name.isEmpty ? server.id : server.name,
-                isReachable: !offline,
-                unreachableSince: offline ? server.since.flatMap(Self.date) : nil,
-                tools: ruleSet.tools.map { Self.prodTool($0, revision: ruleSet.revision) },
-                usedByRoutines: server.usedBy.map { $0.name.isEmpty ? $0.routineId : $0.name },
-                signInHelp: server.signInHelp
-            ))
-        }
-        return out
+    func toolsServers() async throws -> [ToolsServer] {
+        try await toolRules.toolsServers()
     }
 
     func saveRules(serverId: String, tools: [ProdTool]) async throws {
-        try requireCurrent()
-        guard let shown = shownRules[serverId] else { throw ProductivityError.staleVersion }
-        var changes: [GatewayRuleChange] = []
-        for tool in tools {
-            // Another screen may have read the rules again since this one did. Only what is on screen is saved.
-            guard let read = shown.tools[tool.name], tool.revision == shown.revision, tool.schemaHash == read.schemaHash
-            else { throw ProductivityError.staleVersion }
-            if tool.toolClass == .send && tool.rule == .runs {
-                throw ProductivityError.refused(Self.sendCannotRunText)
-            }
-            // A gateway that reports the flag does not run a tool that is not marked as undoable.
-            if read.reportsReversible, tool.rule == .runs, !tool.reversible {
-                throw ProductivityError.refused(GatewayProductivityError.irreversibleRuns.message)
-            }
-            let rule = Self.gatewayRule(tool.rule)
-            let toolClass = GatewayToolClass(rawValue: tool.toolClass.rawValue) ?? .send
-            let ruleChanged = rule != read.rule
-            let classChanged = toolClass != read.toolClass
-            // A new or changed tool is marked reviewed even when it stays Off.
-            let review = read.isNew || read.isChanged
-            // Marking a tool undoable needs the same review as a rule (the gateway wants the hash).
-            let reportsFlag = read.reportsReversible
-            let undoableChanged = reportsFlag && tool.reversible != read.reversible
-            guard ruleChanged || classChanged || review || undoableChanged else { continue }
-            // The mark is sent only when the person changed it, so what this screen read earlier never turns one on.
-            // A class change clears it at the gateway, so it is stated then too.
-            let flag: Bool? = reportsFlag && (undoableChanged || classChanged) ? tool.reversible : nil
-            changes.append(GatewayRuleChange(
-                name: tool.name,
-                rule: rule,
-                toolClass: classChanged ? toolClass : nil,
-                reviewedHash: rule == .off && !review && flag != true ? nil : read.schemaHash,
-                reversible: flag
-            ))
-        }
-        guard !changes.isEmpty else { return }
+        try await toolRules.saveRules(serverId: serverId, tools: tools)
+    }
 
-        let revision = try await gateway {
-            try await self.workspace.setRules(serverId: serverId, revision: shown.revision, tools: changes)
-        }
-        var updated = shown
-        updated.revision = revision
-        for change in changes {
-            guard let old = updated.tools[change.name] else { continue }
-            updated.tools[change.name] = GatewayRuleTool(
-                name: old.name, title: old.title, description: old.description, inputSchema: old.inputSchema,
-                schemaHash: old.schemaHash, toolClass: change.toolClass ?? old.toolClass, rule: change.rule,
-                isReviewed: true, isChanged: false, isNew: false,
-                reversible: change.reversible ?? old.reversible, reportsReversible: old.reportsReversible
-            )
-        }
-        shownRules[serverId] = updated
+    func setDefault(serverId: String, enabled: Bool) async throws -> Bool {
+        try await toolRules.setDefault(serverId: serverId, enabled: enabled)
     }
 
     // MARK: Sessions
@@ -499,40 +429,6 @@ final class GatewayProductivityService: ProductivityService {
             out[argument.key] = .string(argument.value)
         }
         return out
-    }
-
-    static func gatewayRule(_ rule: ProdRule) -> GatewayToolRule {
-        switch rule {
-        case .runs: return .runs
-        case .asks: return .asks
-        case .off: return .off
-        }
-    }
-
-    static func prodRule(_ rule: GatewayToolRule) -> ProdRule {
-        switch rule {
-        case .runs: return .runs
-        case .asks: return .asks
-        case .off: return .off
-        }
-    }
-
-    /// A tool not reviewed as it is now is Off at the gateway, whatever rule is stored, so it is shown as Off.
-    static func prodTool(_ tool: GatewayRuleTool, revision: Int = 0) -> ProdTool {
-        ProdTool(
-            name: tool.name,
-            title: tool.title.isEmpty ? tool.name : tool.title,
-            toolClass: ProdToolClass(rawValue: tool.toolClass.rawValue) ?? .send,
-            rule: tool.isNew || tool.isChanged ? .off : prodRule(tool.rule),
-            isNew: tool.isNew,
-            isChanged: tool.isChanged,
-            definition: tool.description,
-            schema: tool.inputSchema,
-            schemaHash: tool.schemaHash,
-            revision: revision,
-            reversible: tool.reversible,
-            reportsReversible: tool.reportsReversible
-        )
     }
 
     static func prodState(_ state: GatewayProposalState) -> ProdProposal.State {

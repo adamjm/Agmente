@@ -14,6 +14,9 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
     /// True when the gateway answers this project's permission requests itself with an allow option
     /// (D-124). False when the gateway sends none, as an older gateway does.
     public let autoApprove: Bool
+    /// True when the project has a `.bob/mcp.json` with at least one server, which the agent starts itself (simplify
+    /// 4.1). The project screen says so. False when the gateway sends none.
+    public let ownMcp: Bool
     /// The id of the project this one is a git worktree of. Nil for an ordinary project, and when the gateway
     /// sends none or an empty string. A worktree project is never itself the parent of another.
     public let parentId: String?
@@ -23,20 +26,21 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
     /// project, so nil means ordinary. An empty string decodes to nil.
     public let kind: String?
 
-    public init(id: String, name: String, path: String, defaultMode: String? = nil, runner: String? = nil, autoApprove: Bool = false, parentId: String? = nil, branch: String? = nil, kind: String? = nil) {
+    public init(id: String, name: String, path: String, defaultMode: String? = nil, runner: String? = nil, autoApprove: Bool = false, ownMcp: Bool = false, parentId: String? = nil, branch: String? = nil, kind: String? = nil) {
         self.id = id
         self.name = name
         self.path = path
         self.defaultMode = defaultMode
         self.runner = runner
         self.autoApprove = autoApprove
+        self.ownMcp = ownMcp
         self.parentId = parentId
         self.branch = branch
         self.kind = kind
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, path, defaultMode, runner, autoApprove, parentId, branch, kind
+        case id, name, path, defaultMode, runner, autoApprove, ownMcp, parentId, branch, kind
     }
 
     public init(from decoder: Decoder) throws {
@@ -47,6 +51,7 @@ public struct GatewayProject: Codable, Equatable, Hashable, Sendable, Identifiab
         defaultMode = try container.decodeIfPresent(String.self, forKey: .defaultMode)
         runner = try container.decodeIfPresent(String.self, forKey: .runner).flatMap { $0.isEmpty ? nil : $0 }
         autoApprove = try container.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? false
+        ownMcp = try container.decodeIfPresent(Bool.self, forKey: .ownMcp) ?? false
         parentId = try container.decodeIfPresent(String.self, forKey: .parentId).flatMap { $0.isEmpty ? nil : $0 }
         branch = try container.decodeIfPresent(String.self, forKey: .branch).flatMap { $0.isEmpty ? nil : $0 }
         kind = try container.decodeIfPresent(String.self, forKey: .kind).flatMap { $0.isEmpty ? nil : $0 }

@@ -237,8 +237,9 @@ private final class UpcomingStubService: ProductivityService {
     func discard(id: String) async throws { throw unused }
     func edit(id: String, argsHash: String, arguments: [ProdProposal.Argument]) async throws -> ProdProposal { throw unused }
     func addTask(title: String, clientId: UUID) async throws -> ProdTask { throw unused }
-    func servers() async throws -> [ProdServer] { throw unused }
+    func toolsServers() async throws -> [ToolsServer] { throw unused }
     func saveRules(serverId: String, tools: [ProdTool]) async throws { throw unused }
+    func setDefault(serverId: String, enabled: Bool) async throws -> Bool { enabled }
     func startSession(serverIds: [String], shell: Bool) async throws -> String { throw unused }
     func routines() async throws -> [ProdRoutine] { throw unused }
     func routine(id: String) async throws -> ProdRoutine { throw unused }

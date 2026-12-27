@@ -141,7 +141,7 @@ final class RoutineBuilderModel: ObservableObject {
 
     func loadServers() async {
         do {
-            let listed = try await service.servers()
+            let listed = try await service.toolsServers().map(\.server)
             servers = listed
             serversFailed = nil
             selectedServerIds = selectedServerIds.intersection(listed.map(\.id))

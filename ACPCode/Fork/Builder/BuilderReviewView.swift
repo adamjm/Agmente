@@ -12,7 +12,7 @@ struct BuilderReviewView: View {
     /// Opens the rehearsal of the imported routine (handled by the Routines screen).
     private let onRehearse: (String) -> Void
     private let onDone: () -> Void
-    /// The productivity service, for the rules of the new tools. Nil when the area is not available.
+    /// The productivity service, for the choices of the new tools. Nil when the area is not available.
     private let productivity: ProductivityService?
     /// The server the review belongs to, and its client, for the "Approve with this iPhone" screen.
     private let serverId: UUID
@@ -48,8 +48,9 @@ struct BuilderReviewView: View {
                         .accessibilityIdentifier("builderRehearse")
                     ForEach(model.importedTools, id: \.id) { tool in
                         if let productivity {
-                            NavigationLink("Set rules for \(tool.name)") {
-                                ToolRulesView(service: productivity, serverId: tool.id)
+                            NavigationLink("Choose what \(ToolText.line(tool.name)) may do") {
+                                BuilderToolRulesView(gatewayId: serverId, toolServerId: tool.id, service: productivity,
+                                                     clientProvider: { client })
                             }
                             .accessibilityIdentifier("builderToolRules.\(tool.id)")
                         }
@@ -168,5 +169,23 @@ struct BuilderReviewView: View {
         }
         .onAppear { markShownIfWhole(file) }
         .onChange(of: expanded) { _, _ in markShownIfWhole(file) }
+    }
+}
+
+/// One imported tool's server, opened from the builder review (simplify 4.2). The admin model is held here, so it
+/// survives the screen's redraws.
+private struct BuilderToolRulesView: View {
+    @StateObject private var admin: GatewayMCPAdminModel
+    private let toolServerId: String
+    private let service: any ToolsService
+
+    init(gatewayId: UUID, toolServerId: String, service: any ToolsService, clientProvider: @escaping () -> GatewayClient?) {
+        self.toolServerId = toolServerId
+        self.service = service
+        _admin = StateObject(wrappedValue: GatewayMCPAdminModel(serverId: gatewayId, clientProvider: clientProvider))
+    }
+
+    var body: some View {
+        ToolServerView(serverId: toolServerId, service: service, gate: BiometricProductivityGate(), admin: admin)
     }
 }

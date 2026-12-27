@@ -83,7 +83,7 @@ struct RoutineReviewView: View {
                 }
 
                 Section {
-                    ability("Reads and runs by itself", rule: .runs)
+                    ability("Runs by itself", rule: .runs)
                         .forkCardRow(.first)
                     ability("Asks you every time", rule: .asks)
                         .forkCardRow(.middle)

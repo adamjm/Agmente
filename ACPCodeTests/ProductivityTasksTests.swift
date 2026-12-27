@@ -460,10 +460,11 @@ final class FlakyProductivityService: ProductivityService {
         try await base.completeTask(id: id)
     }
 
-    func servers() async throws -> [ProdServer] { try check(); return try await base.servers() }
+    func toolsServers() async throws -> [ToolsServer] { try check(); return try await base.toolsServers() }
     func saveRules(serverId: String, tools: [ProdTool]) async throws {
         try check(); try await base.saveRules(serverId: serverId, tools: tools)
     }
+    func setDefault(serverId: String, enabled: Bool) async throws -> Bool { enabled }
     func startSession(serverIds: [String], shell: Bool) async throws -> String {
         try check(); return try await base.startSession(serverIds: serverIds, shell: shell)
     }

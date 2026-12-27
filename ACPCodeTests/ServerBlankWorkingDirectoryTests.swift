@@ -14,7 +14,7 @@ final class ServerBlankWorkingDirectoryTests: XCTestCase {
                                             token: "", cfAccessClientId: "", cfAccessClientSecret: "",
                                             workingDirectory: "")
 
-        storage.saveServer(server)
+        try! storage.saveServer(server)
 
         // A second context sees only what was really saved, not objects still pending in the first.
         let fresh = controller.container.newBackgroundContext()

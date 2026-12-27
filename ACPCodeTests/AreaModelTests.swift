@@ -33,8 +33,9 @@ private final class AreaStubService: ProductivityService {
     func addTask(title: String, clientId: UUID) async throws -> ProdTask { throw AreaStubError.unused }
     func completeTask(id: String) async throws { throw AreaStubError.unused }
     func refresh() async {}
-    func servers() async throws -> [ProdServer] { throw AreaStubError.unused }
+    func toolsServers() async throws -> [ToolsServer] { throw AreaStubError.unused }
     func saveRules(serverId: String, tools: [ProdTool]) async throws { throw AreaStubError.unused }
+    func setDefault(serverId: String, enabled: Bool) async throws -> Bool { enabled }
     func startSession(serverIds: [String], shell: Bool) async throws -> String { throw AreaStubError.unused }
     func routine(id: String) async throws -> ProdRoutine { throw AreaStubError.unused }
     func saveRoutine(_ routine: ProdRoutine) async throws -> ProdRoutine { throw AreaStubError.unused }

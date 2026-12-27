@@ -274,17 +274,17 @@ final class MCPAdminModelTests: XCTestCase {
     }
 
     func testMovedPhoneEntryCarriesNamesOnly() {
-        let entry = MCPServerEntry(id: UUID(), name: "Docs", transport: .http, isEnabled: true, url: "https://mcp.example.com/v1",
-                                   headerNames: ["Authorization"], command: nil, args: [], envNames: [], alwaysAllow: [], stdioAcknowledged: false)
+        let entry = LegacyPhoneMCPEntry(id: UUID(), name: "Docs", isHTTP: true, url: "https://mcp.example.com/v1",
+                                        command: nil, args: [], headerNames: ["Authorization"], envNames: [], isEnabled: true)
         let draft = GatewayMCPPhoneMove.draft(from: entry)
         XCTAssertEqual(draft.headers, [GatewayMCPPair(name: "Authorization", value: nil)])
         XCTAssertEqual(draft.url, "https://mcp.example.com/v1")
     }
 
     func testAPhoneEntryTheGatewayAlreadyHasIsACopy() {
-        func entry(_ url: String?, _ transport: MCPServerEntry.Transport = .http) -> MCPServerEntry {
-            MCPServerEntry(id: UUID(), name: "wxo docs", transport: transport, isEnabled: true, url: url, headerNames: [],
-                           command: transport == .stdio ? "docs" : nil, args: [], envNames: [], alwaysAllow: [], stdioAcknowledged: true)
+        func entry(_ url: String?, http: Bool = true) -> LegacyPhoneMCPEntry {
+            LegacyPhoneMCPEntry(id: UUID(), name: "wxo docs", isHTTP: http, url: url, command: http ? nil : "docs",
+                                args: [], headerNames: [], envNames: [], isEnabled: true)
         }
         let servers = [
             GatewayMCPServer(id: "a", name: "Docs", transport: "http", url: "https://docs.example.com/mcp"),
@@ -296,7 +296,7 @@ final class MCPAdminModelTests: XCTestCase {
         XCTAssertFalse(GatewayMCPPhoneMove.isOnGateway(entry("https://docs.example.com/MCP"), servers: servers), "a path keeps its case")
         XCTAssertFalse(GatewayMCPPhoneMove.isOnGateway(entry(nil), servers: servers))
         // The gateway does not show a program's command, so a program is never called a copy.
-        XCTAssertFalse(GatewayMCPPhoneMove.isOnGateway(entry(nil, .stdio), servers: servers))
+        XCTAssertFalse(GatewayMCPPhoneMove.isOnGateway(entry(nil, http: false), servers: servers))
         XCTAssertFalse(GatewayMCPPhoneMove.isOnGateway(entry("https://docs.example.com/mcp"), servers: []))
     }
 

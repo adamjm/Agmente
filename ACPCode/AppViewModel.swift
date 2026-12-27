@@ -307,7 +307,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
     private let codexSessionLoggingKey = "ACPCode.codexSessionLoggingEnabled"
     private let legacyHighPerformanceRendererKey = "ACPCode.useHighPerformanceChatRenderer"
     private let codexPermissionPresetPrefix = "ACPCode.codexPermissionPreset."
-    private let serverLifecycleController: ServerLifecycleController
+    let serverLifecycleController: ServerLifecycleController
     private var isApplyingSelectedServerConfig = false
 
     private func debugLog(_ message: String) {
@@ -1011,7 +1011,8 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             forgetGatewayIdentity(serverId: id)
         }
         servers[index] = updated
-        serverLifecycleController.persistServer(updated)
+        // Existing callers keep going when a save fails, as before. A pairing saves through `persistPairedServer`.
+        try? serverLifecycleController.persistServer(updated)
         updateServerViewModel(for: updated)
         // The selected server's fields are mirrored here and written back on a server switch; keep them current.
         if selectedServerId == id {
@@ -1067,7 +1068,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
             try? ClientIdentityStore.shared.save(clientIdentity, serverId: server.id)
         }
         servers.append(server)
-        serverLifecycleController.persistServer(server)
+        try? serverLifecycleController.persistServer(server)
 
         // Create the appropriate ViewModel based on serverType
         let serverVM: any ServerViewModelProtocol
@@ -1251,7 +1252,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         servers[index].workingDirectory = workingDirectory
 
         // Persist to Core Data
-        serverLifecycleController.persistServer(servers[index])
+        try? serverLifecycleController.persistServer(servers[index])
     }
 
     private func applySelectedServerConfig(_ server: ACPServerConfiguration) {
@@ -1439,7 +1440,7 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         setSessionSummaries(normalizeCorruptedCachedTimestampsIfNeeded(summaries), for: serverId)
     }
 
-    private func normalizeEndpointInput(scheme: String, host: String) -> (scheme: String, host: String) {
+    func normalizeEndpointInput(scheme: String, host: String) -> (scheme: String, host: String) {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let baseScheme = scheme.isEmpty ? Self.defaultScheme : scheme
 

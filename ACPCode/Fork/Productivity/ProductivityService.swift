@@ -3,7 +3,7 @@ import Foundation
 /// What the productivity screens ask of the gateway. The screens depend only on this protocol.
 /// No gateway implementation exists yet; `SampleProductivityService` stands in (tasks 11.x to 14.x).
 @MainActor
-protocol ProductivityService: AnyObject {
+protocol ProductivityService: ToolsService {
     func today() async throws -> ProdToday
     func upcoming() async throws -> [ProdDay]
     /// The next days and the "Worth planning now" list, from one read.
@@ -21,8 +21,6 @@ protocol ProductivityService: AnyObject {
     func completeTask(id: String) async throws
     /// Asks the gateway to read the calendar and task servers now (pull to refresh, 6.1).
     func refresh() async
-    func servers() async throws -> [ProdServer]
-    func saveRules(serverId: String, tools: [ProdTool]) async throws
     func startSession(serverIds: [String], shell: Bool) async throws -> String
     /// Sends the person's text to a session. Returns once the agent has it, not when the turn ends.
     func sendPrompt(sessionId: String, text: String) async throws

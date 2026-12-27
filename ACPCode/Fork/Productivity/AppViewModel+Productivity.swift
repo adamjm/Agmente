@@ -50,6 +50,22 @@ extension AppViewModel {
         objectWillChange.send()
     }
 
+    /// The tools of the selected gateway's MCP servers (simplify 4.2). Any gateway with a live connection has them,
+    /// with or without the productivity workspace. Nil when there is no connection.
+    @MainActor
+    func toolsService() -> GatewayToolsService? {
+        guard selectedGatewayIsLive, let serverId = selectedServerId,
+              let server = selectedServerViewModel,
+              let acp = server.currentACPService else { return nil }
+        return GatewayToolsService(
+            workspace: GatewayWorkspace(acp),
+            mcpServers: { try await GatewayClient(acp).mcpServers() },
+            isCurrent: { [weak self, weak server] in
+                self?.selectedServerId == serverId && server?.currentACPService === acp
+            }
+        )
+    }
+
     /// Screens bound to the selected gateway's current connection, or nil when there is no workspace or no connection.
     /// Approvals made from these screens are refused once the app moves to another connection.
     @MainActor
@@ -61,6 +77,7 @@ extension AppViewModel {
         return GatewayProductivityService(
             workspace: GatewayWorkspace(acp),
             scope: serverId.uuidString,
+            mcpServers: { try await GatewayClient(acp).mcpServers() },
             isCurrent: { [weak self, weak server] in
                 self?.selectedServerId == serverId && server?.currentACPService === acp
             },

@@ -9,7 +9,7 @@ struct ContentView: View {
     @StateObject private var model: AppViewModel
     @State private var addServerSheet: AddServerSheet?
     @State private var showingSettings = false
-    @State private var showingMCPServers = false // gateway MCP list (FR-40), opened from the More menu
+    @State private var showingMCPServers = false // the Tools screen, opened from the More menu (simplify 4.2)
     @State private var navigationPath: [NavigationDestination] = []
     @State private var splitSelection: NavigationDestination?
     /// iOS only (D-109): the session drawer. It starts open, so the session list is the first thing shown.
@@ -173,8 +173,23 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showingMCPServers) {
-            if let serverId = model.selectedServerId {
-                GatewayMCPServersSheet(serverId: serverId)
+            NavigationStack {
+                Group {
+                    if let service = model.toolsService() {
+                        ToolsView(service: service, serverId: model.selectedServerId,
+                                  toolChoiceSupported: MCPEntryPoint.supportsToolChoice(model.selectedServerViewModel?.gatewayInfo),
+                                  clientProvider: { [weak model] in model?.selectedGatewayClient() })
+                            // Its models belong to one server: another selection must build the screen again.
+                            .id(model.selectedServerId)
+                    } else {
+                        Text("Connect to the gateway first.").foregroundStyle(ForkColor.textSecondary)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showingMCPServers = false }
+                    }
+                }
             }
         }
 #if os(iOS)
@@ -724,8 +739,10 @@ private extension ContentView {
                 RoutinesView(service: service, openSession: { openFromDrawer(.session($0)) },
                              fileSource: runFileSourceProvider())
             case .tools:
-                ToolsView(service: service, onStart: openStartedSession,
-                          mcpServerId: model.mcpAdminServerId, mcpClient: { [weak model] in model?.selectedGatewayClient() })
+                ToolsView(service: service, serverId: model.selectedServerId,
+                          toolChoiceSupported: MCPEntryPoint.supportsToolChoice(model.selectedServerViewModel?.gatewayInfo),
+                          clientProvider: { [weak model] in model?.selectedGatewayClient() })
+                    .id(model.selectedServerId)
             case .newSession:
                 NewAssistantSessionView(service: service, onStart: openStartedSession)
             }
@@ -984,9 +1001,9 @@ private extension ContentView {
                     Button {
                         showingMCPServers = true
                     } label: {
-                        Label("MCP Servers", systemImage: "puzzlepiece.extension")
+                        Label("Tools", systemImage: "puzzlepiece.extension")
                     }
-                    .accessibilityIdentifier("gatewayMCPServers")
+                    .accessibilityIdentifier("gatewayTools")
                 }
 
                 if let current = model.servers.first(where: { $0.id == model.selectedServerId }) {

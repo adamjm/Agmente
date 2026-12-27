@@ -7,6 +7,8 @@ import UIKit
 /// way out that is not a saved pairing deletes the key made for it.
 @MainActor
 final class PairingFlowModel: ObservableObject, Identifiable {
+    static let notSavedMessage = "This pairing could not be saved, so nothing was changed. Run pair again on your Mac."
+
     enum Phase: Equatable {
         /// The address already has a server. The person says whether to replace its key and token.
         case askReplace(name: String)
@@ -175,7 +177,7 @@ final class PairingFlowModel: ObservableObject, Identifiable {
                 savedServerId = try save.commit(device)
                 phase = .paired(name: serverName)
             } catch {
-                phase = .failed("This pairing could not be saved, so nothing was changed. Run pair again on your Mac.")
+                phase = .failed(Self.notSavedMessage)
             }
         case .failed(let failure):
             try? keys.deleteKey(serverId: keyId)

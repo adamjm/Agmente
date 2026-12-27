@@ -8,7 +8,7 @@ final class SessionStorageIncrementalSaveTests: XCTestCase {
     private func makeStorage() -> (SessionStorage, UUID) {
         let storage = SessionStorage.inMemory()
         let serverId = UUID()
-        storage.saveServer(ACPServerConfiguration(
+        try! storage.saveServer(ACPServerConfiguration(
             id: serverId, name: "Local", scheme: "ws", host: "localhost:1234", token: "",
             cfAccessClientId: "", cfAccessClientSecret: "", workingDirectory: "/tmp", serverType: .acp
         ))

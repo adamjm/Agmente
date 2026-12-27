@@ -42,7 +42,8 @@ struct ProductivityGalleryView: View {
             AsleepTodayView(lastAnswered: Date().addingTimeInterval(-32_400), cached: nil,
                             queue: PendingTaskQueue(), retry: {}).navigationTitle("Today")
         case .tools: ToolsView(service: service, gate: gate)
-        case .rules: ToolRulesView(service: service, serverId: "mail", gate: gate)
+        case .rules: ToolServerView(serverId: "mail", service: service, gate: gate,
+                                    admin: GatewayMCPAdminModel(serverId: UUID(), clientProvider: { nil }))
         case .session: NewAssistantSessionView(service: service, onStart: { _ in })
         case .routines: RoutinesView(service: service, gate: gate)
         case .builder: RoutineBuilderView(service: service, gate: gate)

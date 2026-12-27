@@ -6,35 +6,6 @@ import ACPClient
 /// said, or close a screen pushed from a list row.
 @MainActor
 final class ProductivityReloadGuardTests: XCTestCase {
-    private func dirtyRules(_ service: ToolsTestService) async -> ToolRulesModel {
-        let model = ToolRulesModel(service: service, serverId: "mail", gate: OpenProductivityGate())
-        await model.load()
-        return model
-    }
-
-    func testRulesNoticeKeepsAnUnsavedEdit() async {
-        let service = ToolsTestService()
-        let model = await dirtyRules(service)
-        XCTAssertTrue(model.setRule(.off, for: "send_message"))
-        await model.productivityChanged([.rules])
-        XCTAssertEqual(model.rule("send_message"), .off)
-        XCTAssertTrue(model.hasUnsavedChanges)
-    }
-
-    func testRulesEditMadeWhileANoticeReloadIsOnItsWayIsKept() async {
-        let service = ToolsTestService()
-        let model = await dirtyRules(service)
-        service.beforeServersReturn = { _ = model.setRule(.off, for: "send_message") }
-        await model.productivityChanged([.rules])
-        XCTAssertEqual(model.rule("send_message"), .off, "the late answer must not overwrite the edit")
-        XCTAssertFalse(model.isLoading)
-    }
-
-    func testRulesNoticeReachesTheRulesScreen() async {
-        let model = await dirtyRules(ToolsTestService())
-        XCTAssertNil(model.changeServerId, "an MCP server id is not the app's server id")
-    }
-
     func testTodayNoticeDoesNotSendTheQueue() async {
         let service = FlakyProductivityService(now: Date())
         let queue = PendingTaskQueue()

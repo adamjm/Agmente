@@ -109,6 +109,25 @@ final class PairingFlowModelTests: XCTestCase {
         XCTAssertNil(model.savedServerId)
     }
 
+    /// The gateway accepted the phone, but the phone could not save the server: the person is told, and no key stays.
+    func testAPairingThatCannotBeSavedSaysSoAndKeepsNoKey() async throws {
+        let writer = PairingTestWriter()
+        writer.failAdd = true
+        let keys = PairingTestKeys()
+        let device = self.device
+        let model = PairingFlowModel(code: try code(), writer: writer, keys: keys, defaults: defaults) { _, _, _ in
+            .paired(device)
+        }
+
+        model.start()
+        await waitForFinish(model)
+
+        XCTAssertEqual(model.phase, .failed(PairingFlowModel.notSavedMessage))
+        XCTAssertTrue(writer.servers.isEmpty)
+        XCTAssertTrue(keys.keys.isEmpty)
+        XCTAssertNil(model.savedServerId)
+    }
+
     func testAnExistingAddressAsksFirstAndMakesNoKeyBeforeTheAnswer() async throws {
         let existing = server(name: "Home")
         let writer = PairingTestWriter(servers: [existing])

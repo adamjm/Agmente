@@ -1310,7 +1310,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                 let autoApprove = self.pendingLocalSessionAutoApprove.removeValue(forKey: pendingId)
                 let payload = ACPSessionCreatePayload(
                     workingDirectory: creationCwd,
-                    mcpServers: self.mcpServersForSession(),
+                    mcpServers: [],
                     meta: await self.gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner, autoApprove: autoApprove)
                 )
 
@@ -1716,7 +1716,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                     let autoApprove = pendingLocalSessionAutoApprove.removeValue(forKey: placeholderId)
                     let payload = ACPSessionCreatePayload(
                         workingDirectory: creationCwd,
-                        mcpServers: self.mcpServersForSession(),
+                        mcpServers: [],
                         meta: await gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner, autoApprove: autoApprove)
                     )
 
@@ -1820,7 +1820,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                     let payload = ACPSessionResumePayload(
                         sessionId: sessionToResume,
                         workingDirectory: resumeCwd,
-                        mcpServers: self.mcpServersForSession()
+                        mcpServers: []
                     )
                     _ = try await service.resumeSession(payload)
                     connectionManager.markSessionMaterialized(sessionToResume)

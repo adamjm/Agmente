@@ -130,29 +130,34 @@ struct ProdToday: Equatable {
     var canAddTask = true
 }
 
-enum ProdRule: String, CaseIterable { case runs = "Runs", asks = "Asks", off = "Off" }
-enum ProdToolClass: String { case read, change, send }
+/// A routine's narrowing word, and a tool's choice. `runs` is Allow on the Tools screen, `asks` is Ask, `off` is Off
+/// (simplify 4.2). Routines keep the word they had.
+enum ProdRule: CaseIterable { case runs, asks, off }
+
+/// Why the owner allows a tool to run without asking (simplify 4.2): it only reads, or what it does can be undone.
+enum ProdAllowReason: String, CaseIterable, Equatable { case reads, undoable }
 
 struct ProdTool: Identifiable, Equatable {
     var name: String
     var title: String
-    var toolClass: ProdToolClass
+    /// What a call gets now: `runs` is Allow, `asks` is Ask, `off` is Off.
     var rule: ProdRule
+    /// The gateway has no review of this tool's present definition. It starts at Ask until the owner saves it.
     var isNew = false
-    var isChanged = false
-    /// The server's own description and input schema, shown so the owner can read what they review.
+    /// False for a tool that sends or deletes: it can only ask, never run.
+    var canAllow = false
+    /// The server's own description and input schema, shown so the owner can read what they review. Untrusted text.
     var definition: String = ""
     var schema: String = ""
     /// The hash and rules revision of the definition on screen. A save sends these and no others.
     var schemaHash: String = ""
     var revision: Int = 0
-    /// The owner's "Can be undone" mark. Runs needs it (D-140), and it is saved with the rule.
-    var reversible = false
-    /// False for a gateway that does not send the flag: Runs is then not held to it, and the flag is not sent.
-    var reportsReversible = false
+    /// The reason the owner gave for Allow, chosen on the Tools screen. Nil for Ask and Off.
+    var allowReason: ProdAllowReason?
     var id: String { name }
 }
 
+/// One MCP server with its tools, as the Tools screen and the routines read it.
 struct ProdServer: Identifiable, Equatable {
     var id: String
     var name: String
@@ -161,7 +166,8 @@ struct ProdServer: Identifiable, Equatable {
     var tools: [ProdTool]
     var usedByRoutines: [String] = []
     var signInHelp: String?
-    var toReview: Int { tools.filter { $0.isNew || $0.isChanged }.count }
+    /// Tools with no review yet. Their count is the gateway's `new` count.
+    var toReview: Int { tools.filter(\.isNew).count }
     func count(_ rule: ProdRule) -> Int { tools.filter { $0.rule == rule }.count }
 }
 

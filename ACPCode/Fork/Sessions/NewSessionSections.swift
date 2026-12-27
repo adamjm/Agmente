@@ -17,7 +17,7 @@ enum NewSessionCopy {
     static let mcpAskFirst = "Tools you have not reviewed ask you first."
     /// The workspace never lists a tool nobody has reviewed (FR-55).
     static let mcpWorkspace = "Tools you have not reviewed stay off."
-    static let mcpDirect = "This agent gets the servers directly, so tool rules do not apply."
+    static let mcpDirect = "This agent gets the servers directly, so tool choices do not apply."
 
     /// The tool-rule line of the MCP footer. Only a runner with the gateway proxy applies tool rules (D-168).
     static func mcpReviewLine(runnerHasProxy: Bool) -> String {

@@ -5,6 +5,19 @@ import Foundation
 // and its other settings are the server's own: a replacement keeps them.
 extension AppViewModel: PairingServerWriter {
     func addPairedServer(id: UUID, name: String, host: String, token: String, clientIdentity: SecIdentity?) throws {
+        // Saved first and thrown on failure, so the pairing can undo its key before the list changes. addServer then
+        // adds the server to the list and saves the same record again.
+        let address = normalizeEndpointInput(scheme: "wss", host: host)
+        try serverLifecycleController.persistServer(ACPServerConfiguration(
+            id: id,
+            name: name.isEmpty ? "\(address.scheme)://\(address.host)" : name,
+            scheme: address.scheme,
+            host: address.host,
+            token: token,
+            cfAccessClientId: "",
+            cfAccessClientSecret: "",
+            workingDirectory: ""
+        ))
         addServer(
             name: name,
             scheme: "wss",
@@ -19,6 +32,10 @@ extension AppViewModel: PairingServerWriter {
     }
 
     func updatePairedServer(_ original: ACPServerConfiguration, token: String) throws {
+        var saved = original
+        saved.scheme = "wss"
+        saved.token = token
+        try serverLifecycleController.persistServer(saved)
         updateServer(original.id, with: validated(from: original, scheme: "wss", token: token))
     }
 
