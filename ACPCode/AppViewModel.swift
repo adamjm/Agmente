@@ -1045,12 +1045,13 @@ final class AppViewModel: ObservableObject, ACPClientManagerDelegate, ACPSession
         agentInfo: AgentProfile? = nil,
         localOnly: Bool = false,
         spkiPins: String = "",
-        clientIdentity: SecIdentity? = nil
+        clientIdentity: SecIdentity? = nil,
+        id: UUID = UUID()
     ) {
         let normalized = normalizeEndpointInput(scheme: scheme, host: host)
         let label = name.isEmpty ? "\(normalized.scheme)://\(normalized.host)" : name
         var server = ACPServerConfiguration(
-            id: UUID(),
+            id: id,
             name: label,
             scheme: normalized.scheme,
             host: normalized.host,

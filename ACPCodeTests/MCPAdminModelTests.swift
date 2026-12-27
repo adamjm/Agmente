@@ -28,6 +28,11 @@ private final class MemoryKeys: DeviceKeyStore {
         return key
     }
     func deleteKey(serverId: UUID) throws { keys[serverId] = nil }
+    func moveKey(from source: UUID, to target: UUID) throws {
+        guard let key = keys[source] else { throw DeviceKeyError.corrupt }
+        keys[target] = key
+        keys[source] = nil
+    }
 }
 
 @MainActor

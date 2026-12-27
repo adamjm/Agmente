@@ -1,12 +1,13 @@
 import XCTest
 @testable import ACPCode
 
-/// The strict pairing-code parser (PLAN 27.1, FR-104, T-132). Tokens are made at run time and never printed.
+/// The strict pairing-code parser, version 2 (stage 3 of the simplification plan, FR-104, T-132). Secrets are made
+/// at run time and never printed.
 final class PairingCodeTests: XCTestCase {
-    private let token = "Ab3_-" + String(repeating: "x", count: 38)
+    private let secret = "Ab3_-" + String(repeating: "x", count: 38)
 
-    private func code(u: String = "wss://gateway.example.net:8443", t: String? = nil, n: String? = "Work%20Mac") -> String {
-        var text = "acpcode-pair:1?u=" + u + "&t=" + (t ?? token)
+    private func code(u: String = "wss://gateway.example.net:8443", s: String? = nil, n: String? = "Work%20Mac") -> String {
+        var text = "acpcode-pair:2?u=" + u + "&s=" + (s ?? secret)
         if let n { text += "&n=" + n }
         return text
     }
@@ -21,10 +22,10 @@ final class PairingCodeTests: XCTestCase {
         return nil
     }
 
-    func testAFullCodeGivesTheHostTokenAndName() {
+    func testAFullCodeGivesTheHostSecretAndName() {
         let result = parsed(code())
         XCTAssertEqual(result?.host, "gateway.example.net:8443")
-        XCTAssertEqual(result?.token, token)
+        XCTAssertEqual(result?.secret, secret)
         XCTAssertEqual(result?.name, "Work Mac")
     }
 
@@ -51,15 +52,22 @@ final class PairingCodeTests: XCTestCase {
         XCTAssertEqual(parsed(code(n: "a%2541b"))?.name, "a%41b")
     }
 
-    func testADescriptionNeverShowsTheToken() {
+    func testADescriptionNeverShowsTheSecret() {
         guard let result = parsed(code()) else { return XCTFail("code did not parse") }
-        XCTAssertFalse(String(describing: result).contains(token))
+        XCTAssertFalse(String(describing: result).contains(secret))
         XCTAssertTrue(String(describing: result).contains("gateway.example.net"))
     }
 
-    func testOnlyVersionOneIsRead() {
-        XCTAssertEqual(refusal(code().replacingOccurrences(of: ":1?", with: ":2?")), .unsupportedVersion)
-        XCTAssertEqual(refusal(code().replacingOccurrences(of: ":1?", with: ":1x?")), .notPairingCode)
+    func testVersionOneIsRefusedWithAskForANewerGateway() {
+        XCTAssertEqual(refusal(code().replacingOccurrences(of: ":2?", with: ":1?")), .gatewayTooOld)
+        XCTAssertEqual(refusal(code().replacingOccurrences(of: ":2?", with: ":3?")), .unsupportedVersion)
+        XCTAssertEqual(refusal(code().replacingOccurrences(of: ":2?", with: ":2x?")), .notPairingCode)
+    }
+
+    func testVersionOneUsesItsOwnKeysAndIsNotRead() {
+        // A version 1 code with its token in "t" is refused as old, whatever else it holds.
+        let old = "acpcode-pair:1?u=wss://gateway.example.net:8443&t=\(secret)&n=Work"
+        XCTAssertEqual(refusal(old), .gatewayTooOld)
     }
 
     func testAnotherSchemeOrTextIsNotACode() {
@@ -70,16 +78,17 @@ final class PairingCodeTests: XCTestCase {
 
     func testKeysAreExactAndNoRepeats() {
         XCTAssertEqual(refusal(code() + "&x=1"), .badFields)
-        XCTAssertEqual(refusal(code() + "&t=" + token), .badFields)
+        XCTAssertEqual(refusal(code() + "&s=" + secret), .badFields)
         XCTAssertEqual(refusal(code() + "&n=Other"), .badFields)
-        XCTAssertEqual(refusal("acpcode-pair:1?u=wss://a.example&t=\(token)&U=x"), .badFields)
+        XCTAssertEqual(refusal("acpcode-pair:2?u=wss://a.example&s=\(secret)&S=x"), .badFields)
+        XCTAssertEqual(refusal("acpcode-pair:2?u=wss://a.example&s=\(secret)&t=\(secret)"), .badFields)
     }
 
     func testMissingOrEmptyValuesAreRefused() {
-        XCTAssertEqual(refusal("acpcode-pair:1?t=\(token)"), .badFields)
-        XCTAssertEqual(refusal("acpcode-pair:1?u=wss://a.example"), .badFields)
-        XCTAssertEqual(refusal("acpcode-pair:1?u=&t=\(token)"), .badFields)
-        XCTAssertEqual(refusal("acpcode-pair:1?"), .badFields)
+        XCTAssertEqual(refusal("acpcode-pair:2?s=\(secret)"), .badFields)
+        XCTAssertEqual(refusal("acpcode-pair:2?u=wss://a.example"), .badFields)
+        XCTAssertEqual(refusal("acpcode-pair:2?u=&s=\(secret)"), .badFields)
+        XCTAssertEqual(refusal("acpcode-pair:2?"), .badFields)
     }
 
     func testAMalformedPercentEscapeIsRefused() {
@@ -115,12 +124,12 @@ final class PairingCodeTests: XCTestCase {
         }
     }
 
-    func testTheTokenMustHaveTheGatewayFormat() {
-        XCTAssertEqual(refusal(code(t: String(repeating: "x", count: 42))), .badToken)
-        XCTAssertEqual(refusal(code(t: String(repeating: "x", count: 44))), .badToken)
-        XCTAssertEqual(refusal(code(t: "+" + String(repeating: "x", count: 42))), .badToken)
-        XCTAssertEqual(refusal(code(t: "=" + String(repeating: "x", count: 42))), .badToken)
-        XCTAssertEqual(refusal(code(t: String(repeating: "é", count: 43))), .badToken)
+    func testTheSecretMustHaveTheGatewayFormat() {
+        XCTAssertEqual(refusal(code(s: String(repeating: "x", count: 42))), .badSecret)
+        XCTAssertEqual(refusal(code(s: String(repeating: "x", count: 44))), .badSecret)
+        XCTAssertEqual(refusal(code(s: "+" + String(repeating: "x", count: 42))), .badSecret)
+        XCTAssertEqual(refusal(code(s: "=" + String(repeating: "x", count: 42))), .badSecret)
+        XCTAssertEqual(refusal(code(s: String(repeating: "é", count: 43))), .badSecret)
     }
 
     func testTheNameHasLimits() {
@@ -144,12 +153,16 @@ final class PairingCodeTests: XCTestCase {
         XCTAssertEqual(refusal(long), .tooLong)
     }
 
-    func testEveryRefusalIsOnePlainSentenceWithoutTheToken() {
-        let errors: [PairingCodeError] = [.tooLong, .notPairingCode, .unsupportedVersion, .badFields, .badAddress, .badToken, .badName]
+    func testEveryRefusalIsOnePlainSentenceWithoutTheSecret() {
+        let errors: [PairingCodeError] = [.tooLong, .notPairingCode, .gatewayTooOld, .unsupportedVersion, .badFields, .badAddress, .badSecret, .badName]
         for error in errors {
             XCTAssertTrue(error.message.hasSuffix("."), error.message)
-            XCTAssertFalse(error.message.contains(token))
+            XCTAssertFalse(error.message.contains(secret))
             XCTAssertEqual(error.message.filter { $0 == "." }.count, 1, error.message)
         }
+    }
+
+    func testAnOldGatewayMessageAsksForAnUpdate() {
+        XCTAssertTrue(PairingCodeError.gatewayTooOld.message.contains("update the gateway"))
     }
 }

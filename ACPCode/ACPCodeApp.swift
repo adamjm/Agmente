@@ -9,6 +9,8 @@ struct ACPCodeApp: App {
     init() {
         // One process-wide AppViewModel, created at launch. The root view and the App Intents use this instance.
         _ = ForkProcessModel.shared
+        // A pairing that the app was killed in the middle of leaves an approval key nobody uses (D-177).
+        PairingFlowModel.removeLeftoverKeys(servers: ForkProcessModel.shared.servers)
         // Files the person opened in an earlier run do not stay on the phone (FR-86, D-166).
         FileDownloader.clearAtLaunchOnce()
     }

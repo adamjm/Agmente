@@ -894,10 +894,6 @@ private extension ContentView {
             },
             onInsert: { validated in
                 model.addValidatedServer(validated)
-            },
-            existingServers: model.servers,
-            onUpdateExisting: { id, validated in
-                model.updateServer(id, with: validated)
             }
         )
     }

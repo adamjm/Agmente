@@ -50,6 +50,7 @@ struct ACPServiceTests {
         try await service.connect()
 
         Task {
+            try await waitForRequest(on: provider)
             let response = ACPWireMessage.response(.init(id: .int(1), result: .object([:])))
             let encoded = try JSONEncoder().encode(response)
             let text = String(decoding: encoded, as: UTF8.self)
@@ -77,6 +78,7 @@ struct ACPServiceTests {
         try await service.connect()
 
         Task {
+            try await waitForRequest(on: provider)
             let response = ACPWireMessage.response(.init(id: .int(1), result: .object(["status": .string("ok")]) ))
             let encoded = try JSONEncoder().encode(response)
             let text = String(decoding: encoded, as: UTF8.self)
@@ -106,6 +108,7 @@ struct ACPServiceTests {
         try await service.connect()
 
         Task {
+            try await waitForRequest(on: provider)
             let error = ACPWireMessage.response(.init(id: .int(1), error: .serverError(code: -32001, message: "failed")))
             let encoded = try JSONEncoder().encode(error)
             let text = String(decoding: encoded, as: UTF8.self)
@@ -139,6 +142,7 @@ struct ACPServiceTests {
         try await service.connect()
 
         Task {
+            try await waitForRequest(on: provider)
             let response = ACPWireMessage.response(.init(id: .int(1), result: .object(["status": .string("ok")]) ))
             let encoded = try JSONEncoder().encode(response)
             let text = String(decoding: encoded, as: UTF8.self)
@@ -166,6 +170,7 @@ struct ACPServiceTests {
         try await service.connect()
 
         Task {
+            try await waitForRequest(on: provider)
             let response = ACPWireMessage.response(.init(id: .int(1), result: .object(["status": .string("ok")])))
             let encoded = try JSONEncoder().encode(response)
             let text = String(decoding: encoded, as: UTF8.self)
@@ -182,5 +187,13 @@ struct ACPServiceTests {
         #expect(response.resultValue == .object(["status": .string("ok")]))
         let requests = await MainActor.run { delegate.sentRequests }
         #expect(requests.last?.method == "session/set_config_option")
+    }
+}
+
+/// The fake server answers only after the request has gone out. An answer that arrives first matches no waiting
+/// request and is dropped, and the test then waits for ever.
+private func waitForRequest(on provider: MockWebSocketProvider) async throws {
+    while provider.connection.sentTexts.isEmpty {
+        try await Task.sleep(for: .milliseconds(1))
     }
 }

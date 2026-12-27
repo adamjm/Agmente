@@ -23,6 +23,11 @@ private final class EnrolKeys: DeviceKeyStore {
         return key
     }
     func deleteKey(serverId: UUID) throws { keys[serverId] = nil }
+    func moveKey(from source: UUID, to target: UUID) throws {
+        guard let key = keys[source] else { throw DeviceKeyError.corrupt }
+        keys[target] = key
+        keys[source] = nil
+    }
 }
 
 @MainActor
@@ -49,6 +54,26 @@ final class DeviceEnrolmentModelTests: XCTestCase {
     private func enrolled(_ key: DeviceSigningKey) -> ACP.Value {
         .object(["enrolled": .bool(true), "device": .string("iphone"),
                  "fingerprint": .string(DeviceKeyFormat.fingerprint(spki: key.publicKeyDER))])
+    }
+
+    /// Pairing from this screen saves a new key and new ids. The screen must show those, and must not write the
+    /// ids it read earlier back over them.
+    func testAfterPairingFromThisScreenTheOldIDsDoNotComeBack() async throws {
+        let old = DeviceApprovalPins(gatewayID: String(repeating: "c", count: 32), deviceID: "iphone")
+        old.save(serverId: server, defaults: defaults)
+        let model = model()
+
+        _ = try keys.makeKey(serverId: server)
+        DeviceApprovalPins(gatewayID: gatewayID, deviceID: "iphone").save(serverId: server, defaults: defaults)
+        DeviceApprovalPins.adoptReportedDevice("iphone", serverId: server, defaults: defaults)
+        model.reload()
+        gateway.answer = enrolled(try XCTUnwrap(try keys.key(serverId: server)))
+        await model.refresh(client: GatewayClient(gateway))
+
+        XCTAssertEqual(saved()?.gatewayID, gatewayID)
+        XCTAssertEqual(model.gatewayID, gatewayID)
+        XCTAssertNotNil(model.publicPEM, "the screen does not offer to make another key")
+        XCTAssertTrue(model.isDone)
     }
 
     func testPastingTheIDSavesItAndSaysDone() async throws {

@@ -1,11 +1,11 @@
 import SwiftUI
 import AVFoundation
 
-/// The sheet that reads a pairing code (PLAN 27.1, FR-104). Camera access is asked for only after the
-/// person taps "Scan code". The clipboard is read only through the system paste button. A good code shows
-/// the host, the name and what saving allows, and "Continue" hands the code to the add-server form.
+/// The sheet that reads a pairing code (FR-104, stage 3 of the simplification plan). Camera access is asked for
+/// only after the person taps "Scan code". The clipboard is read only through the system paste button. A good
+/// code shows the host and the name, and "Continue" hands the code to the pairing sheet, which does the rest.
 struct PairingScanSheet: View {
-    /// Called once with a code the person has confirmed. The form then fills in and the normal Save applies.
+    /// Called once with a code the person has confirmed. The pairing sheet then connects and saves.
     let onFinish: (PairingCode) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -119,7 +119,7 @@ struct PairingScanSheet: View {
                 LabeledContent("Name") {
                     Text(confirmed.name ?? confirmed.host)
                 }
-                Text("This phone will be able to run agents on this computer.")
+                Text("\(DeviceWords.Here) will be able to run agents on your computer and approve what they do.")
                     .font(.body)
                     .accessibilityIdentifier("PairingWarningText")
             }
@@ -129,7 +129,7 @@ struct PairingScanSheet: View {
                     dismiss()
                 }
             } label: {
-                Text("Continue to save")
+                Text("Continue")
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .accessibilityIdentifier("PairingContinueButton")
@@ -311,13 +311,12 @@ final class PairingCameraController: UIViewController, AVCaptureMetadataOutputOb
 }
 #endif
 
-/// The steps on the phone to pair it (plan 27.2, fix 3). Plain words; the placeholders in < > are the owner's.
+/// The steps on the phone to pair it. Plain words.
 enum PairingHelp {
-    static let command = "acpcode-gateway pair iphone-1 <your name> --url wss://<your address>:8443 --name \"<phone's name>\""
+    static let command = "acpcode-gateway pair"
     static let steps = [
-        "On your Mac, open Terminal and run this command. Replace the parts in < > with your own: your name, the address this phone will use to reach the gateway, and the phone's name. Use a new device name for each phone.",
-        "The command prints one line that starts with \"config entry:\". Add that line to the tokens list in the gateway config file.",
-        "Restart the gateway.",
-        "Tap Scan code, then point the camera at the code the command shows.",
+        "On your Mac, open Terminal and run this command. It shows a QR code and a text code, which work once and expire after five minutes.",
+        "Tap Scan code, then point the camera at the QR code. You can also paste the text of the code.",
+        "Check that the six digits on your Mac and here are the same, then type yes on your Mac.",
     ]
 }
