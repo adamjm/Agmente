@@ -486,6 +486,12 @@ Contract: `docs/design/productivity-setup-plan.md`. Decision D-172.
 - [x] **28.3** App: the "Productivity is off" screen, the tab and the Settings row. Closes T-138. Done 2026-12-25 (RESULTS).
 - [x] **28.4** Sonnet critical review and fixes, full checks, Opus final review and fixes, RESULTS. Depends: 28.1 to 28.3. Done 2026-12-25 (RESULTS).
 
+## Phase 29: remote app releases (asked for 2026-12-27)
+
+Guide: `docs/TESTFLIGHT.md`. Decision D-174.
+- [x] **29.1** `scripts/testflight.mjs`, its tests in `scripts/check.sh`, and the privacy manifest. Closes T-139. Done 2026-12-27 (RESULTS).
+- [!] **29.2** First release with the real key. Closes T-140. BLOCKED: needs the owner's API key and app entry.
+
 ## Design alignment (D-152, 2026-12-24)
 
 Plan: `docs/design/design-alignment-plan.md`.

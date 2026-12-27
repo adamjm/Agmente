@@ -2538,3 +2538,10 @@ The setup command's model settings went to the Productivity workspace only, whil
 
 - `scripts/check.sh`: exit 0, 547 of 547 wire tests. `ACPCodeTests` on the app code of the two entries above: 1,386 XCTest (1 skipped: needs a device) and 446 Swift Testing, 0 failures.
 - Not run: a real omp with a real model in an ordinary project.
+
+## 2026-12-27: remote releases to TestFlight (phase 29, D-174)
+
+- Why: with the Mac locked, `xcodebuild -exportArchive` failed with "No Accounts". Its log says the sign-in could not be read: `errSecInteractionNotAllowed` (-25308). The archive step itself worked while locked.
+- `node --test scripts/test/testflight.test.mjs`: 12 of 12 pass (T-139). They use a fake Apple API, a fake `xcodebuild` and a throwaway key.
+- A real Release archive with `CURRENT_PROJECT_VERSION=77` on the command line: the app and its extension both had 77, `PrivacyInfo.xcprivacy` was in the app, and the signature was valid.
+- Not tested: a real key, signing by Apple while the Mac is locked, an upload, Apple's check of the privacy manifest, SSH. BLOCKED: T-140 needs the owner's API key and app entry.

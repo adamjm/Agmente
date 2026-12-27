@@ -1517,3 +1517,15 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 - **Reason:** The app offers these runners for every project, and there they answered "No model selected".
 - **Limits:** Outside the workspace omp has no overlay, so it edits files in the project without asking (D-108), also on the runner without shell. The sandbox is the same.
 - **Amends:** D-172 item 3.
+
+## D-174 The app is released to TestFlight with an App Store Connect API key
+- **Date:** 2026-12-27
+- **Status:** the owner asked for a remote, API-driven build. The details were chosen while building; say so to change one.
+- **Decision:** `scripts/testflight.mjs` builds, signs and uploads the app from the Mac. `docs/TESTFLIGHT.md` is the guide.
+  1. The key is a team key with Admin access, in `~/.appstoreconnect/private_keys`, mode 0600. The script reads it to sign five-minute tokens, and `xcodebuild` reads it by path.
+  2. The script itself only reads from Apple's API. `xcodebuild` registers the app ID, signs and uploads.
+  3. An upload needs `--yes`. Builds are for internal testing only.
+  4. The build number is set for each build and is not written to the project file.
+  5. Standard library only; Node is already needed for the wire tests.
+- **Risk, accepted by using it:** the key reaches every app in the owner's developer account, and any program that runs as the owner can read the file. Agents under `srt` cannot, because the owner's home is unreadable there (D-122).
+- **Not chosen:** GitHub Actions, because the Admin key would sit with a public repository.

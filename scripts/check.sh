@@ -50,6 +50,9 @@ echo "ok"
 step "Gateway wire tests against the Go gateway"
 ACPCODE_GATEWAY_CMD="[\"$ROOT/gateway/bin/acpcode-gateway\"]" npm test --prefix gateway --silent
 
+step "App release script tests"
+node --test scripts/test/testflight.test.mjs
+
 step "Gateway dry run with the example config"
 gateway/bin/acpcode-gateway --config gateway/config.example.json --dry-run > /dev/null
 echo "ok"
