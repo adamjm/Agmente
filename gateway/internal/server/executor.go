@@ -93,11 +93,13 @@ func (s *Server) resolveProposalUpstream(_ context.Context, serverID string) (pr
 	if w == nil {
 		return nil, false
 	}
-	servers, kept := w.servers([]string{serverID})
-	if len(kept) != 1 || len(servers) != 1 || servers[0].Upstream == nil {
-		return nil, false
+	servers, _ := w.servers([]string{serverID})
+	for _, sv := range servers {
+		if sv.ID == serverID && sv.Upstream != nil {
+			return sv.Upstream, true
+		}
 	}
-	return servers[0].Upstream, true
+	return nil, false
 }
 
 // toolFor returns the catalogue row of a stored proposal's tool, or nil when the server has none.

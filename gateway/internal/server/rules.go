@@ -404,7 +404,7 @@ func staleRevision(current int64) *rpcError {
 }
 
 // productivityInfo answers _acpcode/productivity/info: the workspace, its runners and the counts the
-// app's home shows. openTasks is 0 until the task source exists.
+// app's home shows. openTasks counts the gateway's own open tasks (D-180).
 func (s *Server) productivityInfo(ctx context.Context) (any, *rpcError) {
 	pc := s.cfg.Productivity
 	ws, err := s.store.WorkspaceProject(ctx)
@@ -430,6 +430,14 @@ func (s *Server) productivityInfo(ctx context.Context) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read routines"}
 	}
+	openTasks, err := s.store.CountOpenOwnTasks(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the tasks"}
+	}
+	maps, err := s.agendaMappings(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the mappings"}
+	}
 	failed := 0
 	for _, r := range routines {
 		runs, err := s.store.RunsByRoutine(ctx, r.ID)
@@ -444,12 +452,13 @@ func (s *Server) productivityInfo(ctx context.Context) (any, *rpcError) {
 	return map[string]any{
 		"workspace":    map[string]string{"projectId": ws.ID, "path": ws.Path},
 		"runner":       pc.Runner,
+		"sources":      designatedSources(maps),
 		"shellRunner":  pc.ShellRunner,
 		"timezone":     pc.Timezone,
 		"workingHours": []string{pc.WorkingStart, pc.WorkingEnd},
 		"counts": map[string]int{
 			"approvals":      open + approvable(pending, time.Now()),
-			"openTasks":      0,
+			"openTasks":      openTasks,
 			"failedRoutines": failed,
 		},
 	}, nil

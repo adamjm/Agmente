@@ -92,6 +92,9 @@ func (s *Server) serveProductivity(ctx context.Context, who audit.Who, method st
 	if result, rerr, handled := s.serveBuilder(ctx, who, method, params); handled {
 		return result, rerr, true
 	}
+	if result, rerr, handled := s.serveSources(ctx, who, method, params); handled {
+		return result, rerr, true
+	}
 	return nil, nil, false
 }
 

@@ -162,3 +162,24 @@ func boolInt(b bool) int {
 	}
 	return 0
 }
+
+// ClearItemsOfKind removes one server's cached records of a kind, its source row, and the notes on
+// those records. It is what a source clear does: the server is no longer read for that kind. One
+// transaction, so a reader never sees the records without their source.
+func (s *Store) ClearItemsOfKind(ctx context.Context, serverID, kind string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		`DELETE FROM run_notes WHERE server_id = ? AND item_kind = ?`,
+		`DELETE FROM items WHERE server_id = ? AND kind = ?`,
+		`DELETE FROM item_sources WHERE server_id = ? AND kind = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, serverID, kind); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

@@ -552,9 +552,16 @@ func redactURL(raw string) string {
 }
 
 // validate checks an input against the rules of the list. Errors name the field only.
+// ReservedName is the name the gateway gives its own task tools (D-180). A library server with it
+// would share their tool names.
+const ReservedName = "gateway"
+
 func validate(in Input) error {
 	if in.ID != "" && !ValidID(in.ID) {
 		return fmt.Errorf("%w: id is not valid", ErrInvalid)
+	}
+	if in.Name == ReservedName {
+		return fmt.Errorf("%w: the name %q is reserved for the gateway", ErrInvalid, ReservedName)
 	}
 	if !validName(in.Name) {
 		return fmt.Errorf("%w: name must be 1 to %d bytes, without control characters or surrounding spaces", ErrInvalid, maxName)

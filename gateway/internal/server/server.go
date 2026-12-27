@@ -41,6 +41,7 @@ var defaultInitialize []byte // Bob 2.0.9's initialize result (F-11), until an a
 
 // Server is one gateway.
 type Server struct {
+	proposing  sync.Mutex  // one source proposal at a time (sources.go)
 	uploads    uploadLocks // one upload in flight per project (D-115)
 	cfg        *config.Config
 	audit      *audit.Logger
@@ -191,6 +192,11 @@ func (s *Server) Listen() (net.Listener, error) {
 	}
 	if err := s.startWorkspaceMCP(); err != nil { // the workspace's MCP proxy, when the block is present (workspace_proxy.go)
 		return nil, err
+	}
+	if s.cfg.Productivity != nil { // the own task list's tools in the catalogue (own_tasks.go, D-180)
+		if err := s.ensureOwnTools(context.Background()); err != nil {
+			return nil, err
+		}
 	}
 	s.startAgenda()        // the productivity cache refresh timer (agenda_api.go)
 	s.startHealth()        // the MCP server health checks (source_health.go)

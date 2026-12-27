@@ -107,7 +107,10 @@ test('a workspace session gets one gateway entry; the proxy lists and runs only 
 
     // The proxy lists only the reviewed read tool, and runs it.
     const list = await (await postProxy(gwEntry.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json();
-    assert.deepEqual(list.result.tools.map((t) => t.name), ['mail_read_mail']);
+    // The own list's two tools are listed too (D-180); the library tools are the ones checked here.
+    const names = list.result.tools.map((t) => t.name);
+    assert.deepEqual(names.filter((n) => !n.startsWith("gateway_")), ["mail_read_mail"]);
+    assert.deepEqual(names.filter((n) => n.startsWith("gateway_")).sort(), ["gateway_task_add", "gateway_tasks_list"]);
     const ok = await (await postProxy(gwEntry.url, token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mail_read_mail', arguments: {} } })).json();
     assert.equal(ok.result.isError, undefined);
     assert.equal(ok.result.content[0].text, 'mail: hello');

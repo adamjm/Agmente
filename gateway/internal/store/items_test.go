@@ -108,8 +108,8 @@ func TestMigrateV15(t *testing.T) {
 	}
 	defer again.Close()
 	var version, n int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 25 {
-		t.Fatalf("schema version = %d, %v; want 25", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 27 {
+		t.Fatalf("schema version = %d, %v; want 27", version, err)
 	}
 	for _, name := range []string{"items", "item_sources"} {
 		if err := again.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil || n != 1 {

@@ -245,17 +245,26 @@ func proxyFingerprint(f mcpservers.Full) string {
 // ids that were found. A missing id is audited by id and never fails the session (D-107). Clients of
 // entries that changed or left the list are closed.
 func (w *workspaceMCP) servers(ids []string) ([]proxy.Server, []string) {
-	found, missing, err := w.s.library().Resolve(ids)
+	// The own list is not a library entry, so it is never looked up. It is in every workspace proxy
+	// and is not kept with the session: a load adds it again (D-180).
+	var library []string
+	for _, id := range ids {
+		if id != ownServerID {
+			library = append(library, id)
+		}
+	}
+	found, missing, err := w.s.library().Resolve(library)
 	if err != nil {
 		w.s.audit.Log("store_error", audit.Fields{Reason: "mcp_list"})
-		return nil, nil
+		return []proxy.Server{{ID: ownServerID, Name: ownServerID, Upstream: ownUpstream{s: w.s}}}, nil
 	}
 	for _, id := range missing {
 		w.s.audit.Log("mcp_missing", audit.Fields{Reason: "id=" + id})
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make([]proxy.Server, 0, len(found))
+	out := make([]proxy.Server, 0, len(found)+1)
+	out = append(out, proxy.Server{ID: ownServerID, Name: ownServerID, Upstream: ownUpstream{s: w.s}})
 	kept := make([]string, 0, len(found))
 	for _, f := range found {
 		fp := proxyFingerprint(f)
@@ -584,6 +593,16 @@ func (s *Server) workspaceProxyNames() ([]string, error) {
 			if toolrules.Effective(toRulesTool(t), "") != toolrules.RuleOff {
 				names = append(names, toolrules.ProxyName(e.Name, t.Name))
 			}
+		}
+	}
+	// The own list's tools are named the same way, so the overlay allows them like any gateway tool (D-180).
+	own, err := s.store.ListTools(ctx, ownServerID)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range own {
+		if toolrules.Effective(toRulesTool(t), "") != toolrules.RuleOff {
+			names = append(names, toolrules.ProxyName(ownServerID, t.Name))
 		}
 	}
 	return names, nil

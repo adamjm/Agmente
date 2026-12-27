@@ -62,8 +62,8 @@ func TestMigrateV13(t *testing.T) {
 	}
 	defer again.Close()
 	var version int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 25 {
-		t.Fatalf("schema version = %d, %v; want 25", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 27 {
+		t.Fatalf("schema version = %d, %v; want 27", version, err)
 	}
 	p, err := again.ProjectByID(ctx, "aaaaaaaaaaaa")
 	if err != nil || p == nil || p.Kind != "" || p.Runner != "bob" {

@@ -36,6 +36,10 @@ func (s *Server) retentionSweep(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
+	if _, err := s.store.PruneOwnTasks(ctx, actStamp(now.Add(-ownTaskKeep))); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "retention_tasks"})
+		return err
+	}
 	cutoff := now.Add(-runSessionRetention)
 	sids, err := s.store.RunSessionsEndedBefore(ctx, cutoff)
 	if err != nil {

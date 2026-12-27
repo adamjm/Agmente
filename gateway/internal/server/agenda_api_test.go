@@ -93,12 +93,34 @@ func TestActIrreversibleOrSendIsRefusedWithoutACall(t *testing.T) {
 	}
 }
 
-func TestActWithoutMappingIsNoMapping(t *testing.T) {
+// Replaces TestActWithoutMappingIsNoMapping. With no server that maps task_add, the add goes to the
+// gateway's own list (D-180), with no upstream call.
+func TestActWithoutMappingGoesToOwnList(t *testing.T) {
 	f := newAgendaFixture(t)
 	f.serve(agendaServer, []mcpclient.Tool{tool("list_events")}, nil, nil)
-	_, rerr := f.s.agendaAct(context.Background(), audit.Who{Identity: "owner"}, actParams(t, `{"action":"task_add","title":"Buy milk","clientId":"`+clientA+`"}`))
-	if rerr == nil || actErr(rerr) != "no_mapping" {
-		t.Fatalf("no mapping = %+v; want no_mapping", rerr)
+	ctx := context.Background()
+	_, rerr := f.s.agendaAct(ctx, audit.Who{Identity: "owner"}, actParams(t, `{"action":"task_add","title":"Buy milk","clientId":"`+clientA+`"}`))
+	if rerr != nil {
+		t.Fatalf("no mapping = %+v; want the own list to take the add", rerr)
+	}
+	if n, err := f.st.CountOpenOwnTasks(ctx); err != nil || n != 1 {
+		t.Fatalf("own open tasks = %d, %v; want 1", n, err)
+	}
+}
+
+// A server that maps task_add keeps the add while its tool is off: the add is refused and the own list
+// is not used instead (D-180).
+func TestActDesignatedServerOffIsRefusedNotOwnList(t *testing.T) {
+	f := newAgendaFixture(t)
+	m := agendaMapping()
+	f.serve(agendaServer, []mcpclient.Tool{tool("create_task")}, map[string][2]string{"create_task": {"off", "change"}}, &m)
+	ctx := context.Background()
+	_, rerr := f.s.agendaAct(ctx, audit.Who{Identity: "owner"}, actParams(t, `{"action":"task_add","title":"Buy milk","clientId":"`+clientA+`"}`))
+	if rerr == nil || actErr(rerr) != "rule_off" {
+		t.Fatalf("designated off = %+v; want rule_off", rerr)
+	}
+	if n, err := f.st.CountOpenOwnTasks(ctx); err != nil || n != 0 {
+		t.Fatalf("own open tasks = %d, %v; want 0", n, err)
 	}
 }
 

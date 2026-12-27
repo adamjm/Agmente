@@ -165,7 +165,8 @@ test('a rehearsal writes nothing and counts only when it ran to the end; a run s
     // A rehearsal that ends: the read tool runs, every other call is recorded only.
     const second = await s.start('rehearse', id);
     const reh = await s.session();
-    assert.deepEqual(await listTools(reh), ['mail_read_mail', 'mail_send_mail']);
+    // The own list's two tools are listed too (D-180); this test checks the mail tools the routine narrows.
+    assert.deepEqual((await listTools(reh)).filter((name) => !name.startsWith("gateway_")), ["mail_read_mail", "mail_send_mail"]);
     await callTool(reh, 'read_mail');
     await callTool(reh, 'send_mail');
     assert.equal((await callTool(reh, 'archive_mail')).isError, true, 'the narrowed-off tool is refused');
@@ -184,7 +185,8 @@ test('a rehearsal writes nothing and counts only when it ran to the end; a run s
     const third = await s.start('runNow', id);
     const run = await s.session();
     // A real run also has gateway_note (run_note.go); a rehearsal above does not.
-    assert.deepEqual(await listTools(run), ['gateway_note', 'mail_read_mail', 'mail_send_mail']);
+    // The own list's two tools are listed too (D-180); this test checks the note and the mail tools.
+    assert.deepEqual((await listTools(run)).filter((name) => !name.startsWith("gateway_task")), ["gateway_note", "mail_read_mail", "mail_send_mail"]);
     // A note on an item this run has not read is refused, and calls nothing upstream.
     const noteCall = async () => (await (await proxy(run.url, run.token, 'tools/call', {
       name: 'gateway_note', arguments: { itemKind: 'task', itemId: 'm-1', note: 'Call back' },

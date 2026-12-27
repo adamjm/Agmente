@@ -183,6 +183,15 @@ func (s *Server) agendaRecords(ctx context.Context, maps map[string]mapping.Mapp
 			tasks = append(tasks, agenda.Task{ServerID: row.ServerID, Task: t, Flags: []string{}})
 		}
 	}
+	// The gateway's own tasks come from the store, with no mapping and no server (D-180).
+	own, err := s.store.OwnTasks(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	loc := s.agendaConfig().Location
+	for _, t := range own {
+		tasks = append(tasks, ownAgenda(t, loc))
+	}
 	return events, tasks, nil
 }
 
@@ -331,7 +340,8 @@ func tappable(t store.Tool) bool {
 // canWrite tells, from the catalogue alone, which servers have a mapped write that may run now.
 // It never calls a server.
 func (s *Server) canWrite(ctx context.Context, maps map[string]mapping.Mapping, action string) (map[string]bool, error) {
-	out := map[string]bool{}
+	// The own list can always add and finish a task: the owner's tap is the approval (D-180).
+	out := map[string]bool{ownServerID: action == "task_add" || action == "task_done"}
 	for id, m := range maps {
 		w, ok := m.Writes[action]
 		if !ok {
@@ -667,8 +677,8 @@ func parseAct(params *jsonv.Value) (actRequest, *rpcError) {
 		return req, invalidParams("action must be task_add or task_done")
 	}
 	req.action = action
-	// task_done may leave clientId out: the item names the act.
-	if v := params.Get("clientId"); action != "task_done" || !v.IsNull() {
+	// task_done and task_undo may leave clientId out: the item names the act.
+	if v := params.Get("clientId"); action == "task_add" || !v.IsNull() {
 		cid, ok := v.StringValue()
 		if !ok || !uuidPattern.MatchString(cid) {
 			return req, invalidParams("clientId must be a UUID")
@@ -693,10 +703,11 @@ func parseAct(params *jsonv.Value) (actRequest, *rpcError) {
 			}
 			req.due = due
 		}
-	case "task_done":
+	case "task_done", "task_undo":
 		sid, ok := params.Get("serverId").StringValue()
-		if !ok || !serverIDRegexp.MatchString(sid) {
-			return req, invalidParams("serverId must name a gateway server")
+		// The gateway's own list is named by "gateway"; every other server by its 32-digit id.
+		if !ok || (sid != ownServerID && !serverIDRegexp.MatchString(sid)) {
+			return req, invalidParams("serverId must name a gateway server or the gateway's own list")
 		}
 		iid, ok := params.Get("itemId").StringValue()
 		if !ok || iid == "" || len(iid) > actItemMax {
@@ -704,7 +715,7 @@ func parseAct(params *jsonv.Value) (actRequest, *rpcError) {
 		}
 		req.serverID, req.itemID = sid, iid
 	default:
-		return req, invalidParams("action must be task_add or task_done")
+		return req, invalidParams("action must be task_add, task_done or task_undo")
 	}
 	return req, nil
 }
@@ -906,6 +917,13 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 	if err != nil {
 		return nil, notSent("cannot read the mappings")
 	}
+	// The gateway's own list is changed here, not through a server (D-180). An undo is for that list only.
+	if req.action == "task_undo" && req.serverID != ownServerID {
+		return nil, invalidParams("only a task on the gateway's own list can be undone")
+	}
+	if (req.action == "task_done" || req.action == "task_undo") && req.serverID == ownServerID {
+		return s.ownAct(ctx, who, req, digest, called)
+	}
 	serverID := req.serverID
 	var write mapping.Write
 	values := map[string]string{}
@@ -926,8 +944,9 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 				}
 			}
 		}
+		// No server maps task_add, so the add goes to the gateway's own list.
 		if serverID == "" {
-			return nil, actRefusal("no_mapping")
+			return s.ownAct(ctx, who, req, digest, called)
 		}
 		values["title"] = req.title
 		values["due"] = req.due

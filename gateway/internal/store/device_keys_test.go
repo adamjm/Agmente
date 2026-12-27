@@ -226,7 +226,7 @@ func TestMigrateV19KeepsData(t *testing.T) {
 	}
 	defer again.Close()
 	var version int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 25 {
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 27 {
 		t.Fatalf("version %d, %v", version, err)
 	}
 	if err := again.EnrolDeviceKey(ctx, "phone", []byte("k"), "t"); err != nil {
