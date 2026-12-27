@@ -272,7 +272,8 @@ func (s *Server) serveCreate(who audit.Who, id, params *jsonv.Value, reply func(
 		reply(id, nil, rerr)
 		return
 	}
-	autoApprove, rerr := autoApproveValue(params.Get("autoApprove")) // D-124 amended: absent or null is inherit
+	autoApprove, rerr := autoApproveValue(params.Get("autoApprove")) // D-179: absent or null asks the phone
+	chosen := !params.Get("autoApprove").IsNull()                    // an explicit true or false outranks _meta
 	if rerr != nil {
 		reply(id, nil, rerr)
 		return
@@ -297,7 +298,7 @@ func (s *Server) serveCreate(who audit.Who, id, params *jsonv.Value, reply func(
 			newParams.Set(k, v)
 		}
 	}
-	if runner != "" || autoApprove != nil {
+	if runner != "" || chosen {
 		// The runner and the auto-approve go into the session/new's _meta, so route() picks the agent as
 		// for a socket's own session/new, and the success branch records the auto-approve. The phone's
 		// _meta is copied, not edited.
@@ -310,8 +311,8 @@ func (s *Server) serveCreate(who audit.Who, id, params *jsonv.Value, reply func(
 		if runner != "" {
 			meta.Set(runnerMetaKey, jsonv.Str(runner))
 		}
-		if autoApprove != nil {
-			meta.Set(autoApproveMetaKey, &jsonv.Value{Kind: jsonv.Bool, B: *autoApprove})
+		if chosen {
+			meta.Set(autoApproveMetaKey, &jsonv.Value{Kind: jsonv.Bool, B: autoApprove})
 		}
 		newParams.Set("_meta", meta)
 	}

@@ -142,7 +142,6 @@ func (s *Server) createWorktree(ctx context.Context, who audit.Who, params *json
 		"path":        child.Path,
 		"defaultMode": mode,
 		"runner":      child.Runner,
-		"autoApprove": child.AutoApprove,
 		"parentId":    child.ParentID,
 		"branch":      child.Branch,
 	}, nil

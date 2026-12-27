@@ -109,7 +109,7 @@ func TestWorktreeCreateRegistersAChildProject(t *testing.T) {
 	if out["branch"] != branch || out["parentId"] != "aaaaaaaaaaaa" || out["runner"] != "claude" {
 		t.Errorf("reply = %v", out)
 	}
-	if out["name"] != "App (Claude Code)" || out["defaultMode"] != "agent" || out["autoApprove"] != false {
+	if out["name"] != "App (Claude Code)" || out["defaultMode"] != "agent" {
 		t.Errorf("reply = %v", out)
 	}
 	child, err := e.db.ProjectByID(context.Background(), out["id"].(string))

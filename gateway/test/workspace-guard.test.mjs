@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { auth, connect, rpc, startGateway, userProjects } from './helpers.mjs';
+import { auth, connect, dryRun, rpc, startGateway, userProjects } from './helpers.mjs';
 import { callTool, freePort, grantToken, PUBLIC_ORIGIN } from './connector-helpers.mjs';
 import { INTENT_TOKEN, productivityConfig } from './workspace-helpers.mjs';
 
@@ -41,13 +41,18 @@ test('other runners, phone MCP entries and auto-approve are refused; no request 
     refused(await h.newSession({ _meta: { 'acpcode/runner': 'bob' } }), -32602);
     refused(await h.newSession({ mcpServers: [{ name: 'x', command: '/bin/x', args: [], env: [] }] }), -32602, 'phone_servers');
     refused(await h.newSession({ _meta: { 'acpcode/autoApprove': true } }), -32003);
-    refused(await rpc(h.ws, '_acpcode/projects/setAutoApprove', { projectId: h.workspace.id, enabled: true }), -32001, 'productivity');
+    refused(await rpc(h.ws, '_acpcode/projects/setAutoApprove', { projectId: h.workspace.id, enabled: true }), -32601); // the project switch is gone (D-179)
     assert.equal(h.gw.spawned(), 0, 'no agent started');
 
     const made = await h.newSession();
     const sid = made.result?.sessionId;
     assert.ok(sid, JSON.stringify(made));
     refused(await rpc(h.ws, '_acpcode/sessions/setAutoApprove', { sessionId: sid, enabled: true }), -32001, 'productivity');
+    // Off is what a workspace session always is, so asking for it succeeds and changes nothing.
+    for (const enabled of [false, null]) {
+      const off = await rpc(h.ws, '_acpcode/sessions/setAutoApprove', { sessionId: sid, enabled });
+      assert.deepEqual(off.result, { sessionId: sid, enabled: false, effective: false }, JSON.stringify(off));
+    }
     refused(await rpc(h.ws, '_acpcode/mcp/servers/setEnabled', { sessionId: sid, ids: [] }), -32001, 'productivity');
     // The workspace agent gets exactly one MCP server: the gateway proxy (FR-53, D-139). It has no list.
     const sent = h.calls().filter((c) => c.method === 'session/new').map((c) => c.params.mcpServers);
@@ -132,5 +137,45 @@ test('a connector grant for all projects neither lists nor reaches the workspace
     assert.equal(h.calls().filter((c) => c.method === 'session/prompt').length, 0);
   } finally {
     await h.stop();
+  }
+});
+
+test('initialize marks the shell runner as the shell of the productivity runner (simplify 5, D-179)', async () => {
+  const h = await boot();
+  try {
+    const init = await rpc(h.ws, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+    const gwMeta = init.result._meta['acpcode/gateway'];
+    const byId = Object.fromEntries(gwMeta.runners.map((r) => [r.id, r]));
+    assert.equal(byId['assistant-shell'].shellOf, 'assistant', 'the shell runner names its agent');
+    assert.equal(byId.assistant.shellOf, undefined, 'the productivity runner is no shell');
+    assert.equal(byId.bob.shellOf, undefined, 'another agent is no shell');
+    assert.equal(gwMeta.defaultRunner, 'bob', 'the default is never the shell runner');
+  } finally {
+    await h.stop();
+  }
+});
+
+// A version 1 file may name the shell runner as the default. It started before D-179, so it starts
+// now, with the productivity runner as the default, and says so once.
+test('a config whose defaultRunner is the shell runner starts, offers the other runner, and audits it', async () => {
+  const gw = await startGateway({}, {
+    configFn: (dirs, config) => {
+      productivityConfig(dirs, config);
+      config.defaultRunner = 'assistant-shell';
+    },
+  });
+  try {
+    const { ws } = await connect(gw.url, auth());
+    const init = await rpc(ws, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+    assert.equal(init.result._meta['acpcode/gateway'].defaultRunner, 'assistant');
+    const notes = gw.audit.filter((a) => a.event === 'config_ignored' && a.reason.includes('defaultRunner'));
+    assert.equal(notes.length, 1, 'one audit line');
+    const run = await dryRun(gw.config);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /"defaultRunner": "assistant"/);
+    assert.match(run.stdout, /defaultRunner \\?"assistant-shell/, 'the dry run says what it replaced');
+    ws.close();
+  } finally {
+    await gw.stop();
   }
 });

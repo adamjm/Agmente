@@ -79,8 +79,8 @@ func TestMigrateV14(t *testing.T) {
 	}
 	defer again.Close()
 	var version, n int
-	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 24 {
-		t.Fatalf("schema version = %d, %v; want 24", version, err)
+	if err := again.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 26 {
+		t.Fatalf("schema version = %d, %v; want 26", version, err)
 	}
 	if err := again.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'proposals'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("proposals table count = %d, %v", n, err)

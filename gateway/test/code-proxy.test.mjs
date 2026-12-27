@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as netServer } from 'node:net';
-import { auth, connect, FAKE_AGENT, gatewayCommand, hashToken, rpc, startGateway } from './helpers.mjs';
+import { auth, connect, FAKE_AGENT, gatewayCommand, hashToken, rpc, sleep, startGateway } from './helpers.mjs';
 
 const FAKE_PODMAN = fileURLToPath(new URL('./fixtures/fake-podman.mjs', import.meta.url));
 
@@ -180,18 +180,34 @@ test('the proxy hides Off, runs Runs, and holds Asks for the owner until an allo
   }
 });
 
-test('auto-approve on the project does not answer a held call', async () => {
+/** Wait until the session's turn shows as running. */
+async function waitRunning(ws, sid) {
+  for (let i = 0; i < 300; i++) {
+    const row = (await rpc(ws, '_acpcode/sessions/index', {})).result.sessions.find((r) => r.sessionId === sid);
+    if (row?.status === 'running') return;
+    await sleep(10);
+  }
+  assert.fail('the turn did not start');
+}
+
+test('acting without asking on the session does not answer a held call (D-179)', async () => {
   const s = await setup();
   try {
-    await rpc(s.ws, '_acpcode/projects/setAutoApprove', { projectId: (await rpc(s.ws, '_acpcode/projects/list', {})).result.projects[0].id, enabled: true });
-    const { gwEntry } = await codeSession(s, [s.id]);
+    const { sid, gwEntry } = await codeSession(s, [s.id]);
+    assert.deepEqual((await rpc(s.ws, '_acpcode/sessions/setAutoApprove', { sessionId: sid, enabled: true })).result, { sessionId: sid, enabled: true, effective: true });
     const token = gwEntry.headers[0].value.replace(/^Bearer /, '');
+    // A tool call comes during a turn, which is when the session's setting could answer anything.
+    const turn = rpc(s.ws, 'session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'work [chunks:30][slow:100]' }] });
+    await waitRunning(s.ws, sid);
     const held = postProxy(gwEntry.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mail_send_mail', arguments: {} } });
-    const pending = [await waitApproval(s.ws)];
-    assert.equal(pending[0] !== undefined && (await rpc(s.ws, '_acpcode/approvals/pending', {})).result.approvals.length, 1, 'auto-approve answered the held call');
+    const approval = await waitApproval(s.ws);
+    assert.ok(approval, 'acting without asking answered the held call');
+    await sleep(100);
+    assert.equal((await rpc(s.ws, '_acpcode/approvals/pending', {})).result.approvals.length, 1, 'the held call still waits');
     assert.equal(s.mcp.calls.includes('send_mail'), false);
-    await rpc(s.ws, '_acpcode/approvals/answer', { approvalId: pending[0].approvalId, cancelled: true });
+    await rpc(s.ws, '_acpcode/approvals/answer', { approvalId: approval.approvalId, cancelled: true });
     assert.equal((await (await held).json()).result.isError, true);
+    await turn;
   } finally {
     await s.cleanup();
   }

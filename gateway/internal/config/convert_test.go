@@ -429,3 +429,29 @@ func oldSrtConfig(t *testing.T, runners, extra string) oldFile {
 		"runner": {"kind": "srt", "srt": "/opt/homebrew/bin/srt", "allowedDomains": ["bob.ibm.com"]}, ` + runners + extra + `}`
 	return oldFile{[]byte(body), ConvertOptions{ConfigPath: filepath.Join(dir, "config.json")}}
 }
+
+// A version 1 file whose default agent is the shell runner converts to the productivity runner as
+// the default, with a note (D-179).
+func TestConvertReplacesAShellDefaultRunner(t *testing.T) {
+	old, dir := convSetup(t, "old-owner.json")
+	if err := ompmodel.Save(filepath.Join(dir, "state"), ompmodel.Settings{
+		BaseURL: "http://localhost:4000/v1", KeyEnv: "OPENAI_API_KEY", Models: []string{"m1"}, Default: "m1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old = []byte(strings.Replace(string(old), `"defaultRunner": "omp"`, `"defaultRunner": "assistant-shell"`, 1))
+	conv, err := Convert(old, ConvertOptions{ConfigPath: filepath.Join(dir, "config.json"), Created: "2026-12-27T00:00:00Z"})
+	if err != nil {
+		t.Fatalf("convert: %v", err)
+	}
+	newCfg, err := Load(writeNew(t, dir, conv))
+	if err != nil {
+		t.Fatalf("the converted file does not load: %v\n%s", err, conv.Config)
+	}
+	if newCfg.DefaultRunner != "assistant" || newCfg.ShellDefaultNote != "" {
+		t.Fatalf("converted default %q, note %q; want assistant with nothing left to replace", newCfg.DefaultRunner, newCfg.ShellDefaultNote)
+	}
+	if !slices.ContainsFunc(conv.Notes, func(n string) bool { return strings.Contains(n, `defaultRunner "assistant-shell"`) }) {
+		t.Errorf("no note says the default changed: %v", conv.Notes)
+	}
+}

@@ -620,6 +620,33 @@ func TestDoctorSaysOldFormatAndNotRunning(t *testing.T) {
 	}
 }
 
+// A version 1 file whose default agent is the shell runner still loads; doctor says what is used
+// instead (D-179).
+func TestDoctorNotesAShellDefaultRunner(t *testing.T) {
+	f := newFx(t)
+	workspace := filepath.Join(f.projects, "assistant")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	omp := fmt.Sprintf(`{"command": [%q, "acp"], "envPassthrough": ["PATH"]}`, filepath.Join(f.bin, "omp"))
+	writeFile(t, f.cfg, fmt.Sprintf(`{
+  "listen": {"host": "127.0.0.1", "port": 8788},
+  "tokens": [{"id": "phone", "identity": "owner", "sha256": %q}],
+  "runners": {"assistant": %s, "assistant-shell": %s},
+  "defaultRunner": "assistant-shell",
+  "projects": {"roots": [%q]},
+  "stateDir": %q,
+  "runner": {"kind": "srt", "srt": %q, "allowedDomains": ["localhost"], "allowLocalBinding": true},
+  "productivity": {"workspace": %q, "runner": "assistant", "shellRunner": "assistant-shell", "proxyPort": 8790,
+    "timezone": "Europe/London", "workingHours": ["09:00", "17:00"], "earlyBefore": "08:00", "refreshSeconds": 900, "proposalRetentionDays": 7}
+}`, strings.Repeat("1", 64), omp, omp, f.projects, f.state, filepath.Join(f.bin, "srt"), workspace), 0o600)
+	var out bytes.Buffer
+	Doctor(f.env, f.cfg, &out)
+	if !strings.Contains(out.String(), "The config loads") || !strings.Contains(out.String(), `note   defaultRunner "assistant-shell"`) {
+		t.Fatalf("the replaced default is not noted:\n%s", out.String())
+	}
+}
+
 func TestDoctorReportsAGatewayStartedBeforeTheConfigChanged(t *testing.T) {
 	f := newFx(t)
 	if code, _, errOut := f.run(f.newOpts(), ""); code != 0 {

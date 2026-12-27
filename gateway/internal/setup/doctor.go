@@ -85,6 +85,9 @@ func Doctor(env Env, cfgPath string, out io.Writer) int {
 		return finishDoctor(c)
 	}
 	c.ok("The config loads")
+	if cfg.ShellDefaultNote != "" {
+		c.note("%s", cfg.ShellDefaultNote)
+	}
 	if err := checkStored(cfg); err != nil {
 		c.fault("The gateway will not start: %s", errorText(err))
 	}
