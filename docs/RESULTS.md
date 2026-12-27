@@ -2545,3 +2545,17 @@ The setup command's model settings went to the Productivity workspace only, whil
 - `node --test scripts/test/testflight.test.mjs`: 12 of 12 pass (T-139). They use a fake Apple API, a fake `xcodebuild` and a throwaway key.
 - A real Release archive with `CURRENT_PROJECT_VERSION=77` on the command line: the app and its extension both had 77, `PrivacyInfo.xcprivacy` was in the app, and the signature was valid.
 - Not tested: a real key, signing by Apple while the Mac is locked, an upload, Apple's check of the privacy manifest, SSH. BLOCKED: T-140 needs the owner's API key and app entry.
+
+## 2026-12-27: one simple configuration, phase 30
+
+### 30.1 Local ports (T-141, D-175)
+
+`SRT_BIN=… OMP_BIN=… BUN_DIR=… node gateway/scripts/probe-local-ports.mjs`: real omp 19.8.11 under real `srt` 0.0.83, a scripted model and a fake gateway server on this Mac.
+
+| Agent | Mode | Turn with a gateway tool | Two other listeners |
+| --- | --- | --- | --- |
+| omp | all local ports | works | reached (200, 200) |
+| omp | its two ports only | works | refused (403, 403) |
+| Bob, Claude Code | - | not run: not installed on this Mac | - |
+
+So omp and unknown agents get named ports; Bob and Claude Code keep all local ports. The probe has no scripted model for those two yet. The review found that a bare `localhost` in an agent's own host list still opened every port; it is now dropped, and a live test tries ten ways around it. Not fixed: if another process already holds the proxy's port, the agent can reach that process there.

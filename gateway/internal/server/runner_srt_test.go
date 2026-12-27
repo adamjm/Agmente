@@ -7,13 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -699,4 +704,144 @@ try "control home-write" "echo x > '$HOME/control'"
 			}
 		})
 	}
+}
+
+// A PortsOnly agent (D-175) gets the proxy's port and the `localhost:PORT` hosts of its list as
+// localhost, never a loopback name without a port, and no local binding. Git and push get none of it.
+func TestSRTPortsOnlySettingsGiveOnlyTheNamedPorts(t *testing.T) {
+	f := newSRTFixture(t, "/opt/homebrew/bin/srt")
+	f.cfg.MCPProxyPort = 8790
+	f.cfg.Runners[0].PortsOnly = true
+	f.cfg.Runners[0].AllowedDomains = []string{"example.com", "localhost", "a.localhost", "localhost:18000"}
+	f.cfg.Runner.AllowLocalBinding = true // the agent's own limit wins over the block
+	spec := srtSpec{agent: true, localhost: true}
+	agent := f.runner.settings(f.project, f.home, spec)
+	if got := strings.Join(agent.Network.AllowedDomains, " "); got != "example.com localhost:18000 localhost:8790" {
+		t.Errorf("allowedDomains = %q", got)
+	}
+	if agent.Network.AllowLocalBinding {
+		t.Error("local binding is on for a PortsOnly agent")
+	}
+	for name, spec := range map[string]srtSpec{"git": {gitConfig: true}, "push": {gitConfig: true, domains: []string{"github.com"}}} {
+		s := f.runner.settings(f.project, f.home, spec)
+		if strings.Contains(strings.Join(s.Network.AllowedDomains, " "), "localhost") || s.Network.AllowLocalBinding {
+			t.Errorf("%s has localhost access: %v", name, s.Network.AllowedDomains)
+		}
+	}
+	unknown := f.project
+	unknown.Runner = "gone"
+	if s := f.runner.settings(unknown, f.home, spec); len(s.Network.AllowedDomains) != 0 || s.Network.AllowLocalBinding {
+		t.Errorf("an unknown runner has network access: %v", s.Network.AllowedDomains)
+	}
+}
+
+// The env wrapper empties NO_PROXY for a PortsOnly agent's own process only (D-175).
+func TestSRTPortsOnlyWrapperEmptiesNoProxyForTheAgentOnly(t *testing.T) {
+	f := newSRTFixture(t, "/opt/homebrew/bin/srt")
+	argsOf := func(spec srtSpec) string {
+		cmd, _, err := f.runner.command(f.project, f.home, "x", spec, []string{"true"}, []string{"PATH=/usr/bin:/bin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return " " + strings.Join(cmd.Args, " ") + " "
+	}
+	agent := srtSpec{agent: true, localhost: true}
+	f.cfg.Runner.AllowLocalBinding = true
+	if got := argsOf(agent); strings.Contains(got, "NO_PROXY=") {
+		t.Fatalf("a version 1 agent's wrapper changes NO_PROXY: %q", got)
+	}
+	f.cfg.Runners[0].PortsOnly = true
+	if got := argsOf(agent); !strings.Contains(got, " NO_PROXY= no_proxy= ") {
+		t.Fatalf("the agent wrapper does not empty NO_PROXY: %q", got)
+	}
+	if got := argsOf(srtSpec{gitConfig: true}); strings.Contains(got, "NO_PROXY=") {
+		t.Fatalf("git's wrapper changes NO_PROXY: %q", got)
+	}
+}
+
+// Live (D-175): a sandboxed PortsOnly agent reaches the two ports it is given, over srt's proxy (HTTP
+// and SOCKS), and nothing else on this Mac by any address, name or route, and cannot listen. Its own
+// hosts hold a bare localhost, which must open nothing.
+func TestLiveSRTPortsOnlyReachesOnlyTheNamedPorts(t *testing.T) {
+	f := liveSRT(t)
+	proxyPort, modelPort, other := startCountingListener(t), startCountingListener(t), startCountingListener(t)
+	f.cfg.MCPProxyPort = proxyPort.port
+	f.cfg.Runners[0].PortsOnly = true
+	f.cfg.Runners[0].AllowedDomains = []string{"example.com", "localhost", "localhost:" + strconv.Itoa(modelPort.port)}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	b := strconv.Itoa(other.port)
+	script := `
+echo "noproxy=[$NO_PROXY$no_proxy]"
+get() { printf '%s=' "$1"; shift; curl -s -g -m 5 -o /dev/null -w '%{http_code}' "$@"; echo; }
+get PROXY http://localhost:` + strconv.Itoa(proxyPort.port) + `/
+get MODEL http://localhost:` + strconv.Itoa(modelPort.port) + `/
+get SOCKSMODEL --proxy "socks5h://${ALL_PROXY#http://}" http://localhost:` + strconv.Itoa(modelPort.port) + `/
+get OTHER http://localhost:` + b + `/
+get V4 http://127.0.0.1:` + b + `/
+get ANY http://0.0.0.0:` + b + `/
+get V6 'http://[::1]:` + b + `/'
+get MAPPED 'http://[::ffff:127.0.0.1]:` + b + `/'
+get SUBNAME http://a.localhost:` + b + `/
+get HOSTNAME http://` + host + `:` + b + `/
+get CONNECT -p http://localhost:` + b + `/
+get SOCKS --proxy "socks5h://${ALL_PROXY#http://}" http://localhost:` + b + `/
+get DIRECT --noproxy '*' http://127.0.0.1:` + b + `/
+get DIRECTV6 --noproxy '*' 'http://[::1]:` + b + `/'
+( export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1; get OWNNOPROXY http://localhost:` + b + `/ )
+nc -l 127.0.0.1 ` + strconv.Itoa(free(t)) + ` </dev/null >/dev/null 2>&1 & pid=$!; sleep 2; if kill -0 $pid 2>/dev/null; then echo LISTEN=ok; kill $pid; else echo LISTEN=refused; fi
+`
+	cmd, _, err := f.runner.command(f.project, f.home, "live-local", srtSpec{agent: true, localhost: true}, []string{"sh", "-c", script}, []string{"PATH=" + os.Getenv("PATH")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ := runCapped(ctx, cmd, nil)
+	out := string(res.Out)
+	for _, want := range []string{"noproxy=[]", "PROXY=200", "MODEL=200", "SOCKSMODEL=200", "LISTEN=refused"} {
+		if !strings.Contains(out, "\n"+want) && !strings.HasPrefix(out, want) {
+			t.Errorf("missing %s:\n%s", want, out)
+		}
+	}
+	for _, name := range []string{"OTHER", "V4", "ANY", "V6", "MAPPED", "SUBNAME", "HOSTNAME", "CONNECT", "SOCKS", "DIRECT", "DIRECTV6", "OWNNOPROXY"} {
+		// 403 is srt's proxy refusing the host; 000 is no connection at all.
+		if !regexp.MustCompile(`(?m)^` + name + `=(403|000)$`).MatchString(out) {
+			t.Errorf("%s was not refused:\n%s", name, out)
+		}
+	}
+	if other.hits() != 0 {
+		t.Errorf("the other listener was reached %d times:\n%s", other.hits(), out)
+	}
+}
+
+// countingListener is a loopback HTTP server that counts its requests.
+type countingListener struct {
+	port int
+	n    atomic.Int32
+}
+
+func (c *countingListener) hits() int { return int(c.n.Load()) }
+
+func startCountingListener(t *testing.T) *countingListener {
+	t.Helper()
+	c := &countingListener{}
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { c.n.Add(1) }))
+	t.Cleanup(srv.Close)
+	c.port = srv.Listener.Addr().(*net.TCPAddr).Port
+	return c
+}
+
+// free returns a loopback port that nothing listens on right now.
+func free(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
 }

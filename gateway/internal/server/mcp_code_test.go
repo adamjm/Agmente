@@ -25,11 +25,13 @@ func TestRunnerReachesLoopback(t *testing.T) {
 		{"own srt block with local binding, shared without", config.Runner{Kind: "srt"}, map[string]config.Runner{"claude": {Kind: "srt", AllowLocalBinding: true}}, "claude", true},
 		{"own srt block without local binding, shared with", config.Runner{Kind: "srt", AllowLocalBinding: true}, map[string]config.Runner{"claude": {Kind: "srt"}}, "claude", false},
 		{"own podman block, shared host", config.Runner{Kind: "host"}, map[string]config.Runner{"box": {Kind: "podman"}}, "box", false},
+		{"srt, ports only", config.Runner{Kind: "srt"}, map[string]config.Runner{"omp": {Kind: "srt"}}, "omp", true},
+		{"podman, ports only", config.Runner{Kind: "podman"}, map[string]config.Runner{"omp": {Kind: "podman"}}, "omp", false},
 	}
 	for _, c := range cases {
 		cfg := &config.Config{Runner: c.shared}
 		for id, r := range c.own {
-			cfg.Runners = append(cfg.Runners, config.AgentRunner{ID: id, Runner: r})
+			cfg.Runners = append(cfg.Runners, config.AgentRunner{ID: id, Runner: r, PortsOnly: id == "omp"})
 		}
 		s := &Server{cfg: cfg}
 		if got := s.runnerReachesLoopback(c.id); got != c.want {

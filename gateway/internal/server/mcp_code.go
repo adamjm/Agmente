@@ -20,27 +20,24 @@ import (
 const codeMode = toolrules.ModeCode
 
 // runnerReachesLoopback says whether a runner's agent can reach the proxy on the gateway's loopback.
-// It reads the runner's own block (D-167): a host process reaches loopback, an srt process only with
-// its own allowLocalBinding, and a container (podman, apple) does not, so it keeps the entries.
+// It reads the runner's own block (D-167): a host process reaches loopback, an srt process with its own
+// allowLocalBinding or with the proxy's port given to it (PortsOnly, D-175), and a container (podman,
+// apple) does not, so it keeps the entries.
 func (s *Server) runnerReachesLoopback(runnerID string) bool {
 	r := s.cfg.RunnerOf(runnerID)
 	switch r.Kind {
 	case "host":
 		return true
 	case "srt":
-		return r.AllowLocalBinding
+		a, _ := s.cfg.Agent(runnerID)
+		return r.AllowLocalBinding || a.PortsOnly
 	}
 	return false
 }
 
 // proxyPort is the loopback port of the MCP proxy, or 0 when none is configured: the productivity
 // block's port when that block is present, else mcpProxyPort (D-168). The proxy runs on it.
-func (s *Server) proxyPort() int {
-	if pc := s.cfg.Productivity; pc != nil {
-		return pc.ProxyPort
-	}
-	return s.cfg.MCPProxyPort
-}
+func (s *Server) proxyPort() int { return s.cfg.ProxyPort() }
 
 // proxyConfigured says whether the proxy is configured, whether or not it could bind its port: the
 // productivity block configures it, and so does mcpProxyPort.
