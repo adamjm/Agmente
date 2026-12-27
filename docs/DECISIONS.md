@@ -1529,3 +1529,45 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   5. Standard library only; Node is already needed for the wire tests.
 - **Risk, accepted by using it:** the key reaches every app in the owner's developer account, and any program that runs as the owner can read the file. Agents under `srt` cannot, because the owner's home is unreadable there (D-122).
 - **Not chosen:** GitHub Actions, because the Admin key would sit with a public repository.
+
+## D-175 An agent reaches named local ports, not all of them
+- **Date:** 2026-12-27
+- **Status:** approved with `docs/design/simplify-plan.md` ("build out the simplification plan"). Details for D-175 to D-181 are in `docs/design/simplify-build-plan.md`; say so to change one.
+- **Decision:** With a version 2 config, an agent under `srt` gets `localhost:<port>` for the gateway proxy and for a model server on this Mac, and no local binding. The gateway decides this per agent in code. Bob and Claude Code keep all local ports until their probe has passed, because Bob opens a listener of its own.
+- **Amends:** D-122 (`allowLocalBinding`), D-168.
+
+## D-176 One short config file, written by `setup`
+- **Date:** 2026-12-27
+- **Decision:** The version 2 file names the projects folder, the address and the agents. The gateway knows the command, variables and hosts of Bob, Claude Code and the assistant. Program paths and devices live in the state folder. `setup` writes the file and converts an old one, with a preview and a backup; `doctor` checks it. What the short form cannot say goes under `advanced`; what cannot be converted stops the conversion.
+- **Reason:** A person had to write 62 values and understand them at the first problem.
+- **Kept:** Programs, folders and the sandbox are still set on the host only. No socket method reads or changes the config.
+- **Removed:** signed file URLs (D-061 to D-064), `_acpcode/mcp/list` and `mcp/set` (D-084 to D-086, D-089), `productivity setup` and `status` as commands of their own.
+- **Amends:** D-116, D-126, D-167, D-172.
+
+## D-177 Pairing is one action, and the code is worth nothing alone
+- **Date:** 2026-12-27
+- **Decision:** `pair` shows a one-time code. The phone offers its key, both screens show six digits, and a "yes" typed at the Mac gives the phone its token and enrols its key in one step, with no restart. The code opens nothing else, lasts five minutes and takes one offer.
+- **Reason:** The old code was the token itself, so a photo of it was enough, and the key needed three copies by hand.
+- **Amends:** D-161 (a key was enrolled only from standard input; it is still accepted only at the Mac), D-170 item 5, FR-104.
+
+## D-178 One MCP list and one choice per tool
+- **Date:** 2026-12-27
+- **Decision:** MCP servers live on the gateway only. The phone's own list is offered for moving once and then removed. Each tool is Off, Ask or Allow. Allow needs the reason "it only reads" or "it can be undone"; a tool that sends is never Allow. A new or changed tool asks, everywhere. Agents that cannot reach the proxy get no gateway tools, so no agent gets an MCP address or secret.
+- **Weaker, on purpose:** in Productivity a new tool was off and is now Ask, so the model sees the name and description that the server wrote. Nothing runs without the owner.
+- **Supersedes:** D-084, D-086, D-088, D-089. **Amends:** D-107 item 5, D-140, D-160, D-165, D-168, D-170 item 1.
+
+## D-179 Acting without asking is for one session
+- **Date:** 2026-12-27
+- **Decision:** The project switch is removed, and every project and session returns to asking at the upgrade. A person may set one session to act without asking; the app never remembers or preselects it. The assistant is one agent; its shell is a switch in a Productivity session.
+- **Reason:** A switch on a project is easy to forget.
+- **Supersedes:** D-124. **Amends:** D-128 (no "inherit").
+
+## D-180 The gateway keeps a task list of its own
+- **Date:** 2026-12-27
+- **Decision:** Tasks work without any server. A server can be used for tasks or the calendar instead: the gateway proposes how to read it, shows a sample, and the owner approves with the device key. An agent may add a task, which asks; it cannot finish or delete one.
+- **Reason:** A mapping file written by hand stood between the owner and the first task.
+- **Amends:** D-145, D-155.
+
+## D-181 The old config format is read for one more release
+- **Date:** 2026-12-27
+- **Decision:** This build reads both formats. The next release removes the old one. A test counts the config values, keys, commands and example files, so they do not grow back.

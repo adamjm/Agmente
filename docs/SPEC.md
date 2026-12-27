@@ -176,6 +176,17 @@ All findings come from the review doc and from code at the versions below. Sourc
 | FR-109 | The app says when Productivity is off on a gateway, how to turn it on, and lets the person hide the tab. | Should | 28 |
 | FR-110 | A host command builds the app, signs it with an App Store Connect API key and sends it to TestFlight, with no sign-in in Xcode and with the screen locked. It uploads only when told to. | Should | 29 |
 | FR-111 | The API key is never printed, never an argument and never in the repository, and only its owner can read it. | Must | 29 |
+| FR-112 | An agent under `srt` reaches only the local ports it needs, where its probe has passed. The gateway decides this, not the person. | Must | 30 |
+| FR-113 | The config needs only the projects folder and the agents. Programs, devices and known hosts are not in it. | Must | 30 |
+| FR-114 | `setup` writes the config and converts an old one. It shows the result, asks, keeps a backup, and leaves the old file working if anything fails. What it cannot convert, it refuses by name. | Must | 30 |
+| FR-115 | `doctor` says in one line per check what is wrong and how to fix it. | Must | 30 |
+| FR-116 | `pair` connects a phone and enrols its key in one action, with no restart, only after a person at the Mac confirms six digits that both screens show. | Must | 30 |
+| FR-117 | A pairing code alone gives no access, works once and expires after 5 minutes. A key offered with no `pair` running is refused. | Must | 30 |
+| FR-118 | MCP servers live on the gateway only. No agent receives a server's address or secret, whatever its isolation. | Must | 30 |
+| FR-119 | A tool is Off, Ask or Allow. No path sets Allow for a tool that sends, or without the owner's reason that it reads or can be undone. A new or changed tool asks. | Must | 30 |
+| FR-120 | Acting without asking is a setting of one session. It is never remembered, and no project has it. | Must | 30 |
+| FR-121 | The gateway has its own task list, which works with no MCP server. | Must | 30 |
+| FR-122 | A server is used for tasks or the calendar after the owner saw a sample of what is read and signed it. No mapping file is needed. | Must | 30 |
 
 ### 4.2 Non-functional
 
@@ -449,6 +460,19 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 | T-138 | App: a gateway that reports on, off and nothing; hide the tab; turn it on | Today; the setup screen; no tab; hidden for that server only; shown again | FR-109 |
 | T-139 | The release script against a fake Apple API and a fake `xcodebuild`: key install, each refusal, build numbers, uncommitted files, an upload without `--yes`, a refused build | Nothing is uploaded unless told; the key appears in no output or argument | FR-110, FR-111 |
 | T-140 | A release with the real key while the Mac is locked, installed on the iPhone over the internet | The phone shows the new build number and keeps its servers | FR-110 |
+| T-141 | Real `srt` with the ports setting: the allowed port, another port, `::1`, a listen; a turn of each installed agent with and without a gateway tool | Only the allowed port; a recorded table; agents not installed say so | FR-112 |
+| T-142 | Convert the three old examples and compare the loaded configs; convert one that cannot be expressed | Same commands, hosts and folders; refused by name | FR-113, FR-114 |
+| T-143 | `setup` declined, a dry run, a changed or linked file, a failure at each write | The old file still works; nothing left behind; no secret or hash shown | FR-114 |
+| T-144 | `setup` on a clean machine, then start the gateway; `doctor` with each fault | Starts; one line names each fault and its fix | FR-114, FR-115 |
+| T-145 | Pair: a good run; a copied code with no yes; a second offer; a wrong and an expired code; a key with no `pair` running; the secret used for a normal connection | Connected and enrolled with no restart; every other case gives nothing | FR-116, FR-117 |
+| T-146 | App: pair with matching digits, each refusal, a failure while saving, an opened link | Saved whole or not at all; a link starts nothing | FR-116, FR-117 |
+| T-147 | Set Allow for a sending tool, and with no reason, by app, CLI, routine and stored row; a new and a changed tool in each kind of session | Refused; asks or is recorded, never runs | FR-119 |
+| T-148 | Phone entries in a session request; a container agent with gateway servers | Not forwarded, audited; no address or secret in the agent's log | FR-118 |
+| T-149 | Upgrade a database with a project and sessions set to act alone; call the removed method | All ask; method not found | FR-120 |
+| T-150 | App: Tools, the three choices, moving the phone's list, the session choice, Options, the shell switch | As the build contract says; nothing is preselected | FR-119, FR-120 |
+| T-151 | Add, see and finish a task on a new install with no server; an agent adds one | Works; the agent's asks first | FR-121 |
+| T-152 | Propose and set a source for a good, a prose and a not allowed tool; a bad signature; changed bytes | Sample shown; plain reason; refused; nothing stored | FR-122 |
+| T-153 | Count the example's values, the keys, the listed commands and the example files | 5, 8 and `advanced`, 4, 1 | FR-113 |
 
 ## 8. Risks and open questions
 

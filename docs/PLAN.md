@@ -492,6 +492,20 @@ Guide: `docs/TESTFLIGHT.md`. Decision D-174.
 - [x] **29.1** `scripts/testflight.mjs`, its tests in `scripts/check.sh`, and the privacy manifest. Closes T-139. Done 2026-12-27 (RESULTS).
 - [!] **29.2** First release with the real key. Closes T-140. BLOCKED: needs the owner's API key and app entry.
 
+## Phase 30: one simple configuration (approved 2026-12-27)
+
+Why: `docs/design/simplify-plan.md`. Contract: `docs/design/simplify-build-plan.md`. Decisions D-175 to D-181. Built by Haiku agents, each stage reviewed by a Sonnet agent, the whole by an Opus agent.
+
+- [ ] **30.1** Ports instead of all local access, and the probe. Closes T-141.
+- [ ] **30.2** Version 2 config, conversion, `setup`, `doctor`, `devices`; the old parts removed. Closes T-142, T-143, T-144.
+- [ ] **30.3** `pair` on the gateway and in the app. Depends: 30.2. Closes T-145, T-146.
+- [ ] **30.4** One MCP list, one choice per tool. Closes T-147, T-148.
+- [ ] **30.5** Session approval, Options, one Assistant. Closes T-149, T-150.
+- [ ] **30.6** The gateway's task list, and using a server by preview. Closes T-151, T-152.
+- [ ] **30.7** One-page guide, reference, counts. Closes T-153.
+- [ ] **30.8** Opus review of the whole, fixes, full checks, RESULTS. Depends: all.
+- [ ] **30.9** Remove the old config format, one release after 30.2 (D-181).
+
 ## Design alignment (D-152, 2026-12-24)
 
 Plan: `docs/design/design-alignment-plan.md`.
