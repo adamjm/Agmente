@@ -35,6 +35,21 @@ final class NativeWebSocketConnectionTests: XCTestCase {
         await connection.close()
     }
 
+    /// Pairing depends on this: the Mac's `hello` can arrive in the same packet as the 101 response.
+    func testAMessageSentWithTheHandshakeIsReceived() async throws {
+        let server = try LoopbackWebSocketServer(firstText: "hello") { client in
+            _ = try await client.readFrame()
+        }
+        let url = try await server.start()
+        defer { server.stop() }
+
+        let connection = NativeWebSocketConnection(url: url)
+        try await connection.connect(headers: [:])
+        let event = try await connection.receive()
+        XCTAssertEqual(event, .text("hello"))
+        await connection.close()
+    }
+
     func testFracpcodedMessageIsReassembled() async throws {
         let server = try LoopbackWebSocketServer { client in
             try await client.sendFrame(opcode: 0x1, payload: Data("ab".utf8), fin: false)

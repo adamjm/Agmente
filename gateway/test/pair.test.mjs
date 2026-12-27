@@ -7,9 +7,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import WebSocket, { WebSocketServer } from 'ws';
 import { auth, connect, FAKE_AGENT, gatewayCommand, makeDirs, rpc, sleep, spawnGateway } from './helpers.mjs';
 
 const sha256hex = (data) => createHash('sha256').update(data).digest('hex');
@@ -107,14 +109,28 @@ function newPhone() {
   };
 }
 
-/** Open /pair with a secret. Resolves { status, phone } where phone.ws is open when status is 101. */
-async function openPair(url, secret, phone = newPhone(), headers = {}) {
-  const res = await connect(`${url}pair`, { Authorization: `Bearer ${secret}`, ...headers });
-  if (res.status !== 101) return { status: res.status, phone };
-  phone.ws = res.ws;
-  res.ws.on('message', (d) => phone.inbox.push(JSON.parse(d.toString())));
-  res.ws.on('close', (code, reason) => { phone.closed = { code, reason: reason.toString() }; });
-  return { status: 101, phone };
+/**
+ * Open /pair with a secret. Resolves { status, phone } where phone.ws is open when status is 101. The listeners
+ * are set before the socket opens: the Mac's hello can arrive in the same packet as the upgrade response, and
+ * a listener added after `connect` resolves would miss it.
+ */
+function openPair(url, secret, phone = newPhone(), headers = {}) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${url}pair`, { headers: { Authorization: `Bearer ${secret}`, ...headers }, perMessageDeflate: false });
+    ws.on('message', (d) => phone.inbox.push(JSON.parse(d.toString())));
+    ws.on('close', (code, reason) => {
+      if (phone.ws === ws) phone.closed = { code, reason: reason.toString() };
+    });
+    ws.once('open', () => {
+      phone.ws = ws;
+      resolve({ status: 101, phone });
+    });
+    ws.once('unexpected-response', (req, res) => {
+      req.destroy();
+      resolve({ status: res.statusCode, phone });
+    });
+    ws.once('error', reject);
+  });
 }
 
 async function nextFrom(phone, type, ms = 8000) {
@@ -131,10 +147,64 @@ async function waitClosed(phone, ms = 8000) {
   return phone.closed;
 }
 
-/** The phone sends its offer and waits for the Mac's check. Returns the check. */
+/** The commitment the phone checks: SHA-256 of the domain, the gateway id and the nonce (pairing.Commit). */
+const commitmentFor = (gatewayId, nonce) => sha256hex(`acpcode-pair-commit-v2\n${gatewayId}\n${nonce}`);
+
+/**
+ * A copy of the app's rule (GatewayPairingMachine, tested in ACPClient): the check's nonce and gateway id must make
+ * the commitment that the hello sent. Returns the digits, or null when the phone refuses and shows none. It shows
+ * that what the gateway sends gives the phone enough to refuse; it does not test the app.
+ */
+function phoneDigits(hello, check, phone, secret) {
+  if (commitmentFor(check.gatewayId, check.nonce) !== hello.commit) return null;
+  return digitsFor(check.gatewayId, check.nonce, phone.der, secret);
+}
+
+/**
+ * The phone waits for the Mac's hello, sends its offer, and waits for the check. The check must match the
+ * commitment. Returns the check.
+ */
 async function offer(phone, name = "Adam's iPhone") {
+  const h = await nextFrom(phone, 'hello');
   phone.ws.send(JSON.stringify({ type: 'offer', version: 1, name, publicKey: phone.pem }));
-  return nextFrom(phone, 'check');
+  const check = await nextFrom(phone, 'check');
+  assert.equal(commitmentFor(check.gatewayId, check.nonce), h.commit, 'the check does not match the commitment');
+  return check;
+}
+
+/**
+ * A man in the middle: a relay on loopback between the phone and the gateway. The gateway's `check` goes through
+ * `mutate` first, so the phone receives what the attacker chose. Everything else passes unchanged.
+ */
+async function relay(gatewayUrl, secret, mutate = null) {
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((r) => wss.once('listening', r));
+  const { port } = wss.address();
+  const sockets = [];
+  wss.on('connection', (client) => {
+    const upstream = new WebSocket(`${gatewayUrl}pair`, { headers: { Authorization: `Bearer ${secret}` } });
+    sockets.push(client, upstream);
+    upstream.on('message', (d) => {
+      const msg = JSON.parse(d.toString());
+      client.send(JSON.stringify(mutate && msg.type === 'check' ? mutate(msg) : msg));
+    });
+    upstream.on('close', () => client.close());
+    client.on('message', (d) => { if (upstream.readyState === WebSocket.OPEN) upstream.send(d.toString()); });
+    client.on('close', () => upstream.close());
+  });
+  return {
+    url: `ws://127.0.0.1:${port}/`,
+    async close() {
+      for (const s of sockets) s.terminate();
+      await new Promise((r) => wss.close(r));
+    },
+  };
+}
+
+/** Nothing was stored: no devices file, or an empty list. */
+async function nothingStored(file) {
+  if (!existsSync(file)) return true;
+  return (await deviceList(file)).length === 0;
 }
 
 const deviceList = async (file) => JSON.parse(await readFile(file, 'utf8')).devices;
@@ -662,3 +732,93 @@ test('a /pair socket sends at most four messages: the fifth closes it with 1008'
 });
 
 // The window's five minutes are covered by the Go tests on a fake clock: a real wait is too long here.
+
+test('the Mac says hello with a commitment before any offer, and the check answers it', async () => {
+  const h = await boot();
+  try {
+    const cli = runPair(h.configFile);
+    await cli.waitFor('acpcode-pair:2?');
+    const { secret } = codeFrom(cli.out());
+    const { phone } = await openPair(h.gw.url, secret);
+    const hello = await nextFrom(phone, 'hello');
+    assert.deepEqual(Object.keys(hello).sort(), ['commit', 'type']);
+    assert.match(hello.commit, /^[0-9a-f]{64}$/);
+    assert.equal(phone.inbox[0], hello, 'hello is the first message');
+    assert.ok(!phone.inbox.some((m) => m.type === 'check'), 'the check came before any offer');
+    const check = await offer(phone);
+    assert.equal(commitmentFor(check.gatewayId, check.nonce), hello.commit);
+    cli.child.kill('SIGINT');
+    await cli.exited;
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a man in the middle who changes the nonce is refused by the phone, and nothing is stored', async () => {
+  const h = await boot();
+  const cli = runPair(h.configFile);
+  let mitm = null;
+  try {
+    await cli.waitFor('acpcode-pair:2?');
+    const { secret } = codeFrom(cli.out());
+    mitm = await relay(h.gw.url, secret, (msg) => ({ ...msg, nonce: (msg.nonce[0] === '0' ? '1' : '0') + msg.nonce.slice(1) }));
+    const { status, phone } = await openPair(mitm.url, secret);
+    assert.equal(status, 101);
+    const hello = await nextFrom(phone, 'hello');
+    phone.ws.send(JSON.stringify({ type: 'offer', version: 1, name: 'Mitm', publicKey: phone.pem }));
+    const check = await nextFrom(phone, 'check');
+    assert.equal(phoneDigits(hello, check, phone, secret), null, 'the phone accepted a changed nonce');
+    assert.ok(await nothingStored(h.devicesFile));
+  } finally {
+    if (mitm) await mitm.close();
+    cli.child.kill('SIGINT');
+    await cli.exited;
+    await h.cleanup();
+  }
+});
+
+test('a man in the middle who changes the gateway id is refused by the phone, and nothing is stored', async () => {
+  const h = await boot();
+  const cli = runPair(h.configFile);
+  let mitm = null;
+  try {
+    await cli.waitFor('acpcode-pair:2?');
+    const { secret } = codeFrom(cli.out());
+    mitm = await relay(h.gw.url, secret, (msg) => ({ ...msg, gatewayId: msg.gatewayId === 'f'.repeat(32) ? '0'.repeat(32) : 'f'.repeat(32) }));
+    const { status, phone } = await openPair(mitm.url, secret);
+    assert.equal(status, 101);
+    const hello = await nextFrom(phone, 'hello');
+    phone.ws.send(JSON.stringify({ type: 'offer', version: 1, name: 'Mitm', publicKey: phone.pem }));
+    const check = await nextFrom(phone, 'check');
+    assert.equal(phoneDigits(hello, check, phone, secret), null, 'the phone accepted a changed gateway id');
+    assert.ok(await nothingStored(h.devicesFile));
+  } finally {
+    if (mitm) await mitm.close();
+    cli.child.kill('SIGINT');
+    await cli.exited;
+    await h.cleanup();
+  }
+});
+
+test('through a relay that changes nothing, the phone computes the digits the Mac shows', async () => {
+  const h = await boot();
+  const cli = runPair(h.configFile);
+  let mitm = null;
+  try {
+    await cli.waitFor('acpcode-pair:2?');
+    const { secret } = codeFrom(cli.out());
+    mitm = await relay(h.gw.url, secret);
+    const { phone } = await openPair(mitm.url, secret);
+    const hello = await nextFrom(phone, 'hello');
+    phone.ws.send(JSON.stringify({ type: 'offer', version: 1, name: 'Relay', publicKey: phone.pem }));
+    const check = await nextFrom(phone, 'check');
+    const digits = phoneDigits(hello, check, phone, secret);
+    assert.ok(digits, 'the phone refused an unchanged check');
+    await cli.waitFor(`Does the phone show ${digits.slice(0, 3)} ${digits.slice(3)}?`);
+    cli.child.kill('SIGINT');
+    await cli.exited;
+  } finally {
+    if (mitm) await mitm.close();
+    await h.cleanup();
+  }
+});

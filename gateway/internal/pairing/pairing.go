@@ -1,12 +1,24 @@
 // Package pairing holds the pure parts of pairing a phone (simplify-build-plan stage 3, D-177): the
-// one-time secret, the six digits both screens show, the device id, the phone's name, and the
-// window the secret opens. It does no I/O and starts no timers; the server runs the window's clock.
+// one-time secret, the commitment and the six digits, the device id, the phone's name, and the window
+// the secret opens. It does no I/O and starts no timers; the server runs the window's clock.
 //
 // The phone opens /pair with the secret as its bearer token. The Mac keeps only the SHA-256 of the
-// secret. The digits join the gateway id, a fresh nonce, the phone's key and that hash, so both
-// screens show the same number only for the key the Mac holds. They guard against a second phone with
-// a copied code. They do not guard against someone who can read and change the TLS connection: that one
-// chooses the nonce the phone gets, and can try nonces until the numbers match. TLS is what stops it.
+// secret. On every accepted /pair socket the Mac first sends a commitment: the SHA-256 of the gateway id
+// and a fresh nonce. It sends the nonce only after the phone has sent its key. The phone keeps the first
+// commitment and refuses a nonce or a gateway id that does not make it. The digits join the gateway id,
+// the nonce, the phone's key and the secret's hash.
+//
+// What this gives against someone who holds the secret and can read and change the TLS connection: they
+// have to send their own key before they see the Mac's nonce, and have to fix the nonce and gateway id
+// they give the phone before they see the phone's key. So they cannot search for values that make both
+// screens agree; the numbers match only by chance, about one in a million for each window. The person
+// types yes only when the numbers are the same, so that key is not paired. A second phone with a copied
+// code is caught the same way: the phone in the person's hand does not show the Mac's number.
+//
+// What it does not give: the digits protect the Mac, not the phone. The phone saves what `paired` brings
+// without a tap of its own, so a server that passes TLS can pair the phone with itself. And someone who
+// only relays the messages reads the token. TLS stops both, with the client certificate where the proxy
+// in front asks for one.
 package pairing
 
 import (
@@ -27,6 +39,9 @@ import (
 
 // Domain is the first line of the digits' input. A change here changes the digits on both sides.
 const Domain = "acpcode-pair-v2"
+
+// CommitDomain is the first line of the commitment's input. A change here changes it on both sides.
+const CommitDomain = "acpcode-pair-commit-v2"
 
 // WindowLength is how long a window stays open: five minutes, as the contract says.
 const WindowLength = 5 * time.Minute
@@ -67,6 +82,14 @@ func Nonce() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(raw), nil
+}
+
+// Commit is the commitment the Mac sends before the phone offers: SHA-256 hex of CommitDomain, the gateway
+// id and the nonce, joined by newlines with no newline at the end. The nonce is sealed inside it until the
+// phone has sent its key, so a man in the middle cannot pick a nonce that suits the key it has seen.
+func Commit(gatewayID, nonce string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{CommitDomain, gatewayID, nonce}, "\n")))
+	return hex.EncodeToString(sum[:])
 }
 
 // Digits are the six digits both sides show. spki is the phone's key as SubjectPublicKeyInfo DER;

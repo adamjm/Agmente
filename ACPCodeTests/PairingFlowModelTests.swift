@@ -109,6 +109,25 @@ final class PairingFlowModelTests: XCTestCase {
         XCTAssertNil(model.savedServerId)
     }
 
+    /// The Mac's check did not match the commitment it sent first: the phone shows no digits, removes the key it made,
+    /// and says so in one plain sentence. Nothing is saved.
+    func testACommitmentMismatchSavesNothingAndRemovesTheKey() async throws {
+        let writer = PairingTestWriter()
+        let keys = PairingTestKeys()
+        let model = PairingFlowModel(code: try code(), writer: writer, keys: keys, defaults: defaults) { _, _, _ in
+            .failed(.commitMismatch)
+        }
+
+        model.start()
+        await waitForFinish(model)
+
+        XCTAssertEqual(model.phase, .failed(GatewayPairingFailure.commitMismatch.message))
+        XCTAssertFalse(GatewayPairingFailure.commitMismatch.message.contains("\n"))
+        XCTAssertTrue(writer.servers.isEmpty)
+        XCTAssertTrue(keys.keys.isEmpty, "the key made for a changed check is removed")
+        XCTAssertNil(model.savedServerId)
+    }
+
     /// The gateway accepted the phone, but the phone could not save the server: the person is told, and no key stays.
     func testAPairingThatCannotBeSavedSaysSoAndKeepsNoKey() async throws {
         let writer = PairingTestWriter()

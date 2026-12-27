@@ -214,10 +214,11 @@ final class KeychainDeviceKeyStore: DeviceKeyStore {
     }
 }
 
-/// The ids a gateway server needs before a change can be signed. The gateway id is typed (or pasted) from the
-/// `enrol-device` output. The device id is the one the gateway reports for this device in `_acpcode/device/key`;
-/// the person types it only for a gateway that does not report it. Neither is secret, and neither is taken from
-/// the network. Kept in UserDefaults, one entry per server id.
+/// The ids a gateway server needs before a change can be signed. A pairing saves both as the Mac sent them on the
+/// pairing connection (the gateway id is the one its first commitment was made over). Without a pairing, the gateway
+/// id is typed (or pasted) from the `enrol-device` output, and the device id is the one the gateway reports for this
+/// device in `_acpcode/device/key`; the person types it only for a gateway that does not report it. Neither is
+/// secret. Kept in UserDefaults, one entry per server id.
 struct DeviceApprovalPins: Equatable {
     var gatewayID: String
     var deviceID: String

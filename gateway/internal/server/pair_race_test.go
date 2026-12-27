@@ -296,6 +296,9 @@ func TestASilentPhoneDoesNotDelayTheCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
+	if _, _, err := ws.Read(ctx); err != nil { // hello; the commitment comes before the offer
+		t.Fatal(err)
+	}
 	offer, _ := json.Marshal(map[string]any{"type": "offer", "version": 1, "name": "Mute", "publicKey": phoneKeyPEM(t)})
 	if err := ws.Write(ctx, websocket.MessageText, offer); err != nil {
 		t.Fatal(err)
