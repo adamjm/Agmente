@@ -1,9 +1,8 @@
-package prodsetup
+package setup
 
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,21 +31,17 @@ func executable(path string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }
 
-// installHint says how to get each program, and which flag names its path.
+// installHint says how to get each program. Setup prints it when the program is not on PATH.
 var installHint = map[string]string{
-	"srt": "install it with: npm install -g @anthropic-ai/sandbox-runtime, or pass its path with --srt",
-	"omp": "install oh-my-pi version 19 (npm package @oh-my-pi/pi-coding-agent), or pass its path with --omp",
+	"srt":              "install the sandbox with: npm install -g @anthropic-ai/sandbox-runtime",
+	"bob":              "install IBM Bob Shell with: npm install -g @ibm/bob@2.0.9",
+	"claude-agent-acp": "install the Claude Code adapter with: npm install -g @agentclientprotocol/claude-agent-acp",
+	"claude":           "install Claude Code with: npm install -g @anthropic-ai/claude-code",
+	"omp":              "install oh-my-pi version 19 with: npm install -g @oh-my-pi/pi-coding-agent@19",
 }
 
-// findProgram returns the path of a program: the one given, else the one PATH finds.
-func findProgram(env Env, given, name string) (string, error) {
-	if given != "" {
-		abs, err := filepath.Abs(given)
-		if err != nil || !executable(abs) {
-			return "", refuse("%s is not an executable program", given)
-		}
-		return abs, nil
-	}
+// findProgram returns the full path of the program PATH finds.
+func findProgram(env Env, name string) (string, error) {
 	found, err := env.LookPath(name)
 	if err != nil {
 		return "", refuse("cannot find %s on PATH: %s", name, installHint[name])
@@ -235,8 +230,8 @@ func shimOf(env Env, path string, home string) string {
 // runs (step 5). A program inside the home folder needs its own folder and the folder that holds the
 // outermost node_modules of its real path (or the folder of the real file when there is none): bun
 // lists that folder to find its modules, and omp does not start without it (RESULTS 2026-12-25). A
-// program outside the home needs nothing. --allow-read adds to that, under the same rules.
-func allowReadFor(programs []string, extra []string, g guard) ([]string, error) {
+// program outside the home needs nothing.
+func allowReadFor(programs []string, g guard) ([]string, error) {
 	var out []string
 	add := func(p string) {
 		if !slices.Contains(out, p) {
@@ -255,54 +250,33 @@ func allowReadFor(programs []string, extra []string, g guard) ([]string, error) 
 			add(filepath.Dir(real))
 		}
 	}
-	computed := slices.Clone(out)
-	var named []string
-	for _, e := range extra {
-		abs, err := filepath.Abs(e)
-		if err != nil {
-			return nil, refuse("--allow-read %s is not a path", e)
-		}
-		named = append(named, abs)
-		add(abs)
+	// A folder setup worked out must not hold the person's own files, and must not be one the sandbox
+	// may never read. There is no way to accept either: omp goes in a folder of its own.
+	name := ""
+	if len(programs) > 0 {
+		name = filepath.Base(programs[0])
 	}
-	// A folder setup worked out by itself must not hold the person's own files. Naming it is a choice.
-	for _, p := range computed {
+	for _, p := range out {
 		if why := g.refused(p); why != "" {
-			return nil, refuse("omp needs the sandbox to read all of %s, which is %s. Install omp in a folder of its own, then name it with --omp", p, why)
+			return nil, refuse("%s needs the sandbox to read all of %s, which is %s. Install %s in a folder of its own, then run setup again", name, p, why, name)
 		}
-		if n := personalFiles(p); n != "" && !slices.Contains(named, p) {
-			return nil, refuse("omp needs the sandbox to read all of %s, which holds %s. Install omp in a folder of its own, or accept that with --allow-read %s", p, n, p)
+		if n := personalFiles(p); n != "" {
+			return nil, refuse("%s needs the sandbox to read all of %s, which holds %s. Install %s in a folder of its own, then run setup again", name, p, n, name)
 		}
 	}
 	slices.Sort(out)
-	for _, p := range out {
-		if why := g.refused(p); why != "" {
-			return nil, refuse("cannot allow the sandbox to read %s: it is %s. Leave it out of --allow-read, or name a narrower folder", p, why)
-		}
-	}
 	// A folder inside another one on the list adds nothing.
 	return slices.DeleteFunc(slices.Clone(out), func(p string) bool {
 		return slices.ContainsFunc(out, func(q string) bool { return q != p && config.Within(p, q) })
 	}), nil
 }
 
-// programsFor lists the programs the sandboxed agent runs: omp, and the interpreter named in omp's
-// #! line. interpDir is the folder of an interpreter found on PATH, "" when none is needed or the
-// folder is one the system always has (/usr/bin, /bin): the gateway must then start with it on PATH.
-// Warnings name an interpreter that cannot be found.
-func programsFor(env Env, omp string) (paths []string, interpDir string, warnings []string) {
-	paths = []string{omp}
-	interp, name := interpreterOf(env, resolved(omp))
-	switch {
-	case interp != "":
-		paths = append(paths, interp)
-		if dir := filepath.Dir(interp); dir != "/usr/bin" && dir != "/bin" {
-			interpDir = dir
-		}
-	case name != "":
-		warnings = append(warnings, fmt.Sprintf("omp runs with %s, which is not on PATH here: the sandbox must find it too", name))
+// programsFor lists the files a program runs from: itself, and the interpreter its #! line names.
+func programsFor(env Env, program string) []string {
+	if interp, _ := interpreterOf(env, resolved(program)); interp != "" {
+		return []string{program, interp}
 	}
-	return paths, interpDir, warnings
+	return []string{program}
 }
 
 // ompVersion asks omp for its version. The gateway starts only omp 19.x (D-146, checkOmpVersion), so
@@ -315,14 +289,14 @@ func ompVersion(env Env, path string) (string, error) {
 		if interp, name := interpreterOf(env, resolved(path)); interp == "" && name != "" {
 			return "", refuse("%s does not run: it needs %s, which is not on PATH. Put %s on PATH and run setup again", path, name, name)
 		}
-		return "", refuse("%s did not answer --version. Check that it runs, or name another with --omp", path)
+		return "", refuse("%s did not answer --version. Check that it runs, then run setup again", path)
 	}
 	m := versionPattern.FindStringSubmatch(string(out))
 	if m == nil {
-		return "", refuse("%s gave no version. Name omp 19 with --omp", path)
+		return "", refuse("%s gave no version. Install omp 19, then run setup again", path)
 	}
 	if m[1] != "19" {
-		return "", refuse("omp is version %s, and the workspace runs only version 19. Install @oh-my-pi/pi-coding-agent version 19, or name it with --omp", m[0])
+		return "", refuse("omp is version %s, and the workspace runs only version 19. Install @oh-my-pi/pi-coding-agent version 19, then run setup again", m[0])
 	}
 	return m[0], nil
 }

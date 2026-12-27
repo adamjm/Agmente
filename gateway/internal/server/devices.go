@@ -80,12 +80,22 @@ func (s *Server) revokeKey(device string) error {
 	return err
 }
 
+// ForgetDevice drops what the gateway's store holds for a phone that left: its signing key (the key
+// is revoked, not deleted) and its push token. The running gateway and `devices remove` both call it,
+// so the two cannot disagree about what a removed phone keeps.
+func ForgetDevice(ctx context.Context, st *store.Store, identity, device string) error {
+	var keyErr error
+	if _, err := st.RevokeDeviceKey(ctx, device, time.Now().UTC().Format("2006-01-02T15:04:05.000Z")); err != nil && !errors.Is(err, store.ErrNoDeviceKey) {
+		keyErr = err
+	}
+	_, pushErr := st.DeletePushToken(ctx, identity, device)
+	return errors.Join(keyErr, pushErr)
+}
+
 // forget drops what the gateway holds for a phone that left. A failure is audited: the phone is
 // refused already, because it is off the list.
 func (s *Server) forget(t config.Token) error {
-	keyErr := s.revokeKey(t.ID)
-	_, pushErr := s.store.DeletePushToken(context.Background(), t.Identity, t.ID)
-	if err := errors.Join(keyErr, pushErr); err != nil {
+	if err := ForgetDevice(context.Background(), s.store, t.Identity, t.ID); err != nil {
 		s.audit.Log("store_error", audit.Fields{Identity: t.Identity, Device: t.ID, Reason: "device_cleanup"})
 		return err
 	}

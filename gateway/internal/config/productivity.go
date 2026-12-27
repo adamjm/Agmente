@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,6 +55,9 @@ type productivityCheck struct {
 	stateDir      string
 	listenPort    int64
 	connectorPort int
+	// mayMake lets the workspace folder be missing, when the folder above it is there: setup checks
+	// a file before it makes the folder.
+	mayMake bool
 }
 
 // validateProductivity checks the productivity block. A null or missing block is off (nil, no
@@ -79,7 +84,7 @@ func validateProductivity(v *jsonv.Value, in productivityCheck) (*Productivity, 
 	if ws, isStr := v.Get("workspace").StringValue(); !isStr || !filepath.IsAbs(ws) {
 		add("productivity.workspace must be an absolute path to the workspace folder inside a project root")
 		ok = false
-	} else if real, msg := checkWorkspace(filepath.Clean(ws), in.roots, in.stateDir); msg != "" {
+	} else if real, msg := checkWorkspace(filepath.Clean(ws), in.roots, in.stateDir, in.mayMake); msg != "" {
 		add("productivity.workspace %s", msg)
 		ok = false
 	} else {
@@ -252,12 +257,19 @@ func validateProductivity(v *jsonv.Value, in productivityCheck) (*Productivity, 
 // checkWorkspace returns the workspace with links followed, or the reason it is refused. The agent
 // can write everything in the workspace, so it must not be, or contain, a project root or the state
 // folder. A workspace that cannot be resolved is refused: the gateway cannot check it.
-func checkWorkspace(ws string, roots []string, stateDir string) (string, string) {
+func checkWorkspace(ws string, roots []string, stateDir string, mayMake bool) (string, string) {
 	real, err := filepath.EvalSymlinks(ws)
+	toMake := false
+	if _, lerr := os.Lstat(ws); err != nil && mayMake && errors.Is(lerr, fs.ErrNotExist) {
+		var above string
+		if above, err = filepath.EvalSymlinks(filepath.Dir(ws)); err == nil {
+			real, toMake = filepath.Join(above, filepath.Base(ws)), true
+		}
+	}
 	if err != nil {
 		return "", "cannot be resolved; the folder must exist inside a project root"
 	}
-	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+	if info, err := os.Stat(real); !toMake && (err != nil || !info.IsDir()) {
 		return "", "must be a folder"
 	}
 	if !inAny(real, roots) {

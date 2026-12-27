@@ -13,7 +13,7 @@ import (
 
 // knownAgent is one agent the gateway knows by id.
 type knownAgent struct {
-	program string   // the key in programs.json (prodsetup's program names)
+	program string   // the key in programs.json (the setup program names)
 	args    []string // the arguments after the program
 	env     []string // the variables the agent may receive, from the gateway's environment
 	hosts   []string // hosts the agent always reaches; claude's host comes from its secrets file

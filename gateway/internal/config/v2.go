@@ -960,12 +960,25 @@ func v2Error(err error, defaultWorkspace string) error {
 }
 
 // loadV2 expands a version 2 file and checks it, with errors in its own key names.
-func loadV2(raw *jsonv.Value, configPath string, readPrograms readProgramsFunc) (*Config, error) {
+// Check reads a version 2 file that is not on disk yet, the way the gateway will read it from
+// configPath. programs is the programs.json that goes with it. The workspace folder may be missing.
+// Setup uses it, so it never writes a file that does not load.
+func Check(text []byte, configPath string, programs []byte) (*Config, error) {
+	raw, err := jsonv.Parse(text)
+	if err != nil {
+		return nil, &Error{[]string{fmt.Sprintf("the new config is not valid JSON: %v", err)}}
+	}
+	return loadV2(raw, configPath, func(stateDir string, roots []string, _ bool) (map[string]Program, error) {
+		return parsePrograms(programs, stateDir, roots)
+	}, true)
+}
+
+func loadV2(raw *jsonv.Value, configPath string, readPrograms readProgramsFunc, mayMake bool) (*Config, error) {
 	expanded, err := expandV2(raw, configPath, readPrograms)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := validate(expanded, true)
+	cfg, err := validate(expanded, true, mayMake)
 	if err != nil {
 		def := ""
 		if raw.Get("advanced").Get("productivity").Get("workspace").IsNull() {

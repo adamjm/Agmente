@@ -1,13 +1,8 @@
 // Command acpcode-gateway is the authenticated ACP gateway (SPEC 6.4).
 //
-//	acpcode-gateway --config <file> [--dry-run]
-//	acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]
-//	acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]
-//	acpcode-gateway --config <file> revoke-token <device-id>
-//	acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]   (the gateway's MCP list, D-107)
-//	acpcode-gateway --config <file> mcp-server mapping put <id> < mapping.json | mapping delete <id>   (productivity mappings, D-145)
-//	acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule ...   (FR-55)
-//	acpcode-gateway --config <file> productivity setup|status [flags]   (the productivity workspace, D-172)
+// With no command it runs the gateway. The commands people use are setup, pair, doctor and devices
+// (`acpcode-gateway help`). The others are for tests and the Mac admin, and keep their own flags.
+// The config file is ~/.acpcode/config.json unless --config names another.
 package main
 
 import (
@@ -24,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,57 +32,144 @@ import (
 	"acpcode/gateway/internal/store"
 )
 
-const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> mcp-server mapping put <id> | mapping delete <id>\n       acpcode-gateway --config <file> routine put|list\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n       acpcode-gateway --config <file> enrol-device <device-id> < public-key.pem\n       acpcode-gateway --config <file> device-key list | revoke <device-id>\n       acpcode-gateway --config <file> productivity setup|status [flags]\n"
+// usage is the help for the gateway's own run and for a bad argument.
+const usage = "Usage: acpcode-gateway [--config <file>] [--dry-run]     run the gateway\n" +
+	"       acpcode-gateway [--config <file>] setup | pair | doctor | devices | help\n"
 
 // pidFileName is the running gateway's process id, in the state directory. revoke-token signals it.
 const pidFileName = "gateway.pid"
 
-func main() {
-	if len(os.Args) > 1 && os.Args[1] == "pair" {
-		os.Exit(pairCommand(os.Args[2:], os.Stdout, os.Stderr, isTerminal(os.Stdout)))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "new-token" {
-		os.Exit(newToken(os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "revoke-token" {
-		os.Exit(revokeTokenCommand(os.Args[2], os.Args[4:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 4 && os.Args[1] == "--config" && os.Args[3] == "mcp-server" && os.Args[4] == "mapping" {
-		os.Exit(mappingCommand(append(os.Args[1:3:3], os.Args[5:]...), os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "mcp-server" {
-		os.Exit(mcpServerCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "enrol-device" {
-		os.Exit(enrolDeviceCommand(os.Args[2], os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "device-key" {
-		os.Exit(deviceKeyCommand(os.Args[2], os.Args[4:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "routine" {
-		os.Exit(routineCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "harness" {
-		os.Exit(harnessCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "productivity" {
-		os.Exit(productivityCommand(os.Args[2], os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "tool-rule" {
-		os.Exit(toolRuleCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
-	}
-	os.Exit(run(os.Args[1:]))
+// command is one word on the command line. run gets the config file ("" for the default) and the
+// words after the command. listed commands are shown by help.
+type command struct {
+	run    func(cfg string, args []string) int
+	listed bool
+	about  string
 }
 
-func run(args []string) int {
+// commands is the table of commands. The first four are the ones people use; the rest keep their
+// flags and are not listed.
+func commands() map[string]command {
+	return map[string]command{
+		"setup": {run: setupCommand, listed: true, about: "set up this Mac, or convert an old config file"},
+		"pair": {run: func(_ string, args []string) int {
+			return pairCommand(args, os.Stdout, os.Stderr, isTerminal(os.Stdout))
+		}, listed: true, about: "pair a phone so it can connect"},
+		"doctor":  {run: doctorCommand, listed: true, about: "check the setup and say what is wrong"},
+		"devices": {run: devicesCommand, listed: true, about: "list paired phones; devices remove <id> removes one"},
+		"new-token": {run: func(_ string, args []string) int {
+			return newToken(args, os.Stdout, os.Stderr)
+		}},
+		"revoke-token": {run: func(cfg string, args []string) int {
+			return revokeTokenCommand(orDefault(cfg), args, os.Stdout, os.Stderr)
+		}},
+		"mcp-server": {run: func(cfg string, args []string) int {
+			if len(args) > 0 && args[0] == "mapping" {
+				return mappingCommand(withConfig(cfg, args[1:]), os.Stdin, os.Stdout, os.Stderr)
+			}
+			return mcpServerCommand(withConfig(cfg, args), os.Stdin, os.Stdout, os.Stderr)
+		}},
+		"enrol-device": {run: func(cfg string, args []string) int {
+			return enrolDeviceCommand(orDefault(cfg), args, os.Stdin, os.Stdout, os.Stderr)
+		}},
+		"device-key": {run: func(cfg string, args []string) int {
+			return deviceKeyCommand(orDefault(cfg), args, os.Stdout, os.Stderr)
+		}},
+		"routine": {run: func(cfg string, args []string) int {
+			return routineCommand(withConfig(cfg, args), os.Stdin, os.Stdout, os.Stderr)
+		}},
+		"harness": {run: func(cfg string, args []string) int {
+			return harnessCommand(withConfig(cfg, args), os.Stdout, os.Stderr)
+		}},
+		"tool-rule": {run: func(cfg string, args []string) int {
+			return toolRuleCommand(withConfig(cfg, args), os.Stdout, os.Stderr)
+		}},
+	}
+}
+
+// orDefault is the config file given, else the default one.
+func orDefault(cfg string) string {
+	if cfg == "" {
+		return defaultConfigPath()
+	}
+	return cfg
+}
+
+// withConfig puts the config file in front of the words of a command that reads it as a flag.
+func withConfig(cfg string, args []string) []string {
+	return append([]string{"--config", orDefault(cfg)}, args...)
+}
+
+// defaultConfigPath is ~/.acpcode/config.json; a process with no home folder gets a name that fails
+// at load, which says what to do.
+func defaultConfigPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "config.json"
+	}
+	return filepath.Join(home, ".acpcode", "config.json")
+}
+
+// printHelp lists the commands people use, and says what a bare run does.
+func printHelp(w io.Writer) {
+	fmt.Fprint(w, "acpcode-gateway lets your phone use the coding agents on this Mac.\n\n")
+	fmt.Fprint(w, "Usage: acpcode-gateway [--config <file>] [command]\n")
+	fmt.Fprint(w, "With no command the gateway runs. The config file is ~/.acpcode/config.json unless --config names another.\n\n")
+	fmt.Fprint(w, "Commands:\n")
+	names := []string{}
+	for name, c := range commands() {
+		if c.listed {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(w, "  %-9s %s\n", name, commands()[name].about)
+	}
+	fmt.Fprintf(w, "  %-9s %s\n", "help", "show this list")
+	fmt.Fprint(w, "\nRun a command with -h to see its flags.\n")
+}
+
+func main() {
+	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// dispatch reads the optional --config first, then the command, and runs it.
+func dispatch(args []string, stdout, stderr io.Writer) int {
+	cfg := ""
+	if len(args) >= 2 && args[0] == "--config" {
+		cfg, args = args[1], args[2:]
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+			printHelp(stdout)
+			return 0
+		}
+		return run(cfg, args)
+	}
+	if args[0] == "help" {
+		printHelp(stdout)
+		return 0
+	}
+	c, ok := commands()[args[0]]
+	if !ok {
+		fmt.Fprintf(stderr, "acpcode-gateway: %q is not a command.\n", args[0])
+		printHelp(stderr)
+		return 2
+	}
+	return c.run(cfg, args[1:])
+}
+
+func run(cfgArg string, args []string) int {
 	fs := flag.NewFlagSet("acpcode-gateway", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	configPath := fs.String("config", "", "config file")
+	configPath := fs.String("config", cfgArg, "config file")
 	dryRun := fs.Bool("dry-run", false, "validate the config, print a summary and exit")
-	if err := fs.Parse(args); err != nil || *configPath == "" || fs.NArg() > 0 {
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
+	*configPath = orDefault(*configPath)
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {

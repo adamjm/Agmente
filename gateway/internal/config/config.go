@@ -200,13 +200,13 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 	if version == 2 {
 		return nil, &Error{[]string{"this is a version 2 file: it is read with its own path (Load)"}}
 	}
-	return validate(raw, false)
+	return validate(raw, false, false)
 }
 
 // validate checks a version 1 tree, or the tree a version 2 file expands to (v2 = true). The two
 // differ only where a version 2 file has no tokens of its own: its devices are read from the state
 // folder by Load.
-func validate(raw *jsonv.Value, v2 bool) (*Config, error) {
+func validate(raw *jsonv.Value, v2, mayMake bool) (*Config, error) {
 	var errs []string
 	add := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 
@@ -395,6 +395,7 @@ func validate(raw *jsonv.Value, v2 bool) (*Config, error) {
 		stateDir:      stateDir,
 		listenPort:    port,
 		connectorPort: connectorCfg.Port,
+		mayMake:       mayMake,
 	})
 	errs = append(errs, prodErrs...)
 
@@ -762,9 +763,9 @@ func Load(path string) (*Config, error) {
 	}
 	var cfg *Config
 	if version == 2 {
-		cfg, err = loadV2(raw, path, programsFromState)
+		cfg, err = loadV2(raw, path, programsFromState, false)
 	} else {
-		cfg, err = validate(raw, false)
+		cfg, err = validate(raw, false, false)
 	}
 	if err != nil {
 		return nil, err

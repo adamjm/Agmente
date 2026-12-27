@@ -1,4 +1,4 @@
-package prodsetup
+package setup
 
 import (
 	"bytes"

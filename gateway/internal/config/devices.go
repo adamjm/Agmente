@@ -55,7 +55,14 @@ func AddDevices(tokens []Token, devs []devices.Device) ([]Token, error) {
 		if !slices.Contains(TokenScopes, scope) {
 			return nil, fmt.Errorf("device %q has an unknown scope: \"full\", \"intent\" or \"connector\"", d.ID)
 		}
+		// An entry identical to one already listed is the same phone: setup writes the devices of a
+		// converted file before its config, so a crash between the two leaves exactly this.
+		listed := false
 		for _, t := range out {
+			if t.ID == d.ID && t.SHA256 == d.SHA256 {
+				listed = true
+				break
+			}
 			if t.ID == d.ID {
 				return nil, fmt.Errorf("device id %q is also a token id in the config file", d.ID)
 			}
@@ -63,7 +70,9 @@ func AddDevices(tokens []Token, devs []devices.Device) ([]Token, error) {
 				return nil, fmt.Errorf("device %q has the same token as an entry in the config file", d.ID)
 			}
 		}
-		out = append(out, Token{ID: d.ID, Identity: d.Identity, SHA256: d.SHA256, Scope: scope})
+		if !listed {
+			out = append(out, Token{ID: d.ID, Identity: d.Identity, SHA256: d.SHA256, Scope: scope})
+		}
 	}
 	return out, nil
 }

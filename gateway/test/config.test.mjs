@@ -126,9 +126,22 @@ test('unreadable and non-JSON config files are refused', async () => {
   const missing = spawnSync(cmd, [...args, '--config', '/nonexistent/acpcode.json', '--dry-run'], { encoding: 'utf8' });
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /cannot read \/nonexistent\/acpcode\.json/);
-  const noArg = spawnSync(cmd, args, { encoding: 'utf8' });
-  assert.equal(noArg.status, 2);
-  assert.match(noArg.stderr, /Usage: .*--config <file> \[--dry-run\]/);
+  // With no --config the gateway reads ~/.acpcode/config.json. A home with no such file says so,
+  // and names the file, instead of printing usage.
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'acpcode-home-'));
+  try {
+    const noArg = spawnSync(cmd, args, { encoding: 'utf8', env: { ...process.env, HOME: home } });
+    assert.equal(noArg.status, 1);
+    assert.match(noArg.stderr, /cannot read .*\.acpcode\/config\.json/);
+    const badFlag = spawnSync(cmd, [...args, '--no-such-flag'], { encoding: 'utf8' });
+    assert.equal(badFlag.status, 2);
+    assert.match(badFlag.stderr, /Usage: acpcode-gateway \[--config <file>\] \[--dry-run\]/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('the dry run applies defaults and prints no token hashes', async () => {

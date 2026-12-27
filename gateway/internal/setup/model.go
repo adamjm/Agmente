@@ -1,8 +1,9 @@
-package prodsetup
+package setup
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -47,6 +48,9 @@ type modelAddr struct {
 	changed bool   // the host was this Mac, so it is saved as localhost
 }
 
+// errNoServer is a model server that cannot be reached at all.
+var errNoServer = errors.New("the server did not answer")
+
 // lookupTimeout bounds the name lookup of a model host (step 6).
 const lookupTimeout = 3 * time.Second
 
@@ -85,17 +89,17 @@ func thisMachine(env Env, host string) bool {
 func parseModelURL(env Env, raw string) (modelAddr, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Opaque != "" {
-		return modelAddr{}, refuse("--model-url is not a web address")
+		return modelAddr{}, refuse("that is not a web address")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return modelAddr{}, refuse("--model-url must start with http:// or https://")
+		return modelAddr{}, refuse("the address must start with http:// or https://")
 	}
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return modelAddr{}, refuse("--model-url must not hold a user name, query or fragment (a key goes in --model-key-env, not in the address)")
+		return modelAddr{}, refuse("the address must not hold a user name, query or fragment: a key never goes in the address")
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return modelAddr{}, refuse("--model-url needs a host")
+		return modelAddr{}, refuse("the address needs a host")
 	}
 	path := strings.TrimSuffix(u.EscapedPath(), "/")
 	changed := false
@@ -192,7 +196,7 @@ func fetchModels(ctx context.Context, env Env, fetch, key string) ([]string, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("the server did not answer")
+		return nil, errNoServer
 	}
 	defer resp.Body.Close()
 	switch {
@@ -241,6 +245,13 @@ func parseModelList(data []byte) ([]string, error) {
 	return ids, nil
 }
 
+// modelInput is what the person gave for the assistant's model server: the address, the model id
+// when more than one is listed (or the list cannot be read), and the name of the key's variable.
+type modelInput struct {
+	URL, Model, KeyEnv string
+	Key                string // the key to send; "" reads KeyEnv from this shell
+}
+
 // modelResult is what step 6 decided: the settings to save, the sandbox domain and the warnings.
 type modelResult struct {
 	settings ompmodel.Settings
@@ -250,8 +261,8 @@ type modelResult struct {
 
 // modelStep reads the model server and picks the model (step 6). It needs --model-url, or uses
 // --model when the list cannot be read.
-func modelStep(ctx context.Context, env Env, opts Options) (modelResult, error) {
-	addr, err := parseModelURL(env, opts.ModelURL)
+func modelStep(ctx context.Context, env Env, in modelInput) (modelResult, error) {
+	addr, err := parseModelURL(env, in.URL)
 	if err != nil {
 		return modelResult{}, err
 	}
@@ -263,10 +274,12 @@ func modelStep(ctx context.Context, env Env, opts Options) (modelResult, error) 
 	if p := strings.TrimSuffix(urlPath(addr.fetch), "/"); strings.HasSuffix(p, "/models") {
 		res.warnings = append(res.warnings, "the address ends in /models: the address is normally the base, such as .../v1, and the list is read from /models under it")
 	}
-	keyEnv := opts.ModelKeyEnv
-	key := ""
+	keyEnv := in.KeyEnv
+	key := in.Key
 	if keyEnv != "" {
-		key = env.Getenv(keyEnv)
+		if key == "" {
+			key = env.Getenv(keyEnv)
+		}
 		if key == "" {
 			res.warnings = append(res.warnings, fmt.Sprintf("%s is not set in this shell: the model list is read without a key", keyEnv))
 		}
@@ -276,7 +289,7 @@ func modelStep(ctx context.Context, env Env, opts Options) (modelResult, error) 
 	}
 	ids, ferr := fetchModels(ctx, env, addr.fetch, key)
 	if ferr != nil {
-		if opts.Model == "" {
+		if in.Model == "" {
 			hint := ""
 			if p := urlPath(addr.fetch); p == "" || p == "/" {
 				hint = fmt.Sprintf(". The address has no path: many servers need %s/v1", addr.fetch)
@@ -290,7 +303,7 @@ func modelStep(ctx context.Context, env Env, opts Options) (modelResult, error) 
 		res.warnings = append(res.warnings, fmt.Sprintf("the server lists %d models; only the first %d are offered", len(ids), maxListedModels))
 		ids = ids[:maxListedModels]
 	}
-	model := opts.Model
+	model := in.Model
 	switch {
 	case model != "":
 		if ids != nil && !slices.Contains(ids, model) {

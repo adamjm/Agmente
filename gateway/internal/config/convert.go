@@ -89,6 +89,11 @@ func Convert(old []byte, opt ConvertOptions) (Conversion, error) {
 	// Devices already paired live in the state folder; the new file list keeps them.
 	paired, err := devices.Read(cfg.StateDir)
 	if err == nil {
+		// A device identical to a token of the old file is already in the new list (a re-run after
+		// a crash between the writes): it is kept once, from the file's own tokens.
+		paired = slices.DeleteFunc(paired, func(d devices.Device) bool {
+			return slices.ContainsFunc(cfg.FileTokens, func(t Token) bool { return t.ID == d.ID && t.SHA256 == d.SHA256 })
+		})
 		_, err = AddDevices(cfg.FileTokens, paired)
 	}
 	if err != nil {
@@ -849,13 +854,7 @@ func (c *converter) result() (Conversion, error) {
 
 // check reads the new file as the gateway would, so setup never writes one that does not start.
 func (c *converter) check(out Conversion) error {
-	v, err := jsonv.Parse(out.Config)
-	if err != nil {
-		return err
-	}
-	_, err = loadV2(v, c.opt.ConfigPath, func(stateDir string, roots []string, _ bool) (map[string]Program, error) {
-		return parsePrograms(out.Programs, stateDir, roots)
-	})
+	_, err := Check(out.Config, c.opt.ConfigPath, out.Programs)
 	if err == nil {
 		_, err = devices.Parse(out.Devices)
 	}
