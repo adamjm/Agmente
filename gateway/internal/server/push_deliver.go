@@ -108,6 +108,9 @@ func (s *Server) deliverPush(ctx context.Context, p *pushDelivery, job pushJob) 
 		if ctx.Err() != nil {
 			return
 		}
+		if !s.deviceListed(t.Identity, t.Device) {
+			continue // the phone was removed or revoked: it gets nothing more
+		}
 		if !isRunEvent(job.event) && s.subscribedDevice(job.sessionID, t.Identity, t.Device) {
 			continue
 		}

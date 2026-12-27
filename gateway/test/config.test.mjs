@@ -161,8 +161,35 @@ test('the dry run applies defaults and prints no token hashes', async () => {
   assert.equal(run.stdout.includes(hashToken(TOKEN)), false, 'no hash in the summary');
 });
 
-test('the example config passes the dry run', async () => {
-  const { readFileSync } = await import('node:fs');
-  const run = await dryRun(readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
-  assert.equal(run.status, 0, run.stderr);
+test('the example config passes the dry run, with its folders and programs file made', async () => {
+  // The example names /Users/you paths and needs a programs file from setup (version 2). The test
+  // puts both in a temp folder, as check.sh does, and leaves the example text otherwise as written.
+  const { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'acpcode-example-'));
+  try {
+    mkdirSync(join(root, 'projects', 'workspace'), { recursive: true });
+    mkdirSync(join(root, 'state'), { recursive: true });
+    writeFileSync(join(root, 'claude.env'), 'ANTHROPIC_AUTH_TOKEN=unused\n', { mode: 0o600 });
+    const text = readFileSync(new URL('../config.example.json', import.meta.url), 'utf8')
+      .replaceAll('/Users/you/acpcode/projects', join(root, 'projects'))
+      .replaceAll('/Users/you/acpcode/claude.env', join(root, 'claude.env'));
+    writeFileSync(join(root, 'config.json'), text, { mode: 0o600 });
+    const programs = {
+      version: 1,
+      programs: {
+        bob: { path: '/opt/homebrew/bin/bob' },
+        'claude-agent-acp': { path: '/opt/homebrew/bin/claude-agent-acp' },
+        omp: { path: '/opt/homebrew/bin/omp' },
+        srt: { path: '/opt/homebrew/bin/srt' },
+      },
+    };
+    writeFileSync(join(root, 'state', 'programs.json'), JSON.stringify(programs), { mode: 0o600 });
+    const [cmd, ...args] = gatewayCommand();
+    const run = spawnSync(cmd, [...args, '--config', join(root, 'config.json'), '--dry-run'], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(run.status, 0, run.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

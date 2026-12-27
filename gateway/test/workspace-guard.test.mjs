@@ -64,7 +64,6 @@ test('writes into the workspace are refused, under a case variant of its path to
   try {
     const projectId = h.workspace.id;
     for (const [method, params] of [
-      ['_acpcode/mcp/set', { projectId, name: 'x', disabled: false, alwaysAllow: ['send'] }],
       ['_acpcode/skills/put', { projectId, scope: 'project', name: 'a', content: 'x' }],
       ['_acpcode/skills/delete', { projectId, scope: 'project', name: 'a' }],
       ['_acpcode/files/upload', { projectId, path: 'a.txt', contentBase64: 'eA==' }],

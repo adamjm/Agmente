@@ -113,8 +113,8 @@ func validateProductivity(v *jsonv.Value, in productivityCheck) (*Productivity, 
 		if r.Runner.Kind != "srt" {
 			add("productivity.%s: runner \"%s\" needs runner.kind \"srt\" (the omp runners run only under the sandbox)", key, id)
 			ok = false
-		} else if !r.Runner.AllowLocalBinding {
-			add("productivity.%s: runner \"%s\" needs runner.allowLocalBinding true (omp reaches its model proxy on localhost)", key, id)
+		} else if !r.Runner.AllowLocalBinding && !r.PortsOnly {
+			add("productivity.%s: runner \"%s\" needs localhost access: runner.allowLocalBinding true, or the version 2 ports-only setting (omp reaches its model proxy on localhost)", key, id)
 			ok = false
 		}
 		regions := append([]string{in.stateDir}, in.roots...)
@@ -346,8 +346,8 @@ func checkWorkspaceRunner(id string, in productivityCheck) string {
 	if r.Runner.Kind != "srt" {
 		return fmt.Sprintf("productivity.runners: runner \"%s\" needs runner.kind \"srt\" (workspace runners run only under the sandbox)", id)
 	}
-	if !r.Runner.AllowLocalBinding {
-		return fmt.Sprintf("productivity.runners: runner \"%s\" needs runner.allowLocalBinding true (the harness reaches its model proxy on localhost)", id)
+	if !r.Runner.AllowLocalBinding && !r.PortsOnly {
+		return fmt.Sprintf("productivity.runners: runner \"%s\" needs localhost access: runner.allowLocalBinding true, or the version 2 ports-only setting (the harness reaches its model proxy on localhost)", id)
 	}
 	regions := append([]string{in.stateDir}, in.roots...)
 	if bin := r.Command[0]; filepath.IsAbs(bin) && inAny(bin, regions) {

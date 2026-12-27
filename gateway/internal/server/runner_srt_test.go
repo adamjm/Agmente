@@ -170,6 +170,19 @@ func TestSRTLocalBindingIsForTheAgentOnly(t *testing.T) {
 	}
 }
 
+// TestSRTLocalBindingFollowsTheAgentsOwnBlock: under version 2 Bob and Claude Code carry
+// allowLocalBinding in their own runner block, and the shared block is off. The agent must still
+// get localhost (D-175, D-126 per-runner block).
+func TestSRTLocalBindingFollowsTheAgentsOwnBlock(t *testing.T) {
+	f := newSRTFixture(t, "/opt/homebrew/bin/srt")
+	f.cfg.Runner.AllowLocalBinding = false
+	f.cfg.Runners[0].Runner = config.Runner{Kind: "srt", SRT: "/opt/homebrew/bin/srt", AllowLocalBinding: true}
+	agent := srtSpec{agent: true, localhost: true}
+	if !f.runner.settings(f.project, f.home, agent).Network.AllowLocalBinding {
+		t.Fatal("the agent's own allowLocalBinding is ignored: it reads the shared block")
+	}
+}
+
 func TestSRTSettingsFileIsPrivateAndValidJSON(t *testing.T) {
 	f := newSRTFixture(t, "/opt/homebrew/bin/srt")
 	path, err := f.runner.writeSettings("x-agent", f.runner.settings(f.project, f.home, srtSpec{}))

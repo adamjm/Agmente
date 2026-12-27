@@ -149,7 +149,7 @@ func (r *srtRunner) settings(p store.Project, home string, spec srtSpec) srtSett
 		if port := r.cfg.ProxyPort(); port > 0 {
 			domains = append(domains, "localhost:"+strconv.Itoa(port))
 		}
-	case r.cfg.Runner.AllowLocalBinding:
+	case r.cfg.RunnerOf(a.ID).AllowLocalBinding: // the agent's own block, else the shared one
 		// Bob's HTTP client sends even a loopback request through srt's proxy, which refuses a
 		// host that is not listed. An MCP URL must use the name localhost (config refuses IP literals).
 		domains = append(append([]string{}, domains...), "localhost")

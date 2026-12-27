@@ -34,7 +34,7 @@ const killGrace = 2 * time.Second
 const Version = "0.3.0-dev"
 
 // extensions lists the _acpcode/* method groups this gateway serves (D-026).
-var extensions = []string{"projects", "sessions", "approvals", "git", "push", "files", "files2", "mcpAdmin", "tail"}
+var extensions = []string{"projects", "sessions", "approvals", "git", "push", "files2", "mcpAdmin", "tail"}
 
 //go:embed default-initialize.json
 var defaultInitialize []byte // Bob 2.0.9's initialize result (F-11), until an agent has started
@@ -114,15 +114,18 @@ type Server struct {
 	draft draftMgr // the routine draft in progress and its maps (routine_draft.go)
 
 	revokedMu sync.Mutex      // guards revoked
+	tokenMu   sync.RWMutex    // guards tokens
+	tokens    []config.Token  // the phones that may connect (devices.go)
 	revoked   map[string]bool // token ids refused at every upgrade and request (token_revoke.go)
 }
 
 func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 	s := &Server{
-		cfg:   cfg,
-		audit: logger,
-		store: db,
-		rand:  rand.Reader,
+		cfg:    cfg,
+		tokens: cfg.Tokens,
+		audit:  logger,
+		store:  db,
+		rand:   rand.Reader,
 		limiter: newFailureLimiter(int(cfg.Limits.AuthFailuresPerWindow),
 			time.Duration(cfg.Limits.AuthWindowSeconds)*time.Second,
 			time.Duration(cfg.Limits.LockoutSeconds)*time.Second),
@@ -431,16 +434,6 @@ func (s *Server) route(ctx context.Context, c *client, msg *jsonv.Value, method 
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// The files host serves signed files only, and never the ACP socket (D-061, ARCHITECTURE 2.5).
-	if s.isFilesHost(r) {
-		if isUpgrade(r) {
-			s.audit.Log("reject", audit.Fields{Client: clientKey(r, s.cfg.TrustProxy), Status: 403, Reason: "files_host"})
-			reject(w, http.StatusForbidden, nil)
-			return
-		}
-		s.serveFile(w, r)
-		return
-	}
 	if isUpgrade(r) {
 		s.handleUpgrade(w, r)
 		return
@@ -495,7 +488,7 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 3. Token (FR-1).
-	entry := findToken(s.cfg.Tokens, r.Header.Get("Authorization"))
+	entry := s.lookupToken(r.Header.Get("Authorization"))
 	if entry == nil {
 		s.limiter.recordFailure(client)
 		s.audit.Log("reject", audit.Fields{Client: client, Status: 401, Reason: "token"})
@@ -541,11 +534,16 @@ func (s *Server) handleConnection(ws clientConn, entry *config.Token, clientAddr
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := newClient(ctx, ws, who, s.cfg.Limits.MaxMessageBytes, func() { s.audit.Log("client_slow", with(who, audit.Fields{})) })
+	c.token = entry
 	s.audit.Log("connect", with(who, audit.Fields{}))
 
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
 	s.mu.Unlock()
+	// The list may have changed between the upgrade check and now (devices.go).
+	if !s.stillPaired(*entry) {
+		c.closeWith(deviceClosedCode, "device removed")
+	}
 	defer func() {
 		close(c.done)
 		left := s.unsubscribeAll(c)
@@ -616,6 +614,11 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 	}
 	method, hasMethod := msg.Get("method").StringValue()
 	id := msg.Get("id")
+	if c.token != nil && !s.stillPaired(*c.token) {
+		s.audit.Log("device_removed", with(who, audit.Fields{Method: method}))
+		c.closeWith(deviceClosedCode, "device removed")
+		return
+	}
 	if s.isRevoked(who.Device) {
 		// A token revoked since the socket opened: its next message closes the socket (token_revoke.go).
 		s.audit.Log("token_revoked", with(who, audit.Fields{Method: method}))

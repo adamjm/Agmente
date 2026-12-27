@@ -7,8 +7,8 @@ providers:
       type: openai-models-list
     # input lists what a model accepts. "image" marks vision-capable models.
     # Vision status comes from each model's config.json (vision_config present) on the oMLX host, 2026-11-27.
-    # baseUrl is the container view of the Mac (Apple container runner). seed-omp-srt-homes.sh rewrites it to
-    # localhost for the srt runner.
+    # baseUrl is the container view of the Mac (Apple container runner): deploy/omp-project.Containerfile
+    # bakes this file into the image.
     models:
       # Vision-capable (image + text)
       - id: Qwen4-35B-A3B-4bit

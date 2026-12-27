@@ -125,7 +125,6 @@ type Config struct {
 	Roots         []string
 	StateDir      string
 	Limits        Limits
-	Files         *Files // signed file URLs (PLAN 5.3); nil when off
 	// SecretsFile is the absolute path of agent.secretsFile, "" when absent (PLAN 4.2). It holds
 	// NAME=value lines; the gateway reads it at each agent start and never stores the values.
 	SecretsFile string
@@ -134,6 +133,11 @@ type Config struct {
 	// SecretsIgnored are names in the file that envPassthrough does not list. They are ignored and
 	// logged by name only.
 	SecretsIgnored []string
+	// FileTokens are the tokens the config file holds (version 1 only). Tokens is the full list: these
+	// plus the paired devices of the state folder (devices.json), which Load adds.
+	FileTokens []Token
+	// IgnoredKeys are keys of the old file that this build no longer uses. The gateway audits them.
+	IgnoredKeys []string
 	// Connector is the remote connector block (D-095). Enabled is false unless the block says so.
 	Connector Connector
 	// GitHosts are the hosts a git remote and a git credential may name (D-105). Default github.com.
@@ -183,11 +187,26 @@ func IsLoopbackAddress(address string) bool {
 	return loopbackIPv4.MatchString(a)
 }
 
-// Validate checks a parsed config and returns a normalized copy, or an *Error.
+// Validate checks a parsed version 1 config and returns a normalized copy, or an *Error. A version 2
+// file needs its state folder, so it is read by Load.
 func Validate(raw *jsonv.Value) (*Config, error) {
 	if raw == nil || raw.Kind != jsonv.Object {
 		return nil, &Error{[]string{"config must be a JSON object"}}
 	}
+	version, err := fileVersion(raw)
+	if err != nil {
+		return nil, &Error{[]string{err.Error()}}
+	}
+	if version == 2 {
+		return nil, &Error{[]string{"this is a version 2 file: it is read with its own path (Load)"}}
+	}
+	return validate(raw, false)
+}
+
+// validate checks a version 1 tree, or the tree a version 2 file expands to (v2 = true). The two
+// differ only where a version 2 file has no tokens of its own: its devices are read from the state
+// folder by Load.
+func validate(raw *jsonv.Value, v2 bool) (*Config, error) {
 	var errs []string
 	add := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 
@@ -214,7 +233,7 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 	if t := raw.Get("tokens"); t != nil && t.Kind == jsonv.Array {
 		tokenValues = t.Arr
 	}
-	if len(tokenValues) == 0 {
+	if !v2 && len(tokenValues) == 0 {
 		add("tokens must hold at least one entry")
 	}
 	seen := map[string]bool{}
@@ -256,6 +275,13 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 	}
 
 	agents := parseAgents(raw, add)
+	if v2 {
+		// A version 2 agent that the gateway does not run with local ports gets the narrow setting
+		// (D-175). The version 1 form keeps what runner.allowLocalBinding says.
+		for i := range agents.specs {
+			agents.specs[i].PortsOnly = PortsOnly(agents.specs[i].Command)
+		}
+	}
 	secretsFile, secretNames, secretsIgnored := agents.secretsFile, agents.secretNames, agents.secretsIgnored
 
 	var roots []string
@@ -350,8 +376,12 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 		add("limits.maxAgentsPerIdentity must not exceed limits.maxAgentsTotal")
 	}
 
-	filesCfg, filesErrs := validateFiles(raw.Get("files"))
-	errs = append(errs, filesErrs...)
+	// The files block (signed file URLs) is removed (simplify-build-plan 2.5). An old file may still
+	// hold it: it is ignored, and the gateway audits that once at start.
+	var ignored []string
+	if !raw.Get("files").IsNull() {
+		ignored = append(ignored, "files")
+	}
 
 	connectorCfg, connectorErrs := validateConnector(raw.Get("connector"))
 	errs = append(errs, connectorErrs...)
@@ -390,12 +420,13 @@ func Validate(raw *jsonv.Value) (*Config, error) {
 	return &Config{
 		MCPProxyPort:   mcpProxyPort,
 		Push:           pushCfg,
-		Files:          filesCfg,
 		Runner:         runner,
 		ListenHost:     host,
 		ListenPort:     int(port),
 		TrustProxy:     trustProxy,
 		Tokens:         tokens,
+		FileTokens:     tokens,
+		IgnoredKeys:    ignored,
 		Runners:        agents.runners(),
 		DefaultRunner:  agents.defaultRunner,
 		SecretsFile:    secretsFile,
@@ -711,7 +742,8 @@ func validHTTPSOrigin(s string) bool {
 	return true
 }
 
-// Load reads, parses and validates a config file.
+// Load reads, parses and validates a config file of either version, then adds the paired devices of
+// its state folder to Tokens (devices.go). A damaged devices file stops the load (K1).
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -721,7 +753,31 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, &Error{[]string{fmt.Sprintf("%s is not valid JSON: %v", path, err)}}
 	}
-	return Validate(raw)
+	if raw == nil || raw.Kind != jsonv.Object {
+		return nil, &Error{[]string{"config must be a JSON object"}}
+	}
+	version, err := fileVersion(raw)
+	if err != nil {
+		return nil, &Error{[]string{err.Error()}}
+	}
+	var cfg *Config
+	if version == 2 {
+		cfg, err = loadV2(raw, path, programsFromState)
+	} else {
+		cfg, err = validate(raw, false)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDevicesWritable(cfg); err != nil {
+		return nil, &Error{[]string{err.Error()}}
+	}
+	tokens, err := TokensWithDevices(cfg.StateDir, cfg.FileTokens)
+	if err != nil {
+		return nil, &Error{[]string{err.Error()}}
+	}
+	cfg.Tokens = tokens
+	return cfg, nil
 }
 
 func errnoName(err error) string {

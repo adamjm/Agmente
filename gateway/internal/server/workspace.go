@@ -40,7 +40,6 @@ const workspaceReason = "productivity"
 // sessions MCP servers. The auto-approve methods refuse it themselves (autoapprove.go). The other
 // methods that name a project only read, or only tighten the gateway's own lists.
 var workspaceWrites = map[string]string{
-	"_acpcode/mcp/set":                "projectId",
 	"_acpcode/mcp/servers/setEnabled": "sessionId",
 	"_acpcode/skills/put":             "projectId",
 	"_acpcode/skills/delete":          "projectId",
@@ -147,12 +146,19 @@ func (s *Server) projectIsWorkspace(ctx context.Context, projectID string) (bool
 	return p != nil && p.Kind == store.KindProductivity, nil
 }
 
+// localAccess reports whether a runner may reach localhost: its own allowLocalBinding, or the
+// version 2 ports-only setting of its agent (D-175). A forgotten bool therefore fails closed.
+func localAccess(cfg *config.Config, runner string) bool {
+	a, ok := cfg.Agent(runner)
+	return cfg.RunnerOf(runner).AllowLocalBinding || (ok && a.PortsOnly)
+}
+
 // workspaceRunnerAllowed reports whether a runner may run in the workspace: the configured omp
 // runners and the productivity.runners list (D-164), each under srt with local binding. The block
 // must be on (D-138). Whether its harness is proved is checked separately (harness_gate.go).
 func (s *Server) workspaceRunnerAllowed(runner string) bool {
 	pc := s.cfg.Productivity
-	if pc == nil || runner == "" || s.cfg.RunnerOf(runner).Kind != "srt" || !s.cfg.RunnerOf(runner).AllowLocalBinding {
+	if pc == nil || runner == "" || s.cfg.RunnerOf(runner).Kind != "srt" || !localAccess(s.cfg, runner) {
 		return false
 	}
 	return runner == pc.Runner || runner == pc.ShellRunner || slices.Contains(pc.Runners, runner)

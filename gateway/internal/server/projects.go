@@ -88,7 +88,7 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 	if rerr := s.workspaceExtensionRefusal(ctx, who, method, params); rerr != nil {
 		return nil, rerr // before any handler below writes (workspace.go)
 	}
-	if result, rerr, handled := s.serveMCPConfig(ctx, who, method, params); handled {
+	if result, rerr, handled := s.serveMCPServers(ctx, who, method, params); handled { // D-107
 		return result, rerr
 	}
 	if result, rerr, handled := s.serveDeviceKey(ctx, who, method); handled { // D-163
@@ -184,8 +184,6 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 		return s.deleteGitCredential(ctx, who, params)
 	case "_acpcode/git/push":
 		return s.gitPush(ctx, who, params)
-	case "_acpcode/files/url":
-		return s.fileURL(ctx, who, params)
 	default:
 		return nil, &rpcError{Code: rpcMethodNotFound, Message: "Method not found"}
 	}
