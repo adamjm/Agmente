@@ -124,7 +124,7 @@ func usableTool(tool *store.Tool, live []mcpclient.Tool, rules ...string) bool {
 	if tool == nil || !slices.Contains(rules, effectiveRule(*tool)) || tool.ReviewedHash == "" || tool.ReviewedHash != tool.SchemaHash {
 		return false
 	}
-	return sameDefinition(live, *tool)
+	return sameDefinition(live, tool.Name, tool.SchemaHash)
 }
 
 // storeUsable is usableTool without the server's list: it reads only the catalogue, so a view that

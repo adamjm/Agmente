@@ -491,7 +491,7 @@ func (p *plan) argvPaths() []string {
 
 // ToolInputs turns a server's tool list into catalogue rows. The schema hash is
 // mcpclient.SchemaHash, which the proxy computes again on each live tool: a changed tool gets a new
-// hash and stays off until it is reviewed (FR-55).
+// hash, so it is new again and asks (D-178).
 func ToolInputs(tools []mcpclient.Tool) ([]store.ToolInput, error) {
 	out := make([]store.ToolInput, 0, len(tools))
 	for _, t := range tools {

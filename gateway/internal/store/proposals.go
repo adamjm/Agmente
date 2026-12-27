@@ -39,7 +39,8 @@ type StoredProposal struct {
 
 const proposalColumns = `id, group_id, run_id, routine_id, session_id, server_id, tool_name,
 	args_json, args_hash, original_args_json, revision, summary, source_ref, tentative, state, rehearsal,
-	created, expires, decided_by, COALESCE(decided_at, ''), COALESCE(executed_at, ''), result_code`
+	created, expires, decided_by, COALESCE(decided_at, ''), COALESCE(executed_at, ''), result_code,
+	COALESCE((SELECT schema_hash FROM proposal_tool WHERE proposal_id = proposals.id), '')`
 
 func formatProposalTime(t time.Time) string { return t.UTC().Format(proposalTimeLayout) }
 
@@ -67,7 +68,7 @@ func scanProposal(row interface{ Scan(...any) error }) (StoredProposal, error) {
 	)
 	err := row.Scan(&p.ID, &p.GroupID, &p.RunID, &p.RoutineID, &p.SessionID, &p.ServerID, &p.Tool,
 		&args, &hash, &orig, &revision, &p.Summary, &p.SourceRef, &p.Tentative, &state, &rehearsal,
-		&created, &expires, &p.DecidedBy, &decided, &executed, &p.ResultCode)
+		&created, &expires, &p.DecidedBy, &decided, &executed, &p.ResultCode, &p.SchemaHash)
 	if err != nil {
 		return StoredProposal{}, err
 	}
@@ -128,7 +129,12 @@ func (s *Store) InsertProposal(ctx context.Context, p StoredProposal) error {
 	if p.Rehearsal {
 		rehearsal = 1
 	}
-	_, err = s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO proposals (id, group_id, run_id, routine_id, session_id, server_id, tool_name,
 			args_json, args_hash, original_args_json, revision, summary, source_ref, tentative, state, rehearsal,
 			created, expires, decided_by, decided_at, executed_at, result_code)
@@ -136,8 +142,13 @@ func (s *Store) InsertProposal(ctx context.Context, p StoredProposal) error {
 		p.ID, p.GroupID, p.RunID, p.RoutineID, p.SessionID, p.ServerID, p.Tool,
 		string(p.Args), p.ArgsHash, string(p.OriginalArgs), p.Revision, p.Summary, p.SourceRef, p.Tentative,
 		string(proposals.Pending), rehearsal, formatProposalTime(p.Created), formatProposalTime(p.Expires),
-		p.DecidedBy, nullableTime(p.DecidedAt), nullableTime(p.ExecutedAt), p.ResultCode)
-	return err
+		p.DecidedBy, nullableTime(p.DecidedAt), nullableTime(p.ExecutedAt), p.ResultCode); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO proposal_tool (proposal_id, schema_hash) VALUES (?, ?)`, p.ID, p.SchemaHash); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetProposal returns the proposal with this id, or nil.

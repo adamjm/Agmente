@@ -90,7 +90,8 @@ func TestCurrentListingIsWritten(t *testing.T) {
 		t.Fatalf("a current listing was not written: wrote=%v err=%v", wrote, err)
 	}
 	list, _ := st.ListTools(context.Background(), gw.ID)
-	if len(list) != 1 || list[0].Rule != "off" || list[0].OwnerOff {
-		t.Fatalf("a new tool is not Off and unset by the owner: %+v", list)
+	// A new tool asks until the owner reviews it; it is not off, which only the owner sets (D-178).
+	if len(list) != 1 || list[0].Rule != "asks" || list[0].OwnerOff {
+		t.Fatalf("a new tool is not asks and unset by the owner: %+v", list)
 	}
 }

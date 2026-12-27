@@ -16,6 +16,8 @@ final class GatewayPairingTests: XCTestCase {
     static let vectorNonce = "00112233445566778899aabbccddeeff"
     static let vectorSecret = "Ab3_-" + String(repeating: "x", count: 38)
     static let vectorDigits = "451904"
+    /// The commitment the Mac sends first, for the gateway id and nonce above (contract, simplify-build-plan 3).
+    static let vectorCommit = "293612cff56eb91c9ffd703618c797281b52858720265f27c116fba5fbcaae4b"
 
     static var vectorSPKI: Data { Data(spkiHeader + [0x04] + (0..<64).map { UInt8($0) }) }
 
@@ -123,6 +125,32 @@ final class GatewayPairingTests: XCTestCase {
         XCTAssertNil(GatewayPairingMessage.decode(big), "a message over 8 KiB is refused")
     }
 
+    // MARK: Commitment
+
+    func testTheCommitmentMatchesTheIndependentVector() {
+        XCTAssertEqual(GatewayPairing.commitment(gatewayId: Self.vectorGatewayID, nonce: Self.vectorNonce), Self.vectorCommit)
+    }
+
+    func testAChangedGatewayIdOrNonceChangesTheCommitment() {
+        XCTAssertNotEqual(GatewayPairing.commitment(gatewayId: "fedcba9876543210fedcba9876543210", nonce: Self.vectorNonce), Self.vectorCommit)
+        XCTAssertNotEqual(GatewayPairing.commitment(gatewayId: Self.vectorGatewayID, nonce: "ffeeddccbbaa99887766554433221100"), Self.vectorCommit)
+    }
+
+    func testAHelloIsRead() {
+        XCTAssertEqual(GatewayPairingMessage.decode(#"{"type":"hello","commit":"\#(Self.vectorCommit)"}"#), .hello(commit: Self.vectorCommit))
+    }
+
+    func testBadHellosAreNotRead() {
+        for text in [
+            #"{"type":"hello","commit":"ABC"}"#,                                   // too short
+            #"{"type":"hello","commit":"\#(Self.vectorCommit.uppercased())"}"#,    // not lowercase hex
+            #"{"type":"hello"}"#,                                                   // no commitment
+            #"{"type":42,"commit":"\#(Self.vectorCommit)"}"#,                      // type is not text
+        ] {
+            XCTAssertNil(GatewayPairingMessage.decode(text), text)
+        }
+    }
+
     // MARK: Machine
 
     private func machine() -> GatewayPairingMachine {
@@ -133,8 +161,83 @@ final class GatewayPairingTests: XCTestCase {
         .paired(GatewayPairedDevice(token: token, device: "work-1a2b", identity: "owner", gatewayId: gatewayId))
     }
 
-    func testTheHappyPathShowsDigitsThenPairs() {
+    /// The machine after the Mac's hello and the phone's offer, in the order the client drives it.
+    private func offered(commit: String? = nil) -> GatewayPairingMachine {
         var state = machine()
+        state.receive(.hello(commit: commit ?? Self.vectorCommit))
+        XCTAssertTrue(state.offerAllowed)
+        state.offerSent()
+        return state
+    }
+
+    func testNoOfferIsAllowedBeforeTheHello() {
+        var state = machine()
+        XCTAssertFalse(state.offerAllowed)
+        state.offerSent()
+        XCTAssertEqual(state.state, .failed(.protocolError))
+    }
+
+    func testOneOfferIsAllowedAfterTheHello() {
+        var state = machine()
+        state.receive(.hello(commit: Self.vectorCommit))
+        state.offerSent()
+        XCTAssertFalse(state.offerAllowed)
+        XCTAssertEqual(state.state, .connecting)
+        state.offerSent()
+        XCTAssertEqual(state.state, .failed(.protocolError))
+    }
+
+    func testCheckBeforeTheHelloIsAProtocolError() {
+        var state = machine()
+        state.receive(.check(nonce: Self.vectorNonce, gatewayId: Self.vectorGatewayID))
+        XCTAssertEqual(state.state, .failed(.protocolError))
+    }
+
+    func testCheckBeforeTheOfferIsAProtocolError() {
+        var state = machine()
+        state.receive(.hello(commit: Self.vectorCommit))
+        state.receive(.check(nonce: Self.vectorNonce, gatewayId: Self.vectorGatewayID))
+        XCTAssertEqual(state.state, .failed(.protocolError))
+    }
+
+    func testASecondHelloIsAProtocolError() {
+        var state = offered()
+        state.receive(.hello(commit: Self.vectorCommit))
+        XCTAssertEqual(state.state, .failed(.protocolError))
+    }
+
+    /// The attack the commitment stops: after the key has arrived, a new commitment and a check that matches it. The
+    /// phone keeps the first commitment, so no digits are ever shown for the second.
+    func testASecondCommitmentNeverReplacesTheFirst() {
+        let nonce = "ffeeddccbbaa99887766554433221100"
+        var state = offered()
+        state.receive(.hello(commit: GatewayPairing.commitment(gatewayId: Self.vectorGatewayID, nonce: nonce)))
+        XCTAssertEqual(state.state, .failed(.protocolError))
+        state.receive(.check(nonce: nonce, gatewayId: Self.vectorGatewayID))
+        XCTAssertEqual(state.state, .failed(.protocolError))
+    }
+
+    func testAChangedNonceIsRefusedBeforeAnyDigitsAreShown() {
+        var state = offered()
+        state.receive(.check(nonce: "ffeeddccbbaa99887766554433221100", gatewayId: Self.vectorGatewayID))
+        XCTAssertEqual(state.state, .failed(.commitMismatch))
+    }
+
+    func testAChangedGatewayIdIsRefusedBeforeAnyDigitsAreShown() {
+        var state = offered()
+        state.receive(.check(nonce: Self.vectorNonce, gatewayId: "fedcba9876543210fedcba9876543210"))
+        XCTAssertEqual(state.state, .failed(.commitMismatch))
+    }
+
+    func testAPairedAfterACommitmentMismatchIsNotTaken() {
+        var state = offered()
+        state.receive(.check(nonce: "ffeeddccbbaa99887766554433221100", gatewayId: Self.vectorGatewayID))
+        state.receive(paired(gatewayId: Self.vectorGatewayID))
+        XCTAssertEqual(state.state, .failed(.commitMismatch))
+    }
+
+    func testTheHappyPathShowsDigitsThenPairs() {
+        var state = offered()
         state.receive(.check(nonce: Self.vectorNonce, gatewayId: Self.vectorGatewayID))
         XCTAssertEqual(state.state, .waiting(digits: Self.vectorDigits))
         state.receive(paired(gatewayId: Self.vectorGatewayID))
@@ -148,14 +251,14 @@ final class GatewayPairingTests: XCTestCase {
     }
 
     func testPairedForAnotherGatewayIsAProtocolError() {
-        var state = machine()
+        var state = offered()
         state.receive(.check(nonce: Self.vectorNonce, gatewayId: Self.vectorGatewayID))
         state.receive(paired(gatewayId: "ffffffffffffffffffffffffffffffff"))
         XCTAssertEqual(state.state, .failed(.protocolError))
     }
 
     func testASecondCheckIsAProtocolError() {
-        var state = machine()
+        var state = offered()
         state.receive(.check(nonce: Self.vectorNonce, gatewayId: Self.vectorGatewayID))
         state.receive(.check(nonce: Self.vectorNonce, gatewayId: Self.vectorGatewayID))
         XCTAssertEqual(state.state, .failed(.protocolError))
@@ -186,7 +289,7 @@ final class GatewayPairingTests: XCTestCase {
     }
 
     func testTheFirstFailureIsKept() {
-        var state = machine()
+        var state = offered()
         state.receive(.check(nonce: Self.vectorNonce, gatewayId: Self.vectorGatewayID))
         state.receive(.refused(reason: "declined"))
         state.socketClosed()
@@ -196,7 +299,7 @@ final class GatewayPairingTests: XCTestCase {
 
     func testEveryFailureIsOnePlainSentenceAndNeverShowsTheSecret() {
         let all: [GatewayPairingFailure] = [.declined, .expired, .used, .badKey, .badOffer, .rateLimited, .unreachable,
-                                            .closed, .protocolError, .timedOut, .cancelled]
+                                            .closed, .protocolError, .timedOut, .cancelled, .commitMismatch]
         for failure in all {
             XCTAssertTrue(failure.message.hasSuffix("."), failure.message)
             // Two short sentences at most: some texts are the contract's own two-sentence wording.
@@ -265,8 +368,13 @@ final class GatewayPairingTests: XCTestCase {
         .text(#"{"type":"check","nonce":"\#(nonce)","gatewayId":"\#(gateway)"}"#)
     }
 
+    private func hello(_ commit: String? = nil) -> WebSocketEvent {
+        .text(#"{"type":"hello","commit":"\#(commit ?? Self.vectorCommit)"}"#)
+    }
+
     func testTheClientPairsWhenTheMacConfirms() async {
         let socket = ScriptedSocket()
+        socket.push(hello())
         socket.push(check())
         socket.push(.text(#"{"type":"paired","token":"\#(token)","device":"work-1a2b","identity":"owner","gatewayId":"\#(gateway)"}"#))
         socket.push(.closed(WebSocketCloseReason(code: 1000)))
@@ -285,6 +393,55 @@ final class GatewayPairingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(socket.closeCount, 1)
     }
 
+    func testACheckBeforeTheHelloSendsNoOffer() async {
+        let socket = ScriptedSocket()
+        socket.push(check())
+        socket.push(.closed(WebSocketCloseReason(code: 1000)))
+        let result = await GatewayPairingClient.run(request(), provider: OneSocketProvider(socket: socket)) { _ in
+            XCTFail("no digits before the hello")
+        }
+        XCTAssertEqual(result, .failed(.protocolError))
+        XCTAssertEqual(socket.sent, [], "the key was sent before the Mac said hello")
+    }
+
+    func testASecondHelloIsAProtocolError() async {
+        let socket = ScriptedSocket()
+        socket.push(hello())
+        socket.push(hello())
+        socket.push(.closed(WebSocketCloseReason(code: 1000)))
+        let result = await GatewayPairingClient.run(request(), provider: OneSocketProvider(socket: socket)) { _ in
+            XCTFail("no digits after a second hello")
+        }
+        XCTAssertEqual(result, .failed(.protocolError))
+        XCTAssertEqual(socket.sent.count, 1, "one offer, after the first hello")
+    }
+
+    /// A man in the middle who changes the nonce: the phone sees the Mac's commitment first, so it refuses the
+    /// changed check before it shows any digit.
+    func testAMiddlemanWhoChangesTheNonceNeverShowsDigits() async {
+        let socket = ScriptedSocket()
+        socket.push(hello())
+        socket.push(.text(#"{"type":"check","nonce":"ffeeddccbbaa99887766554433221100","gatewayId":"\#(gateway)"}"#))
+        socket.push(.text(#"{"type":"paired","token":"\#(token)","device":"work-1a2b","identity":"owner","gatewayId":"\#(gateway)"}"#))
+        socket.push(.closed(WebSocketCloseReason(code: 1000)))
+        let result = await GatewayPairingClient.run(request(), provider: OneSocketProvider(socket: socket)) { _ in
+            XCTFail("digits were shown for a changed nonce")
+        }
+        XCTAssertEqual(result, .failed(.commitMismatch))
+    }
+
+    /// A man in the middle who changes the gateway id: the commitment covers it too.
+    func testAMiddlemanWhoChangesTheGatewayIdNeverShowsDigits() async {
+        let socket = ScriptedSocket()
+        socket.push(hello())
+        socket.push(.text(#"{"type":"check","nonce":"\#(nonce)","gatewayId":"fedcba9876543210fedcba9876543210"}"#))
+        socket.push(.closed(WebSocketCloseReason(code: 1000)))
+        let result = await GatewayPairingClient.run(request(), provider: OneSocketProvider(socket: socket)) { _ in
+            XCTFail("digits were shown for a changed gateway id")
+        }
+        XCTAssertEqual(result, .failed(.commitMismatch))
+    }
+
     func testAnExpiredCodeIsReportedAsUsed() async {
         let socket = ScriptedSocket(connectError: NativeWebSocketConnection.NativeWebSocketError.invalidStatusCode(401))
         let result = await GatewayPairingClient.run(request(), provider: OneSocketProvider(socket: socket)) { _ in
@@ -295,6 +452,7 @@ final class GatewayPairingTests: XCTestCase {
 
     func testAClosedSocketBeforeTheAnswerIsAFailure() async {
         let socket = ScriptedSocket()
+        socket.push(hello())
         socket.push(check())
         socket.push(.closed(WebSocketCloseReason(code: 1008)))
         let result = await GatewayPairingClient.run(request(), provider: OneSocketProvider(socket: socket)) { _ in }
@@ -310,6 +468,7 @@ final class GatewayPairingTests: XCTestCase {
 
     func testCancellingTheTaskClosesTheSocketAndSaysCancelled() async {
         let socket = ScriptedSocket()
+        socket.push(hello())
         socket.push(check())
         let pairing = request()
         let provider = OneSocketProvider(socket: socket)
@@ -410,6 +569,8 @@ final class GatewayPairingTests: XCTestCase {
     func testTheSecretIsNeverInADescription() {
         let pairing = request()
         var machine = GatewayPairingMachine(publicKeySPKI: pairing.publicKeySPKI, secret: pairing.secret)
+        machine.receive(.hello(commit: Self.vectorCommit))
+        machine.offerSent()
         machine.receive(.check(nonce: nonce, gatewayId: gateway))
         var dumped = ""
         dump(pairing, to: &dumped)

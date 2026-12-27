@@ -136,8 +136,8 @@ func TestUpsertToolsNewIsOffAndAChangeKeepsTheRule(t *testing.T) {
 		t.Fatalf("list = %+v, %v", tools, err)
 	}
 	for _, tl := range tools {
-		if tl.Rule != RuleOff || tl.Class != ClassChange || tl.ReviewedHash != "" {
-			t.Fatalf("new tool %s = rule %q class %q reviewed %q; want off, change, none", tl.Name, tl.Rule, tl.Class, tl.ReviewedHash)
+		if tl.Rule != RuleAsks || tl.Class != ClassChange || tl.ReviewedHash != "" || tl.OwnerOff {
+			t.Fatalf("new tool %s = rule %q class %q reviewed %q; want asks, change, none", tl.Name, tl.Rule, tl.Class, tl.ReviewedHash)
 		}
 	}
 
@@ -167,14 +167,14 @@ func TestUpsertToolsNewIsOffAndAChangeKeepsTheRule(t *testing.T) {
 	if le.SchemaHash != "h1b" || le.Title != "List 2" || le.InputSchema != `{"type":"object","x":1}` {
 		t.Fatalf("changed tool did not take the new schema: %+v", le)
 	}
-	if got["delete_event"].Rule != RuleOff {
-		t.Fatalf("new tool delete_event = %+v; want off", got["delete_event"])
+	if got["delete_event"].Rule != RuleAsks || got["delete_event"].OwnerOff {
+		t.Fatalf("new tool delete_event = %+v; want asks", got["delete_event"])
 	}
 	// Tools are per server: the same name on another server is a separate row.
 	if _, err := s.UpsertTools(ctx, "mail", []ToolInput{{Name: "list_events", SchemaHash: "x"}}, now(), "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if other, _ := s.ListTools(ctx, "mail"); len(other) != 1 || other[0].Rule != RuleOff {
+	if other, _ := s.ListTools(ctx, "mail"); len(other) != 1 || other[0].Rule != RuleAsks {
 		t.Fatalf("other server's tool = %+v", other)
 	}
 }
@@ -205,7 +205,7 @@ func TestSetToolRulesRevisionAndAllOrNothing(t *testing.T) {
 	if r, _ := s.SourceRevision(ctx, "calendar"); r != 0 {
 		t.Fatalf("revision moved on a refused batch: %d", r)
 	}
-	if tl, _ := s.ListTools(ctx, "calendar"); tl[0].Rule != RuleOff {
+	if tl, _ := s.ListTools(ctx, "calendar"); tl[0].Rule != RuleAsks {
 		t.Fatalf("a refused batch changed a rule: %+v", tl[0])
 	}
 
@@ -480,7 +480,7 @@ func TestForgetServer(t *testing.T) {
 	if _, err := s.UpsertTools(ctx, "mail", in, now(), "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if tl, _ := s.ListTools(ctx, "mail"); len(tl) != 1 || tl[0].Rule != RuleOff || tl[0].ReviewedHash != "" {
+	if tl, _ := s.ListTools(ctx, "mail"); len(tl) != 1 || tl[0].Rule != RuleAsks || tl[0].ReviewedHash != "" {
 		t.Fatalf("re-added server kept its rule: %+v", tl)
 	}
 	if rev, _ := s.SourceRevision(ctx, "mail"); rev != 2 {

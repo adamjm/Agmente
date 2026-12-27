@@ -172,3 +172,28 @@ func TestWindowClockWithSynctest(t *testing.T) {
 		}
 	})
 }
+
+// TestCommitVector is the contract's commitment vector (simplify-build-plan 3). The app's test has the same
+// vector, so a change on either side fails here.
+func TestCommitVector(t *testing.T) {
+	got := Commit("0123456789abcdef0123456789abcdef", "00112233445566778899aabbccddeeff")
+	want := "293612cff56eb91c9ffd703618c797281b52858720265f27c116fba5fbcaae4b"
+	if got != want {
+		t.Fatalf("commit = %s, want %s", got, want)
+	}
+}
+
+// TestCommitChangesWithItsInputs: a different gateway id or nonce gives a different commitment, so a
+// phone that checks the commitment refuses a changed one.
+func TestCommitChangesWithItsInputs(t *testing.T) {
+	base := Commit("0123456789abcdef0123456789abcdef", "00112233445566778899aabbccddeeff")
+	if Commit("fedcba9876543210fedcba9876543210", "00112233445566778899aabbccddeeff") == base {
+		t.Error("a different gateway id gave the same commitment")
+	}
+	if Commit("0123456789abcdef0123456789abcdef", "ffeeddccbbaa99887766554433221100") == base {
+		t.Error("a different nonce gave the same commitment")
+	}
+	if len(base) != 64 {
+		t.Errorf("commitment has %d characters, want 64", len(base))
+	}
+}

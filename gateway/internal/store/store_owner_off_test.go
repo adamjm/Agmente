@@ -57,7 +57,11 @@ func TestSchema23BackfillsOwnerOffFromReviewedRows(t *testing.T) {
 	if _, err := st.UpsertTools(ctx, "srv", []ToolInput{{Name: "reviewed-off", SchemaHash: "h1"}, {Name: "plain-off", SchemaHash: "h1"}}, "t0", "gateway"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.Exec(`UPDATE tool_catalog SET reviewed_hash = 'h1' WHERE tool_name = 'reviewed-off'`); err != nil {
+	// Both rows were set off by the owner before schema 23: the rule is off, and only one was reviewed.
+	if _, err := st.db.Exec(`UPDATE tool_catalog SET rule = 'off', reviewed_hash = 'h1' WHERE tool_name = 'reviewed-off'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE tool_catalog SET rule = 'off' WHERE tool_name = 'plain-off'`); err != nil {
 		t.Fatal(err)
 	}
 	// Put the database back to schema 22: drop the column and the version.
@@ -85,7 +89,7 @@ func TestSchema23BackfillsOwnerOffFromReviewedRows(t *testing.T) {
 	if !got["reviewed-off"].OwnerOff {
 		t.Fatal("a reviewed off tool was not marked owner-set")
 	}
-	if got["plain-off"].OwnerOff {
-		t.Fatal("an unreviewed off tool was marked owner-set")
+	if got["plain-off"].OwnerOff || got["plain-off"].Rule != RuleAsks {
+		t.Fatalf("an unreviewed off row with no owner write was marked owner-set (%+v); it should follow the new rule", got["plain-off"])
 	}
 }

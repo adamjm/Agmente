@@ -9,7 +9,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -70,22 +69,21 @@ func mcpServerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		// The host command and the signed socket method share one lock and one plan (D-163). A change to
 		// what runs forgets the server's rules first (FR-55), in the same locked step.
+		st, err := openStore(cfg)
+		if err != nil {
+			fmt.Fprintln(stderr, "cannot open the gateway database; nothing was saved")
+			return 1
+		}
+		defer st.Close()
 		txn, unlock, err := lib.Begin()
 		if err != nil {
 			fmt.Fprintln(stderr, err.Error())
 			return 1
 		}
-		entry, err := server.ApplyMCPPut(txn, sub, func(id string) error {
-			if !forgetRules(cfg, id, stderr) {
-				return errForgetRules
-			}
-			return nil
-		}, cfg.StateDir)
+		entry, err := server.ApplyMCPPut(context.Background(), txn, sub, st, cfg.StateDir)
 		unlock()
 		if err != nil {
-			if !errors.Is(err, errForgetRules) {
-				fmt.Fprintln(stderr, err.Error())
-			}
+			fmt.Fprintln(stderr, err.Error())
 			return 1
 		}
 		logger.Log("mcp_server_put", audit.Fields{Reason: "id=" + entry.ID})
@@ -101,8 +99,8 @@ func mcpServerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			fmt.Fprintln(stderr, err.Error())
 			return 1
 		}
-		_, known := txn.Full(id)
-		if known && !forgetRules(cfg, id, stderr) {
+		old, known := txn.Full(id)
+		if known && !forgetRules(cfg, id, mcpservers.MarkKeys(old.Entry, old.Secrets), stderr) {
 			unlock()
 			return 1
 		}
@@ -139,24 +137,21 @@ func mcpServerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	return 2
 }
 
-// errForgetRules is a failure to forget a server's tool rules; forgetRules has said why on stderr.
-var errForgetRules = errors.New("cannot forget the server's tool rules")
-
 // openStore opens the gateway's database in the state folder.
 func openStore(cfg *config.Config) (*store.Store, error) {
 	return store.Open(filepath.Join(cfg.StateDir, "gateway.db"))
 }
 
-// forgetRules removes a server's catalogue and rules (store.ForgetServer). It reports failure on
-// stderr, without any value.
-func forgetRules(cfg *config.Config, id string, stderr io.Writer) bool {
+// forgetRules removes a server's catalogue and rules (store.ForgetServer, which keeps the
+// restrictions under keys). It reports failure on stderr, without any value.
+func forgetRules(cfg *config.Config, id string, keys []string, stderr io.Writer) bool {
 	st, err := openStore(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "cannot open the gateway database; the server's tool rules were not forgotten")
 		return false
 	}
 	defer st.Close()
-	if err := st.ForgetServer(context.Background(), id); err != nil {
+	if err := st.ForgetServer(context.Background(), id, keys...); err != nil {
 		fmt.Fprintln(stderr, "cannot forget the server's tool rules")
 		return false
 	}
@@ -174,7 +169,7 @@ func upstreamOptions(cfg *config.Config) upstream.Options {
 }
 
 // syncServers connects to each server (or the one named), lists its tools and records them in the
-// catalogue. A new tool is Off until it is reviewed. Output holds names, counts and the sandbox
+// catalogue. A new tool asks (D-178). Output holds names, counts and the sandbox
 // mode; never a header, argument, environment value or URL.
 func syncServers(cfg *config.Config, lib *mcpservers.Library, only string, stdout, stderr io.Writer, logger *audit.Logger) int {
 	entries, err := lib.Entries()
@@ -224,7 +219,7 @@ func syncServers(cfg *config.Config, lib *mcpservers.Library, only string, stdou
 		if e.Transport == "stdio" {
 			where = "sandbox " + e.SandboxMode()
 		}
-		fmt.Fprintf(stdout, "%q (%s): %d tools listed, %d new (Off until reviewed)\n", e.Name, where, listed, added)
+		fmt.Fprintf(stdout, "%q (%s): %d tools listed, %d new (they ask until you choose)\n", e.Name, where, listed, added)
 		for _, t := range inputs {
 			fmt.Fprintf(stdout, "  tool %q\n", t.Name)
 		}

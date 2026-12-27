@@ -146,11 +146,29 @@ var schemaV23 = []string{
 	`UPDATE tool_catalog SET owner_off = 1 WHERE rule = 'off' AND reviewed_hash IS NOT NULL`,
 }
 
+// schemaV25 makes the stored rule mean what the owner chose (D-178). Until now a tool nobody had
+// reviewed was stored as off, and off meant two things: "never looked at" and "the owner set it off".
+// A new tool now asks, so a row is off only when the owner set it off. This turns the other off rows
+// into asks. A row stays off when anything shows that a person, or an import of changed code, may have
+// set it off: a change after its first sight (updated is later than first_seen), an owner's identity in
+// updated_by (the phone writes identity/device), an import's, or a class or reversible flag that
+// only the owner gives. A row whose schema changed after its first sight stays off too: that is the
+// safe side, and the owner can set it to ask. A host command that set a row off in the same second as
+// its first sight, giving nothing else, cannot be told from a new row.
+//
+// tool_marks keeps a tool's restrictions (the send class, and off) when a server's rules are
+// forgotten, and proposal_tool keeps the definition a stored proposal was made for.
+var schemaV25 = []string{
+	`UPDATE tool_catalog SET owner_off = 1 WHERE rule = 'off' AND owner_off = 0 AND (updated <> first_seen OR updated_by LIKE '%/%' OR updated_by = 'agent_import' OR class <> 'change' OR reversible = 1)`,
+	`UPDATE tool_catalog SET rule = 'asks' WHERE rule = 'off' AND owner_off = 0`,
+	`CREATE TABLE IF NOT EXISTS tool_marks (mark_key TEXT NOT NULL, tool_name TEXT NOT NULL, send INTEGER NOT NULL, owner_off INTEGER NOT NULL, PRIMARY KEY (mark_key, tool_name)) WITHOUT ROWID`,
+	`CREATE TABLE IF NOT EXISTS proposal_tool (proposal_id TEXT PRIMARY KEY, schema_hash TEXT NOT NULL) WITHOUT ROWID`,
+}
+
 // schemaV26 ends the project's auto-approve switch and clears every session's stored setting (simplify
 // 5, D-179). "Act without asking" is one choice per session, made again for each session, so nothing
 // carries over from the old switch or from an old session setting: after this, NULL and 0 both mean
-// "ask the phone". The projects column is kept but no code reads it. Schema 25 is taken by another
-// build; this step follows 24 directly, as the migration loop allows.
+// "ask the phone". The projects column is kept but no code reads it.
 var schemaV26 = []string{
 	`UPDATE projects SET auto_approve = NULL`,
 	`UPDATE sessions SET auto_approve = NULL`,
@@ -363,7 +381,7 @@ func (s *Store) migrate() error {
 	steps := []struct {
 		version int
 		stmts   []string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}, {18, schemaV18}, {19, schemaV19}, {20, schemaV20}, {21, schemaV21}, {22, schemaV22}, {23, schemaV23}, {24, schemaV24}, {26, schemaV26}}
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}, {6, schemaV6}, {7, schemaV7}, {8, schemaV8}, {9, schemaV9}, {10, schemaV10}, {11, schemaV11}, {12, schemaV12}, {13, schemaV13}, {14, schemaV14}, {15, schemaV15}, {16, schemaV16}, {17, schemaV17}, {18, schemaV18}, {19, schemaV19}, {20, schemaV20}, {21, schemaV21}, {22, schemaV22}, {23, schemaV23}, {24, schemaV24}, {25, schemaV25}, {26, schemaV26}}
 	for _, step := range steps {
 		if version >= step.version {
 			continue

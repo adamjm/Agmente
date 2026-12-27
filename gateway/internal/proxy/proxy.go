@@ -79,8 +79,8 @@ type Call struct {
 	Tool       string // the upstream server's own tool name
 	ListedName string // the name the agent saw
 	SchemaHash string // the hash of the live definition the owner reviewed
-	// Unreviewed is true for a coding session's call to a tool nobody has reviewed, or whose definition
-	// changed since the review (D-168). The approval says so.
+	// Unreviewed is true for a call to a tool nobody has reviewed, or whose definition changed since the
+	// review (D-178). The approval says so.
 	Unreviewed bool
 	Args       json.RawMessage
 	// Repeat is how many times this session already sent this tool with equal arguments upstream
@@ -198,7 +198,7 @@ type entry struct {
 	hash     string
 	decision toolrules.Decision
 	read     bool // the owner classed the tool as read
-	// unreviewed is set for a coding session's tool that has no review of its current definition.
+	// unreviewed is set for a tool that has no review of its current definition.
 	unreviewed bool
 }
 
@@ -700,7 +700,7 @@ func (p *Proxy) resolve(ctx context.Context, sess *session) ([]entry, map[string
 				narrow = toolrules.RuleAsks
 			}
 			dec := toolrules.Decide(r, sess.mode, narrow)
-			unreviewed := sess.mode == toolrules.ModeCode && toolrules.Unreviewed(r)
+			unreviewed := toolrules.Unreviewed(r) // a new or changed tool: the approval says so (D-178)
 			read := r.Class == toolrules.ClassRead
 			if sess.run != nil {
 				then, ok := sess.run.snapshot[srv.ID][t.Name]
@@ -747,7 +747,7 @@ func (p *Proxy) listable(mode toolrules.Mode, dec toolrules.Decision) bool {
 	case toolrules.DecisionListAndCall:
 		return true
 	case toolrules.DecisionHoldForOwner:
-		return (mode == toolrules.ModeSession || mode == toolrules.ModeCode) && p.gate != nil
+		return mode == toolrules.ModeSession && p.gate != nil
 	case toolrules.DecisionQueueAsProposal:
 		return mode == toolrules.ModeRun && p.queue != nil
 	case toolrules.DecisionRecordOnly:

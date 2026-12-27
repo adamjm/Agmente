@@ -8,6 +8,7 @@ package mcpservers
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -141,6 +142,14 @@ type Listed struct {
 	ArgCount       int      `json:"argCount"`
 	AllowedDomains []string `json:"allowedDomains,omitempty"`
 	Source         string   `json:"source"`
+}
+
+// MarkKeys name a server apart from its id, by its name and by what it runs, so the restrictions on
+// its tools survive a remove and an add (store.ForgetServer, D-178). The address and the arguments are
+// hashed.
+func MarkKeys(e Entry, sec Secrets) []string {
+	sum := sha256.Sum256([]byte(strings.Join(append([]string{e.Transport, e.URL, e.Command}, sec.Args...), "\x00")))
+	return []string{"name:" + strings.ToLower(e.Name), "run:" + hex.EncodeToString(sum[:])}
 }
 
 // Full is an entry with its secrets, for the gateway to send to an agent.
@@ -283,6 +292,16 @@ func (l *Library) Put(in Input) (Entry, error) {
 	}
 	defer unlock()
 	return t.Put(in)
+}
+
+// SetDefault changes whether new sessions are given an entry, under the same lock as a Put (D-178).
+func (l *Library) SetDefault(id string, on bool) (Entry, bool, error) {
+	t, unlock, err := l.Begin()
+	if err != nil {
+		return Entry{}, false, err
+	}
+	defer unlock()
+	return t.SetDefault(id, on)
 }
 
 // Delete removes an entry and its secret values. It reports whether the id was in the list.
@@ -440,6 +459,25 @@ func (t *Txn) Put(in Input) (Entry, error) {
 	}
 	t.list, t.secrets = list, secrets
 	return entry, nil
+}
+
+// SetDefault sets whether new sessions are given the entry (D-178). It changes that flag only: the
+// address, the command, the secrets and the rest of the entry stay as they are. It reports whether
+// the id was in the list.
+func (t *Txn) SetDefault(id string, on bool) (Entry, bool, error) {
+	list := t.list
+	for i, e := range list.Servers {
+		if e.ID != id {
+			continue
+		}
+		list.Servers[i].DefaultEnabled = on
+		if err := t.l.write(list, t.secrets); err != nil {
+			return Entry{}, false, err
+		}
+		t.list = list
+		return list.Servers[i], true, nil
+	}
+	return Entry{}, false, nil
 }
 
 // Delete removes an entry and its secret values, and writes the list. It reports whether the id was

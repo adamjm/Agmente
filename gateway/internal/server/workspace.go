@@ -216,13 +216,6 @@ func (s *Server) workspaceGate(ctx context.Context, who audit.Who, a *projectAge
 	if rerr := s.workspaceHarnessRefusal(ctx, a.id, a.runnerName()); rerr != nil {
 		return refuse(reasonHarnessNotProved, rerr)
 	}
-	// Phone MCP entries are refused until the gateway proxy is the only server (FR-53). An empty list
-	// is no entry, so it passes.
-	if list := params.Get("mcpServers"); !list.IsNull() && !(list.Kind == jsonv.Array && len(list.Arr) == 0) {
-		rerr := invalidParams("the productivity workspace takes no phone MCP servers")
-		rerr.Data = map[string]string{"reason": "phone_servers"}
-		return refuse("mcp", rerr)
-	}
 	// Acting without asking cannot be on in the workspace, at creation either (D-142). An app sends
 	// false for every session it makes, so only true is refused (D-179).
 	if v := metaAutoApprove(params); v != nil && v.Kind == jsonv.Bool && v.B {

@@ -66,6 +66,9 @@ func TestRunQueueStoresPendingProposal(t *testing.T) {
 		t.Fatalf("stored %d proposals, want 1", len(list))
 	}
 	p := list[0]
+	if p.SchemaHash != queueCall(args).SchemaHash {
+		t.Fatalf("definition hash = %q: an approval must be bound to the definition that was called", p.SchemaHash)
+	}
 	if p.State != proposals.Pending || p.Rehearsal || p.Revision != 1 {
 		t.Fatalf("state=%s rehearsal=%v revision=%d", p.State, p.Rehearsal, p.Revision)
 	}

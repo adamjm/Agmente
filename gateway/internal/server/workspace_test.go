@@ -134,7 +134,8 @@ func TestWorkspaceGate(t *testing.T) {
 		{"intent token refused", intent, "", "session/new", empty(), true},
 		{"connector token refused", audit.Who{Scope: config.ScopeConnector}, "", "session/prompt", empty(), true},
 		{"Bob runner refused", full, "default", "session/new", empty(), true},
-		{"phone MCP entry refused", full, "", "session/new", withMCP(`[{"name":"x","command":"y","args":[],"env":[]}]`), true},
+		// The phone's list is removed before routing and only counted (D-178), so the gate never sees it.
+		{"phone MCP entry ignored", full, "", "session/new", withMCP(`[{"name":"x","command":"y","args":[],"env":[]}]`), false},
 		{"empty MCP list allowed", full, "", "session/new", withMCP(`[]`), false},
 		{"auto-approve true refused", full, "", "session/new", meta(`true`), true},
 		// The app sends false for every session it makes, Productivity ones included (D-179), so false is allowed.
@@ -257,7 +258,8 @@ func TestWorkspaceReloadCarriesOnlyTheProxy(t *testing.T) {
 	a := e.s.agentFor(e.id, "")
 	kept := wsJSON(t, `[{"name":"x","command":"y","args":[],"env":[]}]`)
 	a.mu.Lock()
-	got := e.s.loadMCPLocked(a, "ws-session", kept)
+	_ = kept // the phone's list is ignored before routing (D-178); the reload never reads it
+	got := e.s.loadMCPList(a, "ws-session")
 	a.mu.Unlock()
 	assertProxyOnly(t, got)
 }

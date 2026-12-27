@@ -2,8 +2,9 @@ package server
 
 // The phone's side of pairing (simplify-build-plan stage 3, D-177). A phone opens /pair with the
 // one-time secret of an open window as its bearer token. The secret opens nothing else, and /pair
-// accepts nothing but the secret. Such a socket never reaches handleMessage: it sends one offer, gets
-// a check, and gets the answer the person gave on the Mac. Only the first valid offer takes the
+// accepts nothing but the secret. Such a socket never reaches handleMessage. The Mac says hello with a
+// commitment to a fresh nonce first; the phone sends one offer; the Mac sends a check that reveals the
+// nonce, and then gets the answer the person gave on the Mac. Only the first valid offer takes the
 // window; every later socket that holds the secret is told "used".
 //
 // The window and its offer are held under pair.mu. The Mac's answer and the phone's socket meet there,
@@ -165,7 +166,7 @@ func (s *Server) handlePairUpgrade(w http.ResponseWriter, r *http.Request, clien
 	s.servePair(ws, &pairPhone{client: client, gone: make(chan struct{})}, pw)
 }
 
-// servePair runs one /pair socket from its offer to its end. pw is the window the secret opened.
+// servePair runs one /pair socket from its hello to its end. pw is the window the secret opened.
 func (s *Server) servePair(ws *websocket.Conn, ph *pairPhone, pw *pairWindow) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -197,7 +198,26 @@ func (s *Server) servePair(ws *websocket.Conn, ph *pairPhone, pw *pairWindow) {
 		}
 	}()
 
-	// The first message must be the offer. The window's end is answered without one.
+	// The commitment is the first message. The nonce in it is new for this socket, depends on nothing the
+	// phone sends, and goes out again only in check, after an offer has taken the window. So the phone can
+	// tell that the nonce was fixed before its key left (D-177, simplify-build-plan 3). A phone that sends
+	// its offer without waiting for hello gains nothing by it.
+	gatewayID, err := s.store.GatewayID(ctx)
+	if err != nil {
+		s.pairFail(ws, ph, "gateway id")
+		return
+	}
+	nonce, err := pairing.Nonce()
+	if err != nil {
+		s.pairFail(ws, ph, "nonce")
+		return
+	}
+	hello, _ := json.Marshal(map[string]string{"type": "hello", "commit": pairing.Commit(gatewayID, nonce)})
+	if err := s.pairWrite(ctx, ws, hello); err != nil {
+		return
+	}
+
+	// The first message from the phone must be the offer. The window's end is answered without one.
 	var first []byte
 	select {
 	case first = <-msgs:
@@ -217,17 +237,6 @@ func (s *Server) servePair(ws *websocket.Conn, ph *pairPhone, pw *pairWindow) {
 		s.pairRefuse(ws, ph, "bad_key")
 		return
 	}
-	gatewayID, err := s.store.GatewayID(ctx)
-	if err != nil {
-		s.pairFail(ws, ph, "gateway id")
-		return
-	}
-	nonce, err := pairing.Nonce()
-	if err != nil {
-		s.pairFail(ws, ph, "nonce")
-		return
-	}
-
 	// Claim the window. A window that is not the current one, or is claimed, is "used"; an ended one,
 	// expired.
 	name := pairing.Name(offer.name)

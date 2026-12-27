@@ -48,8 +48,7 @@ func scopeDenial(scope, method string, params *jsonv.Value) *rpcError {
 	default:
 		return forbidden(method) // an unknown or empty scope: fail closed
 	}
-	// The phone's MCP list is the phone's to choose (D-084). An intent token starts a session with
-	// the gateway's own list only.
+	// No phone list reaches an agent (D-178); these tokens may not even send one.
 	if (method == "session/new" || method == "_acpcode/sessions/create") && !params.Get("mcpServers").IsNull() {
 		return &rpcError{Code: rpcForbidden, Message: "this token may not pass mcpServers"}
 	}

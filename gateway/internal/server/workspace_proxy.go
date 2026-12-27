@@ -565,10 +565,9 @@ func (s *Server) workspaceAgentFiles(p store.Project) ([]string, []string, error
 	return append(argv, overlay.Args(shell, path)...), []string{path}, nil
 }
 
-// workspaceProxyNames are the names the overlay allows: each reviewed tool of every gateway server
-// whose rule is Runs or Asks, at any class, and whose reviewed definition is the current one. A
-// session lists exactly these (Runs runs, Asks is held for the owner), so omp never asks a second
-// time for one of them. The proxy checks the same again on every call (D-141).
+// workspaceProxyNames are the names the overlay allows: each tool of every gateway server that is
+// not off, reviewed or not, so omp never asks on its own about a tool the proxy lists. The proxy
+// decides on every call whether it runs, is held for the owner or is queued (D-141, D-178).
 func (s *Server) workspaceProxyNames() ([]string, error) {
 	ctx := context.Background()
 	entries, err := s.library().Entries()
@@ -582,8 +581,7 @@ func (s *Server) workspaceProxyNames() ([]string, error) {
 			return nil, err
 		}
 		for _, t := range tools {
-			if rule := toolrules.Effective(toRulesTool(t), ""); (rule == toolrules.RuleRuns || rule == toolrules.RuleAsks) &&
-				t.ReviewedHash != "" && t.ReviewedHash == t.SchemaHash {
+			if toolrules.Effective(toRulesTool(t), "") != toolrules.RuleOff {
 				names = append(names, toolrules.ProxyName(e.Name, t.Name))
 			}
 		}

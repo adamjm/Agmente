@@ -3,12 +3,14 @@ import CryptoKit
 import Foundation
 
 // The phone's side of pairing (stage 3 of the simplification plan, D-177). The phone opens `wss://<address>/pair`
-// with the one-time secret from the code as its Bearer token. It sends one offer with its new public key. The
-// Mac answers with a check (a nonce and the gateway id), and the phone and the Mac each show the same six digits.
-// The Mac answers `paired` (the token, device id and identity) only after the person types yes on the Mac.
+// with the one-time secret from the code as its Bearer token. The Mac first says `hello` with a commitment to a
+// nonce and the gateway id. Only after that does the phone send its offer with its new public key. The Mac then
+// answers with a `check` that reveals the nonce and the gateway id. The phone checks them against the commitment,
+// and both screens show the same six digits. The Mac answers `paired` (the token, device id and identity) only
+// after the person types yes on the Mac.
 //
-// This file holds the pure parts: the digits, the messages, and the state machine. `GatewayPairing.run` is the one
-// thin client that uses a socket. The machine gets every event, so tests drive it without a network.
+// This file holds the pure parts: the digits, the messages, and the state machine. `GatewayPairingClient.run` is the
+// one thin client that uses a socket. The machine gets every event, so tests drive it without a network.
 
 /// The fixed values of pairing, and the pure functions it needs.
 public enum GatewayPairing {
@@ -23,9 +25,21 @@ public enum GatewayPairing {
     public static let timeoutSeconds: Double = 300
     /// The first line of the digits' input. A change here changes the six digits on both sides.
     public static let digitsDomain = "acpcode-pair-v2"
+    /// The first line of the commitment's input. A change here changes the commitment on both sides.
+    public static let commitDomain = "acpcode-pair-commit-v2"
 
-    /// The six digits that both sides show. The phone computes them from the gateway's check and its own
-    /// public key, so a man in the middle that swaps the key changes the digits.
+    /// The commitment the Mac sends before the phone offers: SHA-256 hex of `acpcode-pair-commit-v2`, the gateway id
+    /// and the nonce, joined by newlines with no newline at the end. The phone checks the nonce and gateway id of
+    /// the Mac's check against it. A man in the middle cannot change either one after it has seen the phone's key.
+    public static func commitment(gatewayId: String, nonce: String) -> String {
+        let line = [commitDomain, gatewayId, nonce].joined(separator: "\n")
+        return hexString(Data(SHA256.hash(data: Data(line.utf8))))
+    }
+
+    /// The six digits that both sides show. The phone computes them from the nonce and gateway id that the commitment
+    /// has already checked, and its own public key. A man in the middle that swaps the key changes the digits. It has to
+    /// send its own key before it sees the Mac's nonce, and to commit to the phone's nonce before it sees the phone's
+    /// key, so the two numbers match only by chance.
     ///
     /// SHA-256 of `acpcode-pair-v2`, the gateway id, the nonce, the SHA-256 hex of the key's SubjectPublicKeyInfo
     /// DER, and the SHA-256 hex of the secret as its 43 characters (UTF-8), joined by newlines with no newline at the
@@ -78,12 +92,22 @@ public enum GatewayPairing {
 
     /// A nonce is 32 lowercase hex digits, as the gateway makes it.
     static func isNonce(_ text: String) -> Bool {
-        text.utf8.count == 32 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        isLowerHex(text, count: 32)
+    }
+
+    /// A commitment is 64 lowercase hex digits: a SHA-256 in hex.
+    static func isCommitment(_ text: String) -> Bool {
+        isLowerHex(text, count: 64)
+    }
+
+    private static func isLowerHex(_ text: String, count: Int) -> Bool {
+        text.utf8.count == count && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 }
 
 /// One message from the Mac. Anything else is a protocol error.
 public enum GatewayPairingMessage: Equatable, Sendable {
+    case hello(commit: String)
     case check(nonce: String, gatewayId: String)
     case paired(GatewayPairedDevice)
     case refused(reason: String)
@@ -96,6 +120,9 @@ public enum GatewayPairingMessage: Equatable, Sendable {
               let type = object["type"] as? String
         else { return nil }
         switch type {
+        case "hello":
+            guard let commit = object["commit"] as? String, GatewayPairing.isCommitment(commit) else { return nil }
+            return .hello(commit: commit)
         case "check":
             guard let nonce = object["nonce"] as? String, GatewayPairing.isNonce(nonce),
                   let gatewayId = object["gatewayId"] as? String, GatewayDeviceSignature.isGatewayID(gatewayId)
@@ -162,6 +189,8 @@ public enum GatewayPairingFailure: Equatable, Sendable {
     case protocolError
     case timedOut
     case cancelled
+    /// The check did not match the commitment the Mac sent first. Nothing is shown and nothing is saved.
+    case commitMismatch
 
     /// The Mac's own reason, as it sends it in `refused`.
     init(refusal reason: String) {
@@ -188,6 +217,7 @@ public enum GatewayPairingFailure: Equatable, Sendable {
         case .protocolError: return "The gateway sent an answer this app does not understand. Update ACP Code or the gateway."
         case .timedOut: return "Pairing took too long. Run pair again on your Mac."
         case .cancelled: return "Pairing was cancelled. Nothing was saved."
+        case .commitMismatch: return "This connection is not safe: the gateway's answers do not match, so nothing was saved."
         }
     }
 }
@@ -208,11 +238,19 @@ public enum GatewayPairingState: Equatable, Sendable {
 }
 
 /// The pairing states and their moves, with no socket. Every message or event the phone sees goes through here,
-/// so a message out of order is a failure, and a wrong key or a changed gateway id never reaches `paired`.
+/// so a message out of order is a failure, and a nonce or gateway id that does not make the commitment never shows
+/// digits. The machine cannot tell whether the far end is the person's Mac: `paired` needs no tap on the phone, so
+/// that rests on TLS.
+///
+/// The order is fixed: the Mac's `hello` first, then the phone's offer (`offerSent`), then the Mac's `check`, which
+/// must match the commitment in the hello. Only then are digits shown. A `paired` must come after that, for the
+/// same gateway id.
 public struct GatewayPairingMachine: Equatable, Sendable {
     public private(set) var state: GatewayPairingState = .connecting
     private let publicKeySPKI: Data
     private let secret: String
+    private var commitment: String?
+    private var offered = false
     private var checkedGatewayID: String?
 
     /// `publicKeySPKI` is the phone's new key as SubjectPublicKeyInfo DER. `secret` is the code's secret.
@@ -221,13 +259,23 @@ public struct GatewayPairingMachine: Equatable, Sendable {
         self.secret = secret
     }
 
-    /// The Mac's message. `check` is accepted once, before anything else; `paired` only after it, and only for
-    /// the same gateway id; `refused` at any point before the phone is paired.
+    /// True from the Mac's hello until the offer is sent. The phone may send its key only while this is true.
+    public var offerAllowed: Bool {
+        commitment != nil && !offered && !state.isFinished
+    }
+
+    /// The Mac's message. `hello` is accepted once, before the offer. `check` is accepted once, after the offer, and
+    /// only if it matches the commitment. `paired` only after the check, and only for the same gateway id. `refused`
+    /// at any point before the phone is paired.
     public mutating func receive(_ message: GatewayPairingMessage) {
         guard !state.isFinished else { return }
         switch message {
+        case .hello(let commit):
+            guard commitment == nil, !offered, state == .connecting else { return fail(.protocolError) }
+            commitment = commit
         case .check(let nonce, let gatewayId):
-            guard state == .connecting else { return fail(.protocolError) }
+            guard state == .connecting, offered, let committed = commitment else { return fail(.protocolError) }
+            guard GatewayPairing.commitment(gatewayId: gatewayId, nonce: nonce) == committed else { return fail(.commitMismatch) }
             checkedGatewayID = gatewayId
             let digits = GatewayPairing.digits(gatewayId: gatewayId, nonce: nonce, publicKeySPKI: publicKeySPKI, secret: secret)
             state = .waiting(digits: digits)
@@ -237,6 +285,12 @@ public struct GatewayPairingMachine: Equatable, Sendable {
         case .refused(let reason):
             fail(GatewayPairingFailure(refusal: reason))
         }
+    }
+
+    /// The client has sent the offer. It may do so once, and only after the Mac's hello.
+    public mutating func offerSent() {
+        guard offerAllowed else { return fail(.protocolError) }
+        offered = true
     }
 
     /// The socket closed. Before the phone is paired that is a failure.
@@ -330,6 +384,13 @@ public enum GatewayPairingClient {
         onWaiting: @Sendable (String) -> Void
     ) async -> GatewayPairingState {
         var machine = GatewayPairingMachine(publicKeySPKI: request.publicKeySPKI, secret: request.secret)
+        let offerText: String
+        do {
+            offerText = try GatewayPairing.offerJSON(name: request.name, publicKeyPEM: request.publicKeyPEM)
+        } catch {
+            machine.protocolError()
+            return machine.state
+        }
         var headers = request.headers
         headers["Authorization"] = "Bearer \(request.secret)"
         do {
@@ -351,15 +412,19 @@ public enum GatewayPairingClient {
             applyEnd(flags, to: &machine) { $0.socketClosed() }
             return machine.state
         }
-        do {
-            try await connection.send(text: try GatewayPairing.offerJSON(name: request.name, publicKeyPEM: request.publicKeyPEM))
-        } catch {
-            applyEnd(flags, to: &machine) { $0.unreachable() }
-            return machine.state
-        }
-
         var announced = false
         while !machine.state.isFinished {
+            // The key goes out only after the Mac's hello, and once. The machine says when.
+            if machine.offerAllowed {
+                do {
+                    try await connection.send(text: offerText)
+                } catch {
+                    applyEnd(flags, to: &machine) { $0.unreachable() }
+                    break
+                }
+                machine.offerSent()
+                continue
+            }
             let event: WebSocketEvent
             do {
                 event = try await connection.receive()

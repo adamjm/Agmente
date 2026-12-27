@@ -419,7 +419,7 @@ func TestSummaryKeepsTheMostRecentToolsAndTheUsageFields(t *testing.T) {
 		t.Fatal("the summary never carries a full path")
 	}
 	if _, has := s["alwaysAllow"]; has {
-		t.Fatal("alwaysAllow is left out when the gateway does not know it")
+		t.Fatal("the summary has no alwaysAllow field: the gateway keeps no phone list (D-178)")
 	}
 }
 

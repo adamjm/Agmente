@@ -79,7 +79,7 @@ test('list_projects and list_sessions show what the grant reaches, with the usag
   }
 });
 
-test('get_context gives the lean summary: names, status, usage, stop reason, alwaysAllow, and no prompt text', async () => {
+test('get_context gives the lean summary: names, status, usage, stop reason, and no prompt text', async () => {
   const gw = await start({ agent: usageAgent, env: usageEnv });
   const ws = await phone(gw);
   try {
@@ -103,7 +103,8 @@ test('get_context gives the lean summary: names, status, usage, stop reason, alw
     assert.equal(s.usage.size, 200000);
     assert.equal(s.usage.percent, 1);
     assert.equal(s.usage.left, 198800);
-    assert.equal(s.alwaysAllow, false, 'useProject sent an empty mcpServers list, so no alwaysAllow entry');
+    // The alwaysAllow field left the summary with the phone's list (D-178): the summary never carries it.
+    assert.equal('alwaysAllow' in s, false, 'the summary still names alwaysAllow');
   } finally {
     ws.close();
     await gw.stop();
