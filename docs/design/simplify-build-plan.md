@@ -130,11 +130,12 @@ One action: the phone is connected and can approve changes.
 - The host's `tool-rule set` keeps its flags and the same checks.
 - **The phone's own servers end.** A phone's `mcpServers` in `session/new`, `load` and `resume` is replaced by the gateway's list; when it was not empty, one audit line `mcp_phone_ignored` (a count, no names). The kept list of D-088, `mcp_guard.go` and the stdio and `alwaysAllow` checks for phone entries go. Bob's own `mcp.json` is Bob's; `projects/list` gets `ownMcp: true` for a project that has a `.bob/mcp.json` with at least one server (read by the D-063 rules, never followed out of the project).
 - **Containers get no gateway tools.** An agent that cannot reach the proxy gets no gateway server at all; its address and secrets are never sent (K5). `agentServerJSON` and the merging of whole entries go. `initialize` `runners[].mcpProxy` already tells the app.
-- `initialize` adds the extension `"toolChoice"`.
+- `initialize` adds the extension `"toolChoice"`. It is there whenever the proxy is configured; the `mcp/rules/*` methods then work with or without the productivity workspace.
+- `_acpcode/mcp/servers/setDefault {id, enabled}` → `{id, defaultEnabled}`: is this server given to new sessions. Full scope, no signature: a phone may already switch any listed server on in one session (`servers/setEnabled`), and tool choices still decide what runs. It changes nothing else of the entry, so it works for programs too.
 
 ### 4.2 App
 
-- One Tools screen, reached from Settings and from Productivity: servers with an on/off switch (on = given to new sessions, `defaultEnabled`; a change is signed as `servers/put` is today), a server's tools each Off, Ask or Allow, a "New" mark, a search field when there are more than 10.
+- One Tools screen, reached from Settings and from Productivity: servers with an on/off switch (on = given to new sessions, changed with `servers/setDefault`), a server's tools each Off, Ask or Allow, a "New" mark, a search field when there are more than 10.
 - Allow asks once: "Does this tool only read, or can what it does be undone?" with "It only reads", "It can be undone", "Neither: keep asking". The last keeps Ask. The tool's description is shown as untrusted plain text. Saving uses the gate of today.
 - The phone's own list, its editor, its Keychain headers and its sending go. On the first open of Tools with entries left, "Move N servers to the gateway" offers each once, by the signed path that exists; what the person does not move is deleted after a confirmation, with its Keychain items. Nothing is sent to any agent from the old list meanwhile.
 - A project with `ownMcp` shows "This project has its own MCP servers. Bob starts them itself." on the project screen.
