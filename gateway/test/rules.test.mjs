@@ -118,81 +118,87 @@ test('a token that is not full scope is refused with -32003 on every rules metho
   ws.close();
 }));
 
-test('rules: listing, reading, setting, the revision and the send rule; no URL in any answer', withGateway(async ({ gw, mcp }) => {
+// One choice per tool (D-178): off, ask or allow. A new tool asks. Allow needs the reason the owner
+// chose it for (reads or undoable), and a sending tool can never be allowed. Replaced the old rule,
+// class and reversible fields: the contract changed, so these expectations changed with it.
+test('rules: listing, reading, choosing, the revision and the send rule; no URL in any answer', withGateway(async ({ gw, mcp }) => {
   const { id, reviewed } = await seed(gw, mcp);
+  // Only the host sets a tool's class (the wire carries no class, D-178): the owner classes the sending tool as send.
+  await admin(gw, ['tool-rule', 'set', id, 'send_mail', '--rule', 'asks', '--class', 'send', '--reviewed', reviewed('send_mail')]);
   const { ws } = await connect(gw.url, auth());
 
-  // Everything starts Off and needs review.
+  // Every tool starts as ask, and each new one counts as new.
   const list = await rpc(ws, '_acpcode/mcp/rules/list', {});
   const server = list.result.servers.find((s) => s.id === id);
   assert.ok(server, JSON.stringify(list));
   assert.equal(server.name, 'mail');
   assert.equal(server.signInHelp, 'Sign in on the Mac');
-  assert.deepEqual(server.counts, { runs: 0, asks: 0, off: 2 });
-  assert.equal(server.toReview, 2);
+  // send_mail was reviewed by the host command above, so only read_mail is new.
+  assert.deepEqual(server.counts, { allow: 0, ask: 2, off: 0, new: 1 });
   assert.deepEqual(server.usedBy, []);
   assert.equal(JSON.stringify(list).includes('127.0.0.1'), false, 'no server URL in the list');
 
   const got = await rpc(ws, '_acpcode/mcp/rules/get', { serverId: id });
-  assert.equal(got.result.revision, 0);
+  // The host command above moved the revision once; the owner's reads and writes use what was read.
+  const rev = got.result.revision;
+  assert.equal(rev, 1);
   const read = got.result.tools.find((t) => t.name === 'read_mail');
-  assert.equal(read.rule, 'off');
-  assert.equal(read.reviewed, false);
-  assert.equal(read.new, true);
+  assert.equal(read.choice, 'ask');
+  assert.equal(read.isNew, true);
+  assert.equal(read.canAllow, true);
   assert.equal(read.schemaHash, reviewed('read_mail'));
   assert.equal(read.description, 'read_mail does a thing');
+  assert.equal(got.result.tools.find((t) => t.name === 'send_mail').canAllow, false, 'a sending tool cannot be allowed');
 
-  // Runs on a tool the owner has not marked reversible is refused: a new tool is irreversible (FR-83).
-  const irrev = await rpc(ws, '_acpcode/mcp/rules/set', { serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: reviewed('read_mail') }] });
-  assert.equal(irrev.error?.data?.reason, 'irreversible_runs', JSON.stringify(irrev));
+  // Allow without the reason the owner chose is refused.
+  const noReason = await rpc(ws, '_acpcode/mcp/rules/set', { serverId: id, revision: rev, tools: [{ name: 'read_mail', choice: 'allow', reviewedHash: reviewed('read_mail') }] });
+  assert.equal(noReason.error?.data?.reason, 'needs_reason', JSON.stringify(noReason));
 
-  // Runs without the hash of what was read is refused.
-  const unseen = await rpc(ws, '_acpcode/mcp/rules/set', { serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reversible: true }] });
+  // Allow without the hash of what was read is refused.
+  const unseen = await rpc(ws, '_acpcode/mcp/rules/set', { serverId: id, revision: rev, tools: [{ name: 'read_mail', choice: 'allow', because: 'reads' }] });
   assert.equal(unseen.error?.data?.reason, 'review_required', JSON.stringify(unseen));
   assert.equal(JSON.stringify(got).includes(mcp.url), false, 'no server URL in the rules');
 
-  // A send tool cannot be runs.
+  // A sending tool cannot be allowed, whatever the reason.
   const send = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 0, tools: [{ name: 'send_mail', rule: 'runs', class: 'send' }],
+    serverId: id, revision: rev, tools: [{ name: 'send_mail', choice: 'allow', because: 'reads', reviewedHash: reviewed('send_mail') }],
   });
   assert.equal(send.error?.code, -32001, JSON.stringify(send));
   assert.equal(send.error.data.reason, 'send_cannot_run');
 
   // A stale revision is refused and changes nothing.
   const stale = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 7, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reversible: true }],
+    serverId: id, revision: 7, tools: [{ name: 'read_mail', choice: 'allow', because: 'reads', reviewedHash: reviewed('read_mail') }],
   });
   assert.equal(stale.error?.code, -32001);
   assert.equal(stale.error.data.reason, 'stale_revision');
 
   // An unknown tool is a parameter error.
   const ghost = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 0, tools: [{ name: 'ghost', rule: 'off' }],
+    serverId: id, revision: rev, tools: [{ name: 'ghost', choice: 'off' }],
   });
   assert.equal(ghost.error?.code, -32602);
   assert.equal(ghost.error.data.reason, 'unknown_tool');
 
-  // A reviewed read tool may run. The revision goes up by one.
+  // A reviewed read tool may be allowed for reads. The revision goes up by one.
   const set = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: reviewed('read_mail'), reversible: true }],
+    serverId: id, revision: rev, tools: [{ name: 'read_mail', choice: 'allow', because: 'reads', reviewedHash: reviewed('read_mail') }],
   });
   assert.equal(set.error, undefined, JSON.stringify(set));
-  assert.equal(set.result.revision, 1);
+  assert.equal(set.result.revision, rev + 1, 'the saved batch moves the revision by one');
 
   const after = await rpc(ws, '_acpcode/mcp/rules/get', { serverId: id });
-  assert.equal(after.result.revision, 1);
+  assert.equal(after.result.revision, rev + 1);
   const readAfter = after.result.tools.find((t) => t.name === 'read_mail');
-  assert.equal(readAfter.rule, 'runs');
-  assert.equal(readAfter.reversible, true);
-  assert.equal(readAfter.reviewed, true);
+  assert.equal(readAfter.choice, 'allow');
+  assert.equal(readAfter.isNew, false, 'a reviewed tool is no longer new');
   const list2 = await rpc(ws, '_acpcode/mcp/rules/list', {});
   const s2 = list2.result.servers.find((s) => s.id === id);
-  assert.deepEqual(s2.counts, { runs: 1, asks: 0, off: 1 });
-  assert.equal(s2.toReview, 1);
+  assert.deepEqual(s2.counts, { allow: 1, ask: 1, off: 0, new: 0 });
 
   // A set with the revision read before it is now stale.
   const again = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 0, tools: [{ name: 'send_mail', rule: 'asks', class: 'send' }],
+    serverId: id, revision: 0, tools: [{ name: 'send_mail', choice: 'ask', reviewedHash: reviewed('send_mail') }],
   });
   assert.equal(again.error?.data?.reason, 'stale_revision');
 
@@ -206,7 +212,7 @@ test('a rule set with a reviewed hash that is not the current one is refused', w
   const { id } = await seed(gw, mcp);
   const { ws } = await connect(gw.url, auth());
   const res = await rpc(ws, '_acpcode/mcp/rules/set', {
-    serverId: id, revision: 0, tools: [{ name: 'read_mail', rule: 'runs', class: 'read', reviewedHash: "a".repeat(64), reversible: true }],
+    serverId: id, revision: 0, tools: [{ name: 'read_mail', choice: 'allow', because: 'reads', reviewedHash: 'a'.repeat(64) }],
   });
   assert.equal(res.error?.code, -32001, JSON.stringify(res));
   assert.equal(res.error.data.reason, 'changed');

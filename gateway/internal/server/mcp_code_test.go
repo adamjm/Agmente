@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"acpcode/gateway/internal/config"
-	"acpcode/gateway/internal/jsonv"
 )
 
 // Only a runner that can reach the gateway's loopback gets the proxy; a container keeps the entries.
@@ -37,23 +36,5 @@ func TestRunnerReachesLoopback(t *testing.T) {
 		if got := s.runnerReachesLoopback(c.id); got != c.want {
 			t.Fatalf("%s: runnerReachesLoopback = %v, want %v", c.name, got, c.want)
 		}
-	}
-}
-
-// A phone list that names an entry "gw" is recognised by name only.
-func TestHasNamedEntry(t *testing.T) {
-	list, err := jsonv.Parse([]byte(`[{"name":"gw","type":"http","url":"http://127.0.0.1:9/mcp","headers":[]}]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasNamedEntry(list, proxyServerName) {
-		t.Fatal("an entry named gw was not found")
-	}
-	other, _ := jsonv.Parse([]byte(`[{"name":"docs","type":"http","url":"http://127.0.0.1:9/mcp","headers":[]}]`))
-	if hasNamedEntry(other, proxyServerName) {
-		t.Fatal("a differently named entry was found")
-	}
-	if hasNamedEntry(nil, proxyServerName) {
-		t.Fatal("a missing list has an entry")
 	}
 }

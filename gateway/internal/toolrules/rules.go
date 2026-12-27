@@ -46,9 +46,6 @@ const (
 	ModeSession   Mode = "session"   // a live sandboxed session, with a person present
 	ModeRun       Mode = "run"       // a routine run, with no person present
 	ModeRehearsal Mode = "rehearsal" // a dry run of a routine, which must not change anything
-	// ModeCode is an ordinary coding session (D-168). A tool nobody has reviewed, or whose definition
-	// changed since the review, is held for the owner and never runs; a tool the owner set off is refused.
-	ModeCode Mode = "code"
 )
 
 // Decision is what the gateway does with one call.
@@ -64,11 +61,8 @@ const (
 
 // Refusal codes. Each Error() text is the fixed code the wire reports.
 var (
-	ErrSendCannotRun    = errors.New("send_cannot_run")
-	ErrWidensRules      = errors.New("widens_rules")
-	ErrUnknownRule      = errors.New("unknown_rule")
-	ErrUnknownClass     = errors.New("unknown_class")
-	ErrIrreversibleRuns = errors.New("irreversible_runs")
+	ErrWidensRules = errors.New("widens_rules")
+	ErrUnknownRule = errors.New("unknown_rule")
 )
 
 func knownRule(r Rule) bool {
@@ -91,23 +85,19 @@ func strictness(r Rule) int {
 	}
 }
 
-// Effective is the rule that applies to a call to the tool, given a routine's
-// narrowing (empty for none). It is the stricter of the tool's rule and the
-// narrowing, so a narrowing can only make the result stricter.
+// Effective is the rule that applies to a call to the tool, given a routine's narrowing (empty for
+// none). It is the stricter of the tool's own rule and the narrowing, so a narrowing can only make
+// the result stricter.
 //
-// Anything unknown or unreadable is Off: a tool whose schema changed or was
-// never reviewed, an unknown rule or class, and an unknown narrowing.
-// A send tool, and an irreversible one, is never Runs; it acts as Asks.
+// The tool's own rule (baseRule) is Off when the owner set it off, or when the tool is unreadable: an
+// empty schema hash, an unknown class, an unknown rule. Otherwise it is Asks unless the owner has
+// reviewed the tool as it is now and set it to runs, and it is reversible and not a send tool (D-178).
+// So a new or changed tool asks until the owner looks at it, and nothing runs that the owner did not
+// allow.
 func Effective(t Tool, narrow Rule) Rule {
-	if t.SchemaHash == "" || t.ReviewedHash == "" || t.SchemaHash != t.ReviewedHash {
+	base := baseRule(t)
+	if base == RuleOff {
 		return RuleOff
-	}
-	if !knownClass(t.Class) || !knownRule(t.Rule) {
-		return RuleOff
-	}
-	base := t.Rule
-	if (t.Class == ClassSend || !t.Reversible) && base == RuleRuns {
-		base = RuleAsks
 	}
 	if narrow == "" {
 		return base
@@ -121,22 +111,18 @@ func Effective(t Tool, narrow Rule) Rule {
 	return base
 }
 
-// ValidateSet checks a rule the owner is about to save for a tool.
-// It refuses a send tool or an irreversible tool set to runs, and any unknown class or rule.
-func ValidateSet(t Tool, rule Rule) error {
-	if !knownClass(t.Class) {
-		return ErrUnknownClass
+// baseRule is the rule of a call with no routine narrowing (see Effective).
+func baseRule(t Tool) Rule {
+	if t.OwnerOff || t.Rule == RuleOff || t.SchemaHash == "" || !knownClass(t.Class) || !knownRule(t.Rule) {
+		return RuleOff
 	}
-	if !knownRule(rule) {
-		return ErrUnknownRule
+	if !Reviewed(t) {
+		return RuleAsks
 	}
-	if t.Class == ClassSend && rule == RuleRuns {
-		return ErrSendCannotRun
+	if t.Rule == RuleRuns && t.Class != ClassSend && t.Reversible {
+		return RuleRuns
 	}
-	if rule == RuleRuns && !t.Reversible {
-		return ErrIrreversibleRuns
-	}
-	return nil
+	return RuleAsks
 }
 
 // ValidateNarrow checks a routine's narrowing of a tool. An empty narrow is
@@ -167,9 +153,6 @@ func ValidateNarrow(t Tool, narrow Rule) error {
 //
 // An unknown mode is refused.
 func Decide(t Tool, mode Mode, narrow Rule) Decision {
-	if mode == ModeCode {
-		return decideCode(t, narrow)
-	}
 	eff := Effective(t, narrow)
 	if eff == RuleOff {
 		return DecisionRefuse
@@ -203,28 +186,9 @@ func Reviewed(t Tool) bool {
 	return t.SchemaHash != "" && t.ReviewedHash == t.SchemaHash
 }
 
-// Unreviewed says a coding session must hold this tool with a note that it was not reviewed: the
-// owner has not set it off, and it has no review of its current definition.
+// Unreviewed says the owner has not reviewed the tool as it is now and has not set it off. Its call
+// is held or queued with a note that it is new or changed (D-178). It is a note only: Effective
+// already makes such a tool ask.
 func Unreviewed(t Tool) bool {
-	return !t.OwnerOff && !Reviewed(t)
-}
-
-// decideCode is the rule of an ordinary coding session (D-168, FR-55 as amended). A tool the owner
-// set off is refused, also after its definition changed. Any other tool without a review of its
-// current definition is held and is never run. A reviewed tool follows its rule: runs is listed and
-// called, asks is held, and anything that does not resolve to one of those is refused.
-func decideCode(t Tool, narrow Rule) Decision {
-	if t.OwnerOff {
-		return DecisionRefuse
-	}
-	if Unreviewed(t) {
-		return DecisionHoldForOwner
-	}
-	switch Effective(t, narrow) {
-	case RuleRuns:
-		return DecisionListAndCall
-	case RuleAsks:
-		return DecisionHoldForOwner
-	}
-	return DecisionRefuse
+	return !t.OwnerOff && t.Rule != RuleOff && !Reviewed(t)
 }

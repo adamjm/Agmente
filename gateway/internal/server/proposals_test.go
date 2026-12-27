@@ -84,8 +84,8 @@ type propFixture struct {
 	dbPath string
 }
 
-// newPropFixture opens a database, catalogues send_mail with the rule given, and makes an executor
-// that uses up. The owner's rule is reviewed for the current definition unless reviewed is false.
+// newPropFixture opens a database, catalogues send_mail with the rule given ("new" for a tool nobody
+// has set), and makes an executor that uses up. The owner's rule is reviewed for the current definition unless reviewed is false.
 func newPropFixture(t *testing.T, rule string, reviewed bool) *propFixture {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "gateway.db")
@@ -103,17 +103,17 @@ func newPropFixture(t *testing.T, rule string, reviewed bool) *propFixture {
 	if _, err := st.UpsertTools(ctx, propServer, inputs, at, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if rule != "off" {
+	if rule != "new" { // "new" leaves the tool as listed: nobody has set it
 		rev, err := st.SourceRevision(ctx, propServer)
 		if err != nil {
 			t.Fatal(err)
 		}
-		reversible := true
-		ch := store.RuleChange{Name: "send_mail", Rule: rule, Class: "change", Reversible: &reversible}
+		ch := store.RuleChange{Name: "send_mail", Rule: rule, Class: "change"}
 		if reviewed {
-			ch.ReviewedHash = inputs[0].SchemaHash
+			reversible := true
+			ch.ReviewedHash, ch.Reversible = inputs[0].SchemaHash, &reversible
 		}
-		if _, err := st.SetToolRules(ctx, propServer, rev, []store.RuleChange{ch}, at, "test"); err != nil && reviewed {
+		if _, err := st.SetToolRules(ctx, propServer, rev, []store.RuleChange{ch}, at, "test"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -132,12 +132,23 @@ func newPropFixture(t *testing.T, rule string, reviewed bool) *propFixture {
 	return f
 }
 
+// sendHash is the hash of send_mail's definition as it was when a call to it was proposed.
+func sendHash(t *testing.T) string {
+	t.Helper()
+	inputs, err := upstream.ToolInputs([]mcpclient.Tool{sendToolDef})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inputs[0].SchemaHash
+}
+
 // add stores a pending proposal for send_mail with the arguments given.
 func (f *propFixture) add(id, args string, rehearsal bool) store.StoredProposal {
 	f.t.Helper()
 	p, err := proposals.NewProposal(proposals.NewInput{
 		ID: id, GroupID: "g" + id, RunID: "run1", RoutineID: "rt1", SessionID: "sess1", ServerID: propServer,
 		Tool: "send_mail", Args: json.RawMessage(args), Rehearsal: rehearsal, Created: propT0, Expires: propT0.Add(12 * time.Hour),
+		SchemaHash: sendHash(f.t),
 	})
 	if err != nil {
 		f.t.Fatal(err)

@@ -134,7 +134,6 @@ func (b *connectorBridge) Facts(ctx context.Context, sid string) (connector.Sess
 	if f.StopReason, err = b.stopReason(ctx, sid); err != nil {
 		return f, err
 	}
-	f.AlwaysAllow = s.sessionAlwaysAllow(pid, sid)
 	return f, nil
 }
 
@@ -358,31 +357,6 @@ func (b *connectorBridge) stopReason(ctx context.Context, sid string) (string, e
 		return "error", nil
 	}
 	return "", nil
-}
-
-// sessionAlwaysAllow reports whether the session's MCP list has an alwaysAllow entry (D-089). It is
-// nil when the gateway holds no list for the session (none sent since the gateway started).
-func (s *Server) sessionAlwaysAllow(pid, sid string) *bool {
-	var list *jsonv.Value
-	for _, a := range s.agentsOf(pid) { // the list is kept by the agent the session runs on
-		a.mu.Lock()
-		list = a.mcp[sid]
-		a.mu.Unlock()
-		if list != nil {
-			break
-		}
-	}
-	if list == nil {
-		return nil
-	}
-	found := false
-	for _, entry := range list.Arr {
-		if aa := entry.Get("alwaysAllow"); aa != nil && aa.Kind == jsonv.Array && len(aa.Arr) > 0 {
-			found = true
-			break
-		}
-	}
-	return &found
 }
 
 // connectorPendingApprovals counts the permission requests waiting for a phone's answer in one session.

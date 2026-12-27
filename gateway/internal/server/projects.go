@@ -65,6 +65,9 @@ type projectJSON struct {
 	// git branch. Left out for an ordinary project.
 	ParentID string `json:"parentId,omitempty"`
 	Branch   string `json:"branch,omitempty"`
+	// OwnMCP is true when the project's own .bob/mcp.json lists servers (D-178). Only the list shows it;
+	// left out otherwise.
+	OwnMCP bool `json:"ownMcp,omitempty"`
 }
 
 func toProjectJSON(p store.Project) projectJSON {
@@ -125,7 +128,9 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 				}
 				s.watchProjectStates(ctx, who.Conn, p.ID)
 			}
-			out = append(out, toProjectJSON(p))
+			pj := toProjectJSON(p)
+			pj.OwnMCP = projectHasOwnMCP(p.Path) // D-178: the project's own .bob/mcp.json lists servers
+			out = append(out, pj)
 		}
 		return map[string]any{"projects": out}, nil
 	case "_acpcode/projects/create":

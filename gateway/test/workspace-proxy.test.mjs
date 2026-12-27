@@ -81,12 +81,13 @@ test('a workspace session gets one gateway entry; the proxy lists and runs only 
   const record = await mkdtemp(join(tmpdir(), 'acpcode-ws-rec-'));
   const gw = await startGateway({}, { configFn: productivityConfig, env: { ACPCODE_TEST_RECORD_DIR: record } });
   try {
-    // Register the server, then set the rule: read_mail runs. send_mail is left Off.
+    // Register the server, then set the rules: read_mail runs. A new tool asks (D-178), so send_mail is set Off by the owner.
     const id = JSON.parse(await admin(gw, ['mcp-server', 'put'], JSON.stringify({ name: 'mail', transport: 'http', url: mcp.url, defaultEnabled: true }))).id;
     await admin(gw, ['mcp-server', 'sync', id]);
     const listing = await admin(gw, ['tool-rule', 'list', id]);
     const reviewed = (tool) => listing.split('\n').find((l) => l.includes(`"${tool}"`)).match(/schema=(\S+)/)[1];
     await admin(gw, ['tool-rule', 'set', id, 'read_mail', '--rule', 'runs', '--class', 'read', '--reversible', 'yes', '--reviewed', reviewed('read_mail')]);
+    await admin(gw, ['tool-rule', 'set', id, 'send_mail', '--rule', 'off', '--class', 'change', '--reviewed', reviewed('send_mail')]);
 
     const { ws } = await connect(gw.url, auth());
     const created = await rpc(ws, 'session/new', { cwd: gw.dirs.workspace, mcpServers: [] });

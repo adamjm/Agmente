@@ -185,8 +185,9 @@ func TestMCPServerSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Rule != "off" || first.SchemaHash != want {
-		t.Fatalf("new tool: rule %s hash %s, want off %s", first.Rule, first.SchemaHash, want)
+	// A new tool is stored as asks: it asks until reviewed, and off is only the owner's choice (D-178).
+	if first.Rule != "asks" || first.SchemaHash != want {
+		t.Fatalf("new tool: rule %s hash %s, want asks %s", first.Rule, first.SchemaHash, want)
 	}
 	if code := toolRuleCommand([]string{"--config", cfgPath, "set", entry.ID, "read_mail", "--rule", "runs", "--class", "read", "--reversible", "yes", "--reviewed", want}, &out, &errOut); code != 0 {
 		t.Fatalf("set: %s", errOut.String())

@@ -2,10 +2,11 @@ package main
 
 // `acpcode-gateway --config <file> tool-rule list [server-id]` and `tool-rule set <server-id> <tool>
 // --rule runs|asks|off [--class read|change|send] [--reversible yes|no] [--reviewed <schema-hash>]` (FR-55, FR-57, D-140).
-// The Mac admin sets each tool's rule here. A new or changed tool is Off until a rule other than off
+// The Mac admin sets each tool's rule here. A new or changed tool asks until a rule other than off
 // is set with the schema hash the admin reviewed: the hash shown by `list`. The store does not mark a
 // tool reviewed when a rule is set, so this command requires the hash to be given (the store refuses
-// any other). Output holds names, classes, rules and hashes; never a secret.
+// any other). Output holds names, classes, rules and hashes; never a secret. A new tool is stored as
+// asks, and asks is what a call gets until it is reviewed; off is the owner's own choice (D-178).
 
 import (
 	"context"

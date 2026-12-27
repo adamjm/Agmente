@@ -49,6 +49,7 @@ type Proposal struct {
 	Args         json.RawMessage // exact arguments, as approved
 	ArgsHash     string          // ArgsHash(Args)
 	OriginalArgs json.RawMessage // arguments as the agent first sent them; never changed
+	SchemaHash   string          // the tool definition the call was made for; "" is not recorded
 	Revision     int             // starts at 1, +1 per edit
 	State        State
 	Rehearsal    bool // a rehearsal row is never executable
@@ -62,6 +63,7 @@ type NewInput struct {
 	Args                                                     json.RawMessage
 	Rehearsal                                                bool
 	Created, Expires                                         time.Time
+	SchemaHash                                               string // the definition of the tool that was called
 }
 
 // NewProposal returns a pending proposal at revision 1. The arguments must be a JSON object
@@ -79,6 +81,7 @@ func NewProposal(in NewInput) (Proposal, error) {
 		SessionID: in.SessionID, ServerID: in.ServerID, Tool: in.Tool,
 		Args: copyBytes(in.Args), ArgsHash: h,
 		OriginalArgs: copyBytes(in.Args),
+		SchemaHash:   in.SchemaHash,
 		Revision:     1, State: Pending, Rehearsal: in.Rehearsal,
 		Created: in.Created, Expires: in.Expires,
 	}, nil
