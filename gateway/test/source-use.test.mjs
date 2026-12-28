@@ -51,6 +51,7 @@ async function fakeMCP() {
       };
     } else if (msg.method === 'tools/call') {
       calls.push(msg.params.name);
+      if (state.delay) await new Promise((r) => setTimeout(r, state.delay));
       result = answer(msg.params.name, state.answer);
     } else {
       res.writeHead(404).end();
@@ -341,6 +342,61 @@ test('removing the server clears its use', async () => {
     await admin(h.gw, ['mcp-server', 'delete', h.id]);
     const info = await rpc(h.ws, '_acpcode/productivity/info', {});
     assert.deepEqual(info.result.sources, { tasks: null, events: null });
+  } finally {
+    await h.stop();
+  }
+});
+
+const use = (h, serverId, kind, mapping) =>
+  rpc(h.ws, '_acpcode/productivity/source/set', { serverId, kind, mapping, signature: h.signer('source_set', contentOf(serverId, kind, mapping)) });
+
+test('using a second server for tasks takes the use from the first, whichever id sorts first', async () => {
+  const h = await setup();
+  try {
+    const other = await register(h.gw, h.mcp, 'work', READY);
+    const [low, high] = [h.id, other].sort();
+    for (const id of [low, high]) {
+      const p = (await rpc(h.ws, '_acpcode/productivity/source/propose', { serverId: id, kind: 'tasks' })).result;
+      const res = await use(h, id, 'tasks', p.mapping);
+      assert.equal(res.error, undefined, JSON.stringify(res));
+      assert.equal(res.result.sources.tasks, id, 'the server just chosen is the one used');
+    }
+    // A calendar use of the first is a different use and stays.
+    const events = (await rpc(h.ws, '_acpcode/productivity/source/propose', { serverId: low, kind: 'events' })).result;
+    assert.equal((await use(h, low, 'events', events.mapping)).error, undefined);
+    const p = (await rpc(h.ws, '_acpcode/productivity/source/propose', { serverId: high, kind: 'tasks' })).result;
+    const again = await use(h, high, 'tasks', p.mapping);
+    assert.deepEqual(again.result.sources, { tasks: high, events: low });
+    const tasks = await rpc(h.ws, '_acpcode/productivity/tasks', {});
+    assert.equal(tasks.result.sections.flatMap((s) => s.tasks).filter((t) => t.serverId === low).length, 0, 'the first server has no tasks left here');
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a mapping with a member a set does not store is refused, so what is stored is what was signed', async () => {
+  const h = await setup();
+  try {
+    const p = (await propose(h, 'tasks')).result;
+    const extra = JSON.stringify({ ...JSON.parse(p.mapping), compose: { task_add: { tool: 'create_task' } } });
+    const res = await use(h, h.id, 'tasks', extra);
+    assert.equal(res.error?.code, -32602, JSON.stringify(res));
+    const info = await rpc(h.ws, '_acpcode/productivity/info', {});
+    assert.equal(info.result.sources.tasks, null);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a slow server does not hold up the socket while a proposal reads it', async () => {
+  const h = await setup();
+  try {
+    await h.mcp.set({ delay: 3000 });
+    const order = [];
+    const slow = propose(h, 'tasks').then((r) => order.push('propose') && r);
+    const quick = rpc(h.ws, '_acpcode/productivity/info', {}).then((r) => order.push('info') && r);
+    await Promise.all([slow, quick]);
+    assert.deepEqual(order, ['info', 'propose']);
   } finally {
     await h.stop();
   }

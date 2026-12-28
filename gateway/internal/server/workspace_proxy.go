@@ -245,26 +245,17 @@ func proxyFingerprint(f mcpservers.Full) string {
 // ids that were found. A missing id is audited by id and never fails the session (D-107). Clients of
 // entries that changed or left the list are closed.
 func (w *workspaceMCP) servers(ids []string) ([]proxy.Server, []string) {
-	// The own list is not a library entry, so it is never looked up. It is in every workspace proxy
-	// and is not kept with the session: a load adds it again (D-180).
-	var library []string
-	for _, id := range ids {
-		if id != ownServerID {
-			library = append(library, id)
-		}
-	}
-	found, missing, err := w.s.library().Resolve(library)
+	found, missing, err := w.s.library().Resolve(ids)
 	if err != nil {
 		w.s.audit.Log("store_error", audit.Fields{Reason: "mcp_list"})
-		return []proxy.Server{{ID: ownServerID, Name: ownServerID, Upstream: ownUpstream{s: w.s}}}, nil
+		return nil, nil
 	}
 	for _, id := range missing {
 		w.s.audit.Log("mcp_missing", audit.Fields{Reason: "id=" + id})
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make([]proxy.Server, 0, len(found)+1)
-	out = append(out, proxy.Server{ID: ownServerID, Name: ownServerID, Upstream: ownUpstream{s: w.s}})
+	out := make([]proxy.Server, 0, len(found))
 	kept := make([]string, 0, len(found))
 	for _, f := range found {
 		fp := proxyFingerprint(f)
@@ -289,6 +280,28 @@ func (sl *upstreamSlot) closeWhenIdle() {
 	sl.mu.Unlock()
 }
 
+// workspaceServers is servers with the own list in front, for a workspace session or run. The own
+// list is not a library entry, so it is never looked up, and it is not kept with the session: a load
+// adds it again (D-180). Coding sessions never get it.
+func (w *workspaceMCP) workspaceServers(ids []string) ([]proxy.Server, []string) {
+	servers, kept := w.servers(ids)
+	for i := range servers {
+		servers[i].Name = workspaceName(servers[i].Name)
+	}
+	own := proxy.Server{ID: ownServerID, Name: ownServerID, Upstream: ownUpstream{s: w.s}}
+	return append([]proxy.Server{own}, servers...), kept
+}
+
+// workspaceName is the name a library server goes by next to the own list. A server added before
+// "gateway" was reserved would share its tool names, and the proxy then lists nothing at all. The
+// name given here starts with a space, which no library server's name can (D-180).
+func workspaceName(name string) string {
+	if name == ownServerID {
+		return " " + ownServerID + " (yours)"
+	}
+	return name
+}
+
 // newKey is a random proxy key for a session that has no id yet.
 func (w *workspaceMCP) newKey() string {
 	raw := make([]byte, 16)
@@ -301,7 +314,7 @@ func (w *workspaceMCP) newKey() string {
 // mint gives the key a token for the servers its ids name, and returns the token and the ids that
 // were found. A key that already had a token loses it (proxy.Mint). a is the agent that will hold it.
 func (w *workspaceMCP) mint(a *projectAgent, key string, ids []string) (string, []string) {
-	servers, kept := w.servers(ids)
+	servers, kept := w.workspaceServers(ids)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.owners[key] = a
@@ -310,7 +323,7 @@ func (w *workspaceMCP) mint(a *projectAgent, key string, ids []string) (string, 
 
 // mintAskWrites is mint for a session whose writes are held (proxy.MintAskWrites).
 func (w *workspaceMCP) mintAskWrites(a *projectAgent, key string, ids []string) (string, []string) {
-	servers, kept := w.servers(ids)
+	servers, kept := w.workspaceServers(ids)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.owners[key] = a
@@ -591,7 +604,7 @@ func (s *Server) workspaceProxyNames() ([]string, error) {
 		}
 		for _, t := range tools {
 			if toolrules.Effective(toRulesTool(t), "") != toolrules.RuleOff {
-				names = append(names, toolrules.ProxyName(e.Name, t.Name))
+				names = append(names, toolrules.ProxyName(workspaceName(e.Name), t.Name))
 			}
 		}
 	}

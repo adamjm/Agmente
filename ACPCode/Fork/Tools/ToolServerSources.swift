@@ -133,6 +133,10 @@ final class ToolServerSourcesModel: ObservableObject {
         }
     }
 
+    /// The refusals that mean the proposal on screen is out of date: the phone's own hash check, and the gateway's
+    /// words for a tool or an answer that no longer matches what was proposed.
+    private static let proposeAgain = ["changed", "tool_changed", "write_changed", "rule_off", "problems"]
+
     /// Stores the use after Face ID. A change since the owner saw the proposal proposes again, and says so.
     func use() async {
         guard !isBusy, let current = review, let proposal = current.proposal, SourceProposalPolicy.canUse(proposal) else { return }
@@ -146,7 +150,7 @@ final class ToolServerSourcesModel: ObservableObject {
             try await signUse(current.kind, proposal)
             review = nil
             await load()
-        } catch GatewayMCPAdminError.refused(_, _, let reason) where reason == "changed" {
+        } catch GatewayMCPAdminError.refused(_, _, let reason) where Self.proposeAgain.contains(reason ?? "") {
             review = Review(kind: current.kind, proposal: nil, failure: nil,
                             notice: "It changed since you saw it. This is the new version.")
             await propose(current.kind)

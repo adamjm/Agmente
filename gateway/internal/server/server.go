@@ -42,6 +42,7 @@ var defaultInitialize []byte // Bob 2.0.9's initialize result (F-11), until an a
 // Server is one gateway.
 type Server struct {
 	proposing  sync.Mutex  // one source proposal at a time (sources.go)
+	mappingMu  sync.Mutex  // one change of the source mappings at a time (sources.go)
 	uploads    uploadLocks // one upload in flight per project (D-115)
 	cfg        *config.Config
 	audit      *audit.Logger
@@ -744,7 +745,7 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 			return
 		}
 		// These may wait for an MCP server, so they do not hold up the socket's other messages.
-		if isAgendaMethod(method) && !id.IsNull() {
+		if (isAgendaMethod(method) || isSourceMethod(method)) && !id.IsNull() {
 			go s.serveSlowExtension(ctx, who, method, id, msg.Get("params"), reply)
 			return
 		}

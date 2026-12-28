@@ -349,6 +349,10 @@ func (s *Server) sourceSet(ctx context.Context, who audit.Who, params *jsonv.Val
 	if err != nil {
 		return nil, invalidParams("the mapping is not valid")
 	}
+	// A member that is not stored (compose among them) is refused: what is stored is what was signed.
+	if m.Compose != nil {
+		return nil, invalidParams("a mapping for a source holds no compose")
+	}
 	if kind == "tasks" && (m.Tasks == nil || m.Events != nil || m.Messages != nil) {
 		return nil, invalidParams("a tasks mapping holds tasks and nothing else")
 	}
@@ -363,26 +367,10 @@ func (s *Server) sourceSet(ctx context.Context, who audit.Who, params *jsonv.Val
 		return nil, rerr
 	}
 
-	dir := mapping.Dir(s.cfg.StateDir)
-	cur, found, err := mapping.Load(dir, id)
-	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the mapping"}
-	}
-	if !found {
-		cur = mapping.Mapping{}
-	}
-	if kind == "events" {
-		cur.Events = m.Events
-	} else {
-		cur.Tasks, cur.Writes = m.Tasks, m.Writes
-	}
-	data, err := json.Marshal(cur)
-	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot encode the mapping"}
-	}
-	if err := mapping.Save(dir, id, data); err != nil {
-		s.audit.Log("store_error", audit.Fields{Reason: "mapping_save"})
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot store the mapping"}
+	// Once checked, the change is made whole, even if the socket closes now.
+	cur, rerr := s.useSource(context.WithoutCancel(ctx), id, kind, m)
+	if rerr != nil {
+		return nil, rerr
 	}
 	// The kind is read again now, in the background, as a refresh would.
 	r := s.refresher()
@@ -422,12 +410,6 @@ func (s *Server) checkSourceAgainstLive(ctx context.Context, id, kind string, m 
 		}
 		return &rpcError{Code: rpcRefused, Message: "the tool changed or is not allowed", Data: map[string]string{"reason": reason}}
 	}
-	for action, w := range m.Writes {
-		wrow := findTool(catalogue, w.Tool)
-		if !usableTool(wrow, live, string(toolrules.RuleRuns), string(toolrules.RuleAsks)) || !tappable(*wrow) {
-			return &rpcError{Code: rpcRefused, Message: "a write tool changed or is not allowed", Data: map[string]string{"reason": "write_changed", "action": action}}
-		}
-	}
 	raw, err := json.Marshal(mapping.Expand(read.Args, s.refresher().window()))
 	if err != nil {
 		return &rpcError{Code: rpcInternal, Message: "cannot build the call"}
@@ -436,10 +418,114 @@ func (s *Server) checkSourceAgainstLive(ctx context.Context, id, kind string, m 
 	if err != nil {
 		return &rpcError{Code: rpcRefused, Message: "the server did not answer", Data: map[string]string{"reason": "no_reply"}}
 	}
+	// The answer can take a while: what the owner allows is read again before anything is stored.
+	catalogue, err = s.store.ListTools(ctx, id)
+	if err != nil {
+		return &rpcError{Code: rpcInternal, Message: "cannot read the tools"}
+	}
+	if row = findTool(catalogue, read.Tool); !storeUsable(row, string(toolrules.RuleRuns)) || row.Class != string(toolrules.ClassRead) {
+		return &rpcError{Code: rpcRefused, Message: "the tool changed or is not allowed", Data: map[string]string{"reason": "rule_off"}}
+	}
+	for action, w := range m.Writes {
+		wrow := findTool(catalogue, w.Tool)
+		if !usableTool(wrow, live, string(toolrules.RuleRuns), string(toolrules.RuleAsks)) || !tappable(*wrow) {
+			return &rpcError{Code: rpcRefused, Message: "a write tool changed or is not allowed", Data: map[string]string{"reason": "write_changed", "action": action}}
+		}
+	}
 	if _, problems, rerr := normaliseSample(kind, *read, res, s.agendaConfig().Location); rerr != nil {
 		return rerr
 	} else if len(problems) > 0 {
 		return &rpcError{Code: rpcRefused, Message: "the answer is not complete", Data: map[string]string{"reason": "problems"}}
+	}
+	return nil
+}
+
+// useSource stores the signed use of one server and takes the kind from every other server: one
+// server is used for a kind (info.sources), so the one the owner just chose replaces any other. It
+// returns the server's mapping as stored.
+func (s *Server) useSource(ctx context.Context, id, kind string, m mapping.Mapping) (mapping.Mapping, *rpcError) {
+	// Held over the whole change: two sockets choosing at once must not take the use from each other.
+	s.mappingMu.Lock()
+	defer s.mappingMu.Unlock()
+	var cur mapping.Mapping
+	if rerr := s.editMapping(id, func(stored *mapping.Mapping) {
+		if kind == "events" {
+			stored.Events = m.Events
+		} else {
+			stored.Tasks, stored.Writes = m.Tasks, m.Writes
+		}
+		cur = *stored
+	}); rerr != nil {
+		return cur, rerr
+	}
+	maps, err := s.agendaMappings(ctx)
+	if err != nil {
+		return cur, &rpcError{Code: rpcInternal, Message: "cannot read the mappings"}
+	}
+	for other, om := range maps {
+		if other == id || (kind == "tasks" && om.Tasks == nil) || (kind == "events" && om.Events == nil) {
+			continue
+		}
+		if rerr := s.dropKind(ctx, other, kind); rerr != nil {
+			return cur, rerr
+		}
+	}
+	return cur, nil
+}
+
+// stopSource is the other way: the kind is no longer used from this server.
+func (s *Server) stopSource(ctx context.Context, id, kind string) *rpcError {
+	s.mappingMu.Lock()
+	defer s.mappingMu.Unlock()
+	return s.dropKind(ctx, id, kind)
+}
+
+// dropKind takes one kind out of a server's mapping, with the cached records of that kind. mappingMu
+// is held.
+func (s *Server) dropKind(ctx context.Context, id, kind string) *rpcError {
+	if rerr := s.editMapping(id, func(cur *mapping.Mapping) {
+		if kind == "events" {
+			cur.Events = nil
+		} else {
+			cur.Tasks, cur.Writes = nil, nil
+		}
+	}); rerr != nil {
+		return rerr
+	}
+	if err := s.store.ClearItemsOfKind(ctx, id, storeKind(kind)); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "items_clear"})
+		return &rpcError{Code: rpcInternal, Message: "cannot clear the cached items"}
+	}
+	return nil
+}
+
+// editMapping changes one server's stored mapping. One that is left with nothing is removed. mappingMu
+// is held, so the read and the write are one step.
+func (s *Server) editMapping(id string, change func(*mapping.Mapping)) *rpcError {
+	dir := mapping.Dir(s.cfg.StateDir)
+	cur, found, err := mapping.Load(dir, id)
+	if err != nil {
+		return &rpcError{Code: rpcInternal, Message: "cannot read the mapping"}
+	}
+	if !found {
+		cur = mapping.Mapping{}
+	}
+	change(&cur)
+	if cur.Events == nil && cur.Tasks == nil && cur.Messages == nil {
+		if found {
+			if err := mapping.Delete(dir, id); err != nil {
+				return &rpcError{Code: rpcInternal, Message: "cannot remove the mapping"}
+			}
+		}
+		return nil
+	}
+	data, err := json.Marshal(cur)
+	if err != nil {
+		return &rpcError{Code: rpcInternal, Message: "cannot encode the mapping"}
+	}
+	if err := mapping.Save(dir, id, data); err != nil {
+		s.audit.Log("store_error", audit.Fields{Reason: "mapping_save"})
+		return &rpcError{Code: rpcInternal, Message: "cannot store the mapping"}
 	}
 	return nil
 }
@@ -455,35 +541,8 @@ func (s *Server) sourceClear(ctx context.Context, who audit.Who, params *jsonv.V
 	if rerr != nil {
 		return nil, rerr
 	}
-	dir := mapping.Dir(s.cfg.StateDir)
-	cur, found, err := mapping.Load(dir, id)
-	if err != nil {
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the mapping"}
-	}
-	if found {
-		if kind == "events" {
-			cur.Events = nil
-		} else {
-			cur.Tasks, cur.Writes = nil, nil
-		}
-		if cur.Events == nil && cur.Tasks == nil && cur.Messages == nil {
-			if err := mapping.Delete(dir, id); err != nil {
-				return nil, &rpcError{Code: rpcInternal, Message: "cannot remove the mapping"}
-			}
-		} else {
-			data, err := json.Marshal(cur)
-			if err != nil {
-				return nil, &rpcError{Code: rpcInternal, Message: "cannot encode the mapping"}
-			}
-			if err := mapping.Save(dir, id, data); err != nil {
-				s.audit.Log("store_error", audit.Fields{Reason: "mapping_save"})
-				return nil, &rpcError{Code: rpcInternal, Message: "cannot store the mapping"}
-			}
-		}
-	}
-	if err := s.store.ClearItemsOfKind(ctx, id, storeKind(kind)); err != nil {
-		s.audit.Log("store_error", audit.Fields{Reason: "items_clear"})
-		return nil, &rpcError{Code: rpcInternal, Message: "cannot clear the cached items"}
+	if rerr := s.stopSource(context.WithoutCancel(ctx), id, kind); rerr != nil {
+		return nil, rerr
 	}
 	s.noteChanged(changedItems)
 	s.audit.Log("source_clear", with(who, audit.Fields{Reason: id + " " + kind}))

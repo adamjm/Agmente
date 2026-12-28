@@ -103,6 +103,20 @@ func (s *Server) servePlan(who audit.Who, id, params *jsonv.Value, reply func(*j
 	})
 }
 
+// planTask finds one task by its source and id: on the own list, or in the cache of a server's tasks.
+// It is nil when there is none.
+func (s *Server) planTask(ctx context.Context, serverID, itemID string) (*mapping.Task, error) {
+	if serverID != ownServerID {
+		return s.cachedTask(ctx, serverID, itemID)
+	}
+	own, err := s.store.OwnTaskOf(ctx, itemID)
+	if err != nil || own == nil {
+		return nil, err
+	}
+	task := ownAgenda(*own, s.agendaConfig().Location).Task
+	return &task, nil
+}
+
 // planPrompt finds the task the params name and writes the fixed prompt for it. The params are
 // {serverId, itemId} or {noteId}; anything else is refused with -32602 and names nothing of the
 // owner's data.
@@ -135,20 +149,9 @@ func (s *Server) planPrompt(ctx context.Context, params *jsonv.Value) (string, *
 		}
 		serverID, itemID = sid, iid
 	}
-	rows, err := s.store.ListItems(ctx, "task")
+	task, err := s.planTask(ctx, serverID, itemID)
 	if err != nil {
 		return "", &rpcError{Code: rpcInternal, Message: "cannot read tasks"}
-	}
-	var task *mapping.Task
-	for _, row := range rows {
-		if row.ServerID != serverID || row.ItemID != itemID {
-			continue
-		}
-		var t mapping.Task
-		if json.Unmarshal([]byte(row.Data), &t) == nil {
-			task = &t
-		}
-		break
 	}
 	if task == nil {
 		return "", invalidParams("unknown task")

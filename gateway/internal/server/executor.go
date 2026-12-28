@@ -89,6 +89,9 @@ func decider(who audit.Who) string {
 // resolveProposalUpstream finds the proxy's upstream for one gateway server. It is the same client
 // the proxy uses for that server's tools, so the rules and the secrets are the gateway's own.
 func (s *Server) resolveProposalUpstream(_ context.Context, serverID string) (proposalUpstream, bool) {
+	if serverID == ownServerID {
+		return ownUpstream{s: s}, true // the own list has no client: its tools run in the gateway (D-180)
+	}
 	w := s.wsMCP
 	if w == nil {
 		return nil, false
@@ -288,7 +291,8 @@ func (e *proposalExecutor) ruleFor(ctx context.Context, p proposals.Proposal) (s
 	if err != nil {
 		return off, tool, err
 	}
-	if routine == nil || !slices.Contains(routine.ServerIDs, p.ServerID) {
+	// The own list is in every run and is no server a routine picks (D-180).
+	if routine == nil || (p.ServerID != ownServerID && !slices.Contains(routine.ServerIDs, p.ServerID)) {
 		return off, tool, nil
 	}
 	narrow := toolrules.Rule(routine.Narrow[p.ServerID+"/"+p.Tool])

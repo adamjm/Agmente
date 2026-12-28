@@ -41,8 +41,7 @@ const (
 	ownListCap = 200
 )
 
-// ownRules is each own tool's first rule and class. They are set once, when the tool first appears
-// in the catalogue: an owner's later choice is kept (ensureOwnTools).
+// ownRules is each own tool's rule and class (ensureOwnTools).
 var ownRules = map[string]struct {
 	rule, class string
 	reversible  bool
@@ -189,14 +188,11 @@ func (s *Server) newOwnID() (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
-// ensureOwnTools puts the own tools in the catalogue at start. A tool seen for the first time gets
-// its default rule, reviewed as it is now. A tool already there keeps the owner's choice.
+// ensureOwnTools puts the own tools in the catalogue at start, each with its rule and reviewed as it
+// is now. The definitions and the rules are the gateway's own: no screen or command changes them, so
+// a new wording in a later version must not leave a tool that nobody can review (D-180).
 func (s *Server) ensureOwnTools(ctx context.Context) error {
 	inputs, err := upstream.ToolInputs(ownToolDefs())
-	if err != nil {
-		return err
-	}
-	before, err := s.store.ListTools(ctx, ownServerID)
 	if err != nil {
 		return err
 	}
@@ -204,32 +200,28 @@ func (s *Server) ensureOwnTools(ctx context.Context) error {
 	if _, err := s.store.UpsertTools(ctx, ownServerID, inputs, at, "gateway"); err != nil {
 		return err
 	}
-	var fresh []store.RuleChange
+	changes := make([]store.RuleChange, 0, len(inputs))
 	for _, in := range inputs {
-		if findTool(before, in.Name) != nil {
-			continue
-		}
 		spec := ownRules[in.Name]
-		reversible := spec.reversible
-		fresh = append(fresh, store.RuleChange{Name: in.Name, Rule: spec.rule, ReviewedHash: in.SchemaHash, Class: spec.class, Reversible: &reversible})
-	}
-	if len(fresh) == 0 {
-		return nil
+		changes = append(changes, store.RuleChange{Name: in.Name, Rule: spec.rule, ReviewedHash: in.SchemaHash, Class: spec.class, Reversible: &spec.reversible})
 	}
 	rev, err := s.store.SourceRevision(ctx, ownServerID)
 	if err != nil {
 		return err
 	}
-	_, err = s.store.SetToolRules(ctx, ownServerID, rev, fresh, at, "gateway")
+	_, err = s.store.SetToolRules(ctx, ownServerID, rev, changes, at, "gateway")
 	return err
 }
 
 // ownAgenda is one own task as the agenda sees it. A due date is a day, so it is all day.
 func ownAgenda(t store.OwnTask, loc *time.Location) agenda.Task {
-	out := agenda.Task{ServerID: ownServerID, Task: mapping.Task{ID: t.ID, Title: t.Title, Done: t.DoneAt != ""}, Flags: []string{}}
+	// The agent can add a task, so its title is cleaned as a server's title is.
+	out := agenda.Task{ServerID: ownServerID, Task: mapping.Task{ID: t.ID, Title: mapping.PlainTitle(t.Title), Done: t.DoneAt != ""}, Flags: []string{}}
 	if t.Due != "" {
-		if d, err := time.ParseInLocation("2006-01-02", t.Due, loc); err == nil {
-			out.Due, out.DueAllDay = &d, true
+		if day, err := time.Parse("2006-01-02", t.Due); err == nil {
+			y, m, d := day.Date()
+			start := mapping.Midnight(y, m, d, loc) // as a server's date is read
+			out.Due, out.DueAllDay = &start, true
 		}
 	}
 	return out

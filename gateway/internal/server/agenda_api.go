@@ -337,11 +337,29 @@ func tappable(t store.Tool) bool {
 	return t.Reversible && t.Class != string(toolrules.ClassSend)
 }
 
+// addTarget is the server a new task goes to: the first that may add, else the first that maps
+// task_add, so that the refusal says rule_off. It is "" when none does: the own list takes the task.
+func addTarget(maps map[string]mapping.Mapping, may map[string]bool) string {
+	target := ""
+	for _, id := range sortedKeys(maps) {
+		if _, ok := maps[id].Writes["task_add"]; !ok {
+			continue
+		}
+		if may[id] {
+			return id
+		}
+		if target == "" {
+			target = id
+		}
+	}
+	return target
+}
+
 // canWrite tells, from the catalogue alone, which servers have a mapped write that may run now.
 // It never calls a server.
 func (s *Server) canWrite(ctx context.Context, maps map[string]mapping.Mapping, action string) (map[string]bool, error) {
-	// The own list can always add and finish a task: the owner's tap is the approval (D-180).
-	out := map[string]bool{ownServerID: action == "task_add" || action == "task_done"}
+	// The own list can always finish a task: the owner's tap is the approval (D-180).
+	out := map[string]bool{ownServerID: true}
 	for id, m := range maps {
 		w, ok := m.Writes[action]
 		if !ok {
@@ -456,7 +474,7 @@ func (s *Server) agendaToday(ctx context.Context) (any, *rpcError) {
 	markMissing(wev, wtk, missing)
 	out := map[string]any{
 		"date": date, "timezone": s.cfg.Productivity.Timezone, "configured": len(maps) > 0,
-		"canAddTask": anyTrue(addable), "sources": sources, "proposals": props,
+		"canAddTask": takesAdds(maps, addable), "sources": sources, "proposals": props,
 		"events": wev, "tasks": wtk, "notes": []any{},
 	}
 	if checked != "" {
@@ -612,7 +630,7 @@ func (s *Server) agendaTasks(ctx context.Context, params *jsonv.Value) (any, *rp
 	}
 	out := map[string]any{
 		"openCount": open, "timezone": s.cfg.Productivity.Timezone, "configured": len(maps) > 0,
-		"canAddTask": anyTrue(addable), "sources": sources, "sections": secs, "proposals": []any{},
+		"canAddTask": takesAdds(maps, addable), "sources": sources, "sections": secs, "proposals": []any{},
 	}
 	if nextCursor != "" {
 		out["nextCursor"] = nextCursor
@@ -623,13 +641,10 @@ func (s *Server) agendaTasks(ctx context.Context, params *jsonv.Value) (any, *rp
 	return out, nil
 }
 
-func anyTrue(m map[string]bool) bool {
-	for _, v := range m {
-		if v {
-			return true
-		}
-	}
-	return false
+// takesAdds says whether a new task would be taken now: by the own list, or by the server it goes to.
+func takesAdds(maps map[string]mapping.Mapping, may map[string]bool) bool {
+	target := addTarget(maps, may)
+	return target == "" || may[target]
 }
 
 // agendaRefreshNow answers _acpcode/productivity/refresh: every mapped server is read now. A second
@@ -746,10 +761,10 @@ func (s *Server) agendaAct(ctx context.Context, who audit.Who, params *jsonv.Val
 	}
 	defer r.wg.Done()
 	ctx = r.base() // a socket that closes does not abort a call that was asked for
-	// Without a clientId, taps on one item share a call only while it runs; then the cache says done.
+	// Without a clientId, the same tap on one item shares a call only while it runs; then the cache says done.
 	key, keep := req.clientID, req.clientID != ""
 	if !keep {
-		key = "done " + req.serverID + " " + req.itemID
+		key = req.action + " " + req.serverID + " " + req.itemID
 	}
 	digest := actDigest(who.Identity, req)
 	// Checked before this request takes the clientId, so a refused one changes nothing. A stored
@@ -935,15 +950,8 @@ func (s *Server) performAct(ctx context.Context, who audit.Who, req actRequest, 
 		if err != nil {
 			return nil, notSent("cannot read the tools")
 		}
-		// The first server that may add; else the first mapped one, so the refusal says rule_off.
-		for _, id := range sortedKeys(maps) {
-			if w, ok := maps[id].Writes["task_add"]; ok && (serverID == "" || may[id]) {
-				serverID, write = id, w
-				if may[id] {
-					break
-				}
-			}
-		}
+		serverID = addTarget(maps, may)
+		write = maps[serverID].Writes["task_add"]
 		// No server maps task_add, so the add goes to the gateway's own list.
 		if serverID == "" {
 			return s.ownAct(ctx, who, req, digest, called)

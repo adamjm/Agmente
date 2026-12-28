@@ -69,9 +69,21 @@ type refresher struct {
 
 	mu         sync.Mutex
 	stopped    bool
-	flight     map[string]chan struct{} // server id -> closed when its refresh ends
+	flight     map[string]flight // server id -> its refresh in progress
 	lastManual time.Time
 	acts       map[string]*actEntry // clientId -> the act's outcome (agenda_api.go)
+}
+
+// flight is a refresh in progress: done is closed when it ends, print is the mapping it reads with.
+type flight struct {
+	done  chan struct{}
+	print string
+}
+
+// mappingPrint tells two mappings apart.
+func mappingPrint(m mapping.Mapping) string {
+	data, _ := json.Marshal(m)
+	return string(data)
 }
 
 // mappedKind is one kind a mapping reads: events or tasks.
@@ -229,26 +241,42 @@ func (r *refresher) ensureFresh(ctx context.Context, maps map[string]mapping.Map
 	}
 }
 
-// run reads one server. A read already in flight for the same server is waited for, not repeated.
+// run reads one server. A read already in flight for the same server with the same mapping is waited
+// for, not repeated. One with another mapping (a new use was just stored) is waited for, and the
+// server is then read again with the mapping as it is now.
 func (r *refresher) run(ctx context.Context, id string, m mapping.Mapping) {
 	if !r.enter() {
 		return
 	}
 	defer r.wg.Done()
+	print := mappingPrint(m)
 	r.mu.Lock()
 	if r.flight == nil {
-		r.flight = map[string]chan struct{}{}
+		r.flight = map[string]flight{}
 	}
-	if ch, busy := r.flight[id]; busy {
+	for {
+		busy, ok := r.flight[id]
+		if !ok {
+			break
+		}
 		r.mu.Unlock()
 		select {
-		case <-ch:
+		case <-busy.done:
 		case <-ctx.Done():
+			return
 		}
-		return
+		maps, err := r.mappings(ctx)
+		if err != nil {
+			return
+		}
+		if m, ok = maps[id]; !ok || mappingPrint(m) == busy.print {
+			return
+		}
+		print = mappingPrint(m)
+		r.mu.Lock()
 	}
 	ch := make(chan struct{})
-	r.flight[id] = ch
+	r.flight[id] = flight{done: ch, print: print}
 	r.mu.Unlock()
 	defer func() {
 		if v := recover(); v != nil {

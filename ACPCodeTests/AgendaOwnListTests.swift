@@ -263,6 +263,21 @@ final class AgendaOwnListTests: XCTestCase {
         XCTAssertEqual(model.review?.notice, "It changed since you saw it. This is the new version.")
     }
 
+    func testARefusalForAToolOrAnswerThatChangedReadsTheProposalAgain() async {
+        for reason in ["tool_changed", "write_changed", "rule_off", "problems"] {
+            let tools = SourcesToolsService()
+            tools.proposals = [proposal(text: "{\"a\":1}"), proposal(text: "{\"a\":2}")]
+            let box = SignBox()
+            let model = model(tools, box: box, signError: GatewayMCPAdminError.refused(code: -32001, message: "", reason: reason))
+            await model.open(.tasks)
+
+            await model.use()
+
+            XCTAssertEqual(model.review?.proposal?.mappingText, "{\"a\":2}", reason)
+            XCTAssertEqual(model.review?.notice, "It changed since you saw it. This is the new version.", reason)
+        }
+    }
+
     func testADayWithNoTimeIsShownAsADayNotAsItsWireText() {
         let lines = SourceProposalPolicy.sampleLines(proposal(sample: [GatewaySourceSample(title: "Pay", start: nil, due: "2026-12-30")]))
         XCTAssertFalse(lines[0].contains("2026-12-30"), lines[0])
