@@ -581,6 +581,7 @@ private extension ContentView {
                     onOpenLink: { handleDeepLink($0) },
                     onOpenSettings: { showingSettings = true },
                     usesTabBar: usesTabBar,
+                    tabArea: usesTabBar ? (currentTab == .productivity ? .productivity : .code) : nil,
                     onNewSession: startNewSession,
                     onCustomDirectory: openCustomDirectorySheet
                 )
@@ -1073,6 +1074,9 @@ private struct SessionListPage: View {
     /// iOS (D-156): the tab bar switches areas, so the area segment and the waiting bar are not shown, also
     /// while the keyboard hides the bar.
     var usesTabBar: Bool = false
+    /// The area of the selected tab, nil without the bar. The tab decides, not `areaModel.area`: that one is reset
+    /// when a server is selected, also at a cold launch, after the stored tab was already restored.
+    var tabArea: AppArea?
     /// New session and its custom directory open the sheet that ContentView owns.
     var onNewSession: () -> Void = {}
     var onCustomDirectory: () -> Void = {}
@@ -1202,7 +1206,7 @@ private struct SessionListPage: View {
         model.selectedServerIsGatewayHome && model.selectedGatewayHasProductivity
     }
 
-    private var area: AppArea { hasProductivityArea ? areaModel.area : .code }
+    private var area: AppArea { hasProductivityArea ? (tabArea ?? areaModel.area) : .code }
 
     private var workspaceIds: Set<String> { AreaRules.workspaceIds(gatewayHome.projects) }
 

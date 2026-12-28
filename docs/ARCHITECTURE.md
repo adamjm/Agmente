@@ -235,7 +235,7 @@ Mac: person types yes ─▶ device + key stored in one step ─▶ paired {toke
 
 1. Internet to Caddy: only clients with a certificate from your client CA pass.
 2. Caddy to gateway: loopback only. `trustProxy` is on when `address` is set, because a proxy stands in front. The gateway then trusts `X-Forwarded-For` only from a loopback peer, and uses only the last entry, which the proxy wrote.
-3. Gateway to agent: the agent is untrusted output. Its lines are size-capped and parsed. It runs as another user in a container, or under `srt` with a Seatbelt profile (D-122). Each runner gets only its own secrets and hosts (D-126).
+3. Gateway to agent: the agent is untrusted output. Its lines are size-capped and parsed. It runs as another user in a container, or under `srt` with a Seatbelt profile (D-122). Each runner gets only its own secrets and hosts (D-126). An agent speaks only for the sessions recorded with it, and never sends the gateway's own `_acpcode/*` messages (D-183).
 4. Repository content: untrusted. It can carry git config that runs programs (F-20).
 5. Agent HTML and images: untrusted. Sandboxed in the app (FR-37, FR-39).
 

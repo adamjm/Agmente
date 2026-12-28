@@ -61,7 +61,7 @@ When a turn fails inside the sandbox, the symptom says what to change:
 | --- | --- | --- |
 | `fetch failed` or `ENOTFOUND` for a host | host not allowed | add it under `hosts` |
 | `Operation not permitted` reading a path | a folder the tool needs is not readable | add its narrowest folder under `advanced.agents.<id>.read` |
-| `listen EPERM 127.0.0.1` at session start | a local MCP server the agent starts needs its port | add `localhost:PORT` under `hosts` |
+| `listen EPERM 127.0.0.1` | the program opens a port of its own, which only Bob and Claude Code may do. `hosts` does not change this: it opens a port to connect to, not to listen on | run that server outside the agent and add it to the gateway's MCP list, or add `localhost:PORT` under `hosts` for the agent to reach it |
 | `x509` or a trust error, in Go | the macOS trust service is closed to the sandbox | avoid Go in the sandbox, or use a container (D-122 has the trade-off) |
 | `git clone` or `git init` denied in the agent | by design (D-171) | the gateway creates and pushes the repository |
 

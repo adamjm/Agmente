@@ -674,6 +674,16 @@ func (s *Server) draftBound(sid string, d *draftState) {
 	s.writeDraftFileLocked()
 }
 
+// draftUnbound takes back draftBound for a session the draft did not get, so that ending the draft
+// never deletes it.
+func (s *Server) draftUnbound(sid string, d *draftState) {
+	s.draft.mu.Lock()
+	defer s.draft.mu.Unlock()
+	delete(s.draft.sessions, sid)
+	d.sid = ""
+	s.writeDraftFileLocked()
+}
+
 // draftRecorded runs after the session is recorded. A draft that already ended (cancelled or out of
 // time before the agent answered) has its session deleted now.
 func (s *Server) draftRecorded(d *draftState) {

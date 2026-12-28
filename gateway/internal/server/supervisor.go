@@ -348,8 +348,12 @@ func (a *projectAgent) readLoop(proc *agentProcess) {
 
 func (a *projectAgent) onLine(proc *agentProcess, line []byte) {
 	msg, err := jsonv.Parse(line)
+	own := true
 	if err == nil && msg.Kind == jsonv.Object {
 		sid, _ := msg.Get("params").Get("sessionId").StringValue()
+		if own = sid == "" || a.owns(sid); !own { // D-183: another agent's session
+			sid = ""
+		}
 		a.mu.Lock()
 		a.touchLocked(sid)
 		a.mu.Unlock()
@@ -363,6 +367,9 @@ func (a *projectAgent) onLine(proc *agentProcess, line []byte) {
 	hasID := !id.IsNull()
 	if hasMethod {
 		a.s.audit.Log("rpc", a.fields(audit.Fields{Dir: "out", Method: method}))
+		if !a.admit(proc, msg, method, id, own) {
+			return
+		}
 	}
 	switch {
 	case hasMethod && hasID:
@@ -485,31 +492,36 @@ func (a *projectAgent) agentResponse(msg, id *jsonv.Value) {
 	if result != nil {
 		switch p.method {
 		case "session/new":
-			if sid, ok := result.Get("sessionId").StringValue(); !ok || sid == "" {
-				if p.mcpKey != "" && a.s.wsMCP != nil {
-					a.s.wsMCP.revokeKey(p.mcpKey) // no session to hold it
+			sid, _ := result.Get("sessionId").StringValue()
+			var refused *rpcError
+			if sid != "" {
+				refused = a.takeNewSession(sid, p) // D-183: only an id that no other agent holds
+			}
+			if (sid == "" || refused != nil) && p.mcpKey != "" && a.s.wsMCP != nil {
+				a.s.wsMCP.revokeKey(p.mcpKey) // no session to hold it
+			}
+			if refused != nil {
+				if p.c != nil {
+					p.c.send(rpcErrorResponse(p.id, refused))
 				}
-			} else {
-				if p.mcpKey != "" && a.s.wsMCP != nil {
-					a.s.bindSession(sid, p.mcpKey) // the workspace session's proxy key (workspace_proxy.go)
-				}
-				if p.draft != nil {
-					a.s.draftBound(sid, p.draft) // a routine draft's session is hidden from now on (routine_draft.go)
-				}
-				a.mu.Lock()
-				a.live[sid] = &liveSession{result: copyResult(result, "sessionId")}
-				a.mu.Unlock()
-				// An agent that answers with another project's session id changes nothing of that session.
-				if a.recordSession(sid, p.c) {
-					a.recordRunner(sid)                          // D-125: only when this agent is not the project's own
-					a.s.recordSessionAutoApprove(sid, p.autoApp) // D-179: the phone's choice at creation
-					if p.mcpRec {
-						a.s.recordSessionMCP(sid, p.mcpIDs) // D-107: the set the session took
-					}
-				}
-				if p.draft != nil {
-					a.s.draftRecorded(p.draft)
-				}
+				return
+			}
+			if sid == "" {
+				break // the caller sees the agent's answer as it is
+			}
+			if p.mcpKey != "" && a.s.wsMCP != nil {
+				a.s.bindSession(sid, p.mcpKey) // the workspace session's proxy key (workspace_proxy.go)
+			}
+			a.recordRunner(sid)                          // D-125: only when this agent is not the project's own
+			a.s.recordSessionAutoApprove(sid, p.autoApp) // D-179: the phone's choice at creation
+			if p.mcpRec {
+				a.s.recordSessionMCP(sid, p.mcpIDs) // D-107: the set the session took
+			}
+			a.mu.Lock()
+			a.live[sid] = &liveSession{result: copyResult(result, "sessionId")}
+			a.mu.Unlock()
+			if p.draft != nil {
+				a.s.draftRecorded(p.draft)
 			}
 		case "session/load", "session/resume":
 			if p.session != "" {

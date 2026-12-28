@@ -1587,3 +1587,15 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   9. An old config whose default is the shell runner (`assistant-shell`) starts with the normal `assistant` as default. The gateway names the change once in its audit log (`config_ignored`), and setup shows it in the conversion notes.
 - **Reason:** These are the points where the build chose a rule that the plan did not spell out, or that a reader of the code could take another way. Recording them keeps the next change from undoing one by accident.
 - **Adds to:** D-177, D-178 and D-179. Nothing is superseded.
+
+## D-183 An agent speaks only for its own sessions
+- **Date:** 2026-12-28
+- **Status:** a fix from the final review of phase 30; say so to change it.
+- **Decision:**
+  1. The gateway checks the session id in every agent message. A session belongs to the agent (project and runner) it was recorded with. An update, title or usage for another agent's session is dropped. A form for one is refused. A permission request for one is still asked, but under the project that really asks and with no session. Each is audited as `foreign_session`.
+  2. An agent that answers `session/new` with a session of another agent gets no session, and the phone gets an error.
+  3. A notification from an agent whose method starts with `_acpcode/` is dropped: those come from the gateway only.
+  4. `devices remove` and `revoke-token` signal the process in `gateway.pid` only if it started before that file was written. A crash leaves the file, and the pid may belong to another program.
+- **Limit:** one agent process holds all sessions of its project and runner, so the gateway cannot tell them apart when the agent names the wrong one of its own.
+- **Reason:** Agent output is untrusted (ARCHITECTURE 3). Before this, an agent could write into another project's chat, or show its own request as another project's.
+- **Adds to:** D-026, D-179, D-182 item 8.

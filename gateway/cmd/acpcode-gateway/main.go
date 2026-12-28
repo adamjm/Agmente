@@ -29,6 +29,7 @@ import (
 	"acpcode/gateway/internal/mapping"
 	"acpcode/gateway/internal/push"
 	"acpcode/gateway/internal/server"
+	"acpcode/gateway/internal/setup"
 	"acpcode/gateway/internal/store"
 )
 
@@ -444,7 +445,7 @@ func revokeTokenCommand(configPath string, args []string, stdout, stderr io.Writ
 		return 1
 	}
 	fmt.Fprintf(stdout, "Revoked token %q. Its open connections close and its next request is refused.\n", id)
-	if pid, ok := runningGateway(cfg.StateDir); ok {
+	if pid, ok := setup.RunningGateway(cfg.StateDir); ok {
 		if err := syscall.Kill(pid, syscall.SIGHUP); err == nil {
 			fmt.Fprintf(stdout, "Told the running gateway (pid %d) to reload the list.\n", pid)
 			return 0
@@ -452,19 +453,6 @@ func revokeTokenCommand(configPath string, args []string, stdout, stderr io.Writ
 	}
 	fmt.Fprintln(stdout, "No running gateway was told. It reads the list at its next start, or on SIGHUP.")
 	return 0
-}
-
-// runningGateway reads the pid file and reports the pid when that process is alive.
-func runningGateway(stateDir string) (int, bool) {
-	data, err := os.ReadFile(filepath.Join(stateDir, pidFileName))
-	if err != nil {
-		return 0, false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 1 {
-		return 0, false
-	}
-	return pid, syscall.Kill(pid, 0) == nil
 }
 
 // runnerLine is one runner in the --dry-run summary: its command and environment names, never values.
