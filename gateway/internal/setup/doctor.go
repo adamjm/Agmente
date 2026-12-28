@@ -97,6 +97,9 @@ func Doctor(env Env, cfgPath string, out io.Writer) int {
 	checkModel(env, c, cfg, raw)
 	checkWorkspace(c, cfg)
 	checkLogin(c, cfg, home)
+	if open := openState(cfg.StateDir); open != "" {
+		c.fault("%s and then restart the gateway.", open)
+	}
 	checkGateway(c, cfg, target)
 	checkAddressReach(c, raw)
 	checkPhones(c, cfg)

@@ -12,9 +12,10 @@ Read with [SPEC.md](SPEC.md). Decision IDs (D-n) refer to [DECISIONS.md](DECISIO
 | Gateway: agent control | `agent.go`, `runner.go`, `supervisor.go`, `client.go` | One agent per project and runner (host, podman, apple or srt runner, a lock per runner), id remapping, routing by cwd and sessionId, per-socket send queues. | `gateway/internal/server/` |
 | Gateway: config and audit | `config`, `audit` | Validate the config file; one JSON audit line per event on stderr. | `gateway/internal/` |
 | Gateway: sessions (phase 3) | `projects.go`, `store`, `subscribe.go`; approvals and idle close planned | Project registry, event log, subscribe and replay (D-028), approval queue, idle close. | `gateway/internal/server/`, `gateway/internal/store/` |
-| Gateway: project data (phases 3, 5, 6) | `git.go`, `gitexec.go`, `snapshot.go`, `watch.go`; planned `files/`, `mcp/`, `skills/` | Read-only git (D-034, D-035); later signed file URLs, MCP and skill config. | `gateway/internal/server/` |
+| Gateway: project data (phases 3, 6, 22, 24) | `git.go`, `gitexec.go`, `snapshot.go`, `watch.go`, `files_browse.go`, `files_read.go`, `upload.go`, `skills.go`, `mcp_servers.go` | Read-only git (D-034, D-035), files over the socket (D-166), skills, the MCP server list. | `gateway/internal/server/` |
 | Gateway: notify (phase 3) | `push/`, `push_deliver.go` | APNs payloads (D-038), token-based auth, HTTP/2 send, cleanup and retry (D-053); triggers and suppression (D-054). | `gateway/internal/push/`, `gateway/internal/server/` |
-| Project runtime | One container per project and runner | Run `bob acp` (or another runner's agent) and git as the project user. Podman on Linux, Apple `container` on a Mac (D-079), or `srt` processes on a Mac (D-122, a weaker boundary). | `deploy/` (planned); Mac: `docs/MAC-SETUP.md` |
+| Gateway: setup and devices (phase 30) | `setup`, `pair`, `doctor`, `devices`; config, `devices.json`, `control.sock` | Write the config and program paths; pair a phone over the control socket and `/pair`; list and remove phones. Pure checks in `config`, the commands in `setup` | `gateway/internal/setup/`, `gateway/internal/pairing/`, `gateway/internal/control/`, `gateway/internal/devices/` |
+| Project runtime | One container per project and runner | Run `bob acp` (or another runner's agent) and git as the project user. Podman on Linux, Apple `container` on a Mac (D-079), or `srt` processes on a Mac (the default; D-122, a weaker boundary). | `deploy/` (planned); Mac: `docs/REFERENCE.md` |
 | App: transport | `ACPCodeTransport` (one WebSocket client, D-017), wrapped by `ACPClient` and `AppServerClient` | WebSocket, TLS, SPKI pinning, client certificate, 16 MiB message cap, connect timeout. | `ACPCodeTransport/`, upstream folders |
 | App: security | Keychain store | Tokens, client identity, MCP headers. | `ACPCode/Security/` (new) |
 | App: features | Home, Git, Preview, MCP, Skills screens | UI for the gateway features. | `ACPCode/Fork/` (new) |
@@ -88,32 +89,29 @@ Phone ─git/diff(path)─▶ path in last status? ── no ─▶ error
 
 Turn snapshot (D-036): list the files, hash them with `git hash-object --no-filters -w`, build a temporary index with `git update-index --index-info`, then `git write-tree`, at turn start and turn end. It never runs `git add`, so no clean filter runs (T-27); git still runs in the container.
 
-### 2.5 File preview (phase 5)
+### 2.5 Files and agent HTML (phases 5 and 22, changed in phase 30)
+
+The signed file URLs and the files host are removed (D-176). The phone lists and reads a project's files, and uploads one file, over its own socket (D-115, D-117, D-166). Paths keep the rules of D-063: inside the project, no link out, no secret name.
+
+Agent HTML is shown in a sandboxed web view with no network and no script bridge (D-074, D-075).
+
+### 2.6 Tools: one list, one choice, one proxy (phase 30)
 
 ```
-Phone ─files/url(path)─▶ Gateway: path syntax, deny-list, realpath inside project root, regular file? ── no ─▶ error
-                                 ─▶ HMAC-SHA256 token {projectId, path, expiry} on the files host, expires ≤ 300 s (D-061)
-Phone WKWebView / image loader ─▶ files host (Host header) ─▶ verify MAC + expiry ── fail ─▶ 403
-                                 ─▶ check the path again: realpath inside root, not secret, same file as the open descriptor (D-063)
-                                 ─▶ headers: nosniff, no-store, inline, CSP for HTML; GET and HEAD only (D-062)
+Mac admin ─mcp-server put─▶ gateway: mcp-servers.json, mcp-secrets.json (mode 0600)
+Phone ─servers/put, delete (device-signed)─▶ the same list; a sandbox "none" entry is host-only
+Coding session on host or srt ─▶ one server "gw" ─▶ proxy ─▶ per tool: Off hidden · Allow runs · Ask held for the owner
+Container session ─▶ no gateway server at all
+Bob's own <project>/.bob/mcp.json and <home>/.bob/settings/mcp.json ─▶ read by Bob, not by the gateway
 ```
 
-The preview host is a different hostname from the ACP endpoint. Only a request whose Host is the files host reaches the file handler, and an upgrade there gets 403, so a hostile page cannot reach the ACP socket or its cookies. The check is repeated at each serve, so a symlink changed after signing is refused.
-
-### 2.6 MCP and skill files (phase 6)
-
-```
-Phone ─mcp/list, mcp/set, skills/*─▶ Gateway: D-063 path rules (realpath inside project or home, no link, size cap)
-                                       ─▶ read or atomic write on the host: <project>/.bob/mcp.json,
-                                          <home>/.bob/settings/mcp.json, <project>/.bob/skills/<name>/SKILL.md (no exec)
-Phone ─session/new, session/resume (mcpServers)─▶ Gateway: list kept in memory per live session (D-088, D-088a)
-```
-
-- **Host-path rule (D-085, D-085a).** The gateway reads and writes Bob's config and skill files directly on the host, through the project folder and the home (bind mounts). It never runs `container exec` for them, and a write needs no container start. Modes: 0600 for `mcp.json`, 0644 for `SKILL.md`.
-- **Phone-owned list (D-084).** The phone owns the MCP server list and sends it in `session/new` and `session/resume`. The gateway never writes an HTTP server into a file. `_acpcode/mcp/set` only changes `disabled`, and `alwaysAllow` per D-089, on servers already in a file.
-- **Kept per session (D-088, D-088a).** The gateway keeps the list the phone last sent for each live session, in memory only, and sends it on its own load after an idle stop or restart. It is dropped when the phone closes or deletes the session, or the gateway stops. A changed list reaches a live session only on a new session or reload (RESULTS 2026-11-07, Phase 6A).
-- **Container reachability.** An HTTP MCP server for a container-run agent must listen on an address the container can reach, not loopback on the Mac. The Apple container check (RESULTS 2026-11-07) used the Mac's LAN address. See [MAC-SETUP.md](MAC-SETUP.md) section 9.
-- **URL rule (`mcp_guard.go`).** https to any host; http to a loopback host only.
+- **No phone list.** A phone's `mcpServers` in `session/new`, `session/load` and `session/resume` is removed before the agent sees the request. The gateway audits how many entries it held (`mcp_phone_ignored`, a count only). `_meta.claudeCode` is dropped too (D-178; `mcp_guard.go`).
+- **One choice per tool.** Off, Ask or Allow. Allow means the tool only reads, or what it does can be undone. A tool that sends never runs by itself. A new or changed tool asks. A tool the owner set Off stays Off.
+- **When the owner is not asked.** Two cases only. The gateway answers an agent's permission request itself in a session whose own "act without asking" setting is on (D-128, D-179), never in the workspace. The proxy runs a tool set to Allow without holding it (D-140, D-178). Everything else goes to the phones. No project has a switch (D-179).
+- **Approvals are bound to the definition.** A held call records the schema hash it was queued with, and the executor refuses it if the definition has changed since.
+- **Removal and re-address keep the restrictions.** Removing a server, or changing its address or command, keeps its send and off marks under the same name or program (`ForgetServer` and `AdoptMarks`, D-178). Everything else asks again.
+- **The proxy is the only way in.** The agent sees only the proxy. A server's address, command and secrets never reach the agent or the phone (K5).
+- **Bob's own files are Bob's.** `projects/list` shows `ownMcp` for a project whose `.bob/mcp.json` holds servers. The gateway reads the file with the D-063 rules and never follows it out of the project.
 
 ### 2.7 Runner per session (phase 9, in progress)
 
@@ -191,10 +189,10 @@ A tab switch sends nothing to the agent and answers no approval. Reopening a ses
 - **Workspace and proxy.** A workspace session runs `omp` under `srt` and gets one MCP server, the gateway proxy, with a per-session token on loopback. The proxy applies each tool's rule. Upstream URLs and secrets stay in the gateway (D-139, D-140).
 - **Proposals.** An `asks` call is held in a live session, or stored in a run and executed at most once after approval of its hash (D-141).
 - **Routines.** The gateway schedules runs and keeps versioned definitions in the state folder (D-143, D-144). A run can attach short notes, with the gateway tool `gateway_note`, to events and tasks it read itself.
-- **Agenda.** Mapped `read` tools that are `runs` fill a cache in `gateway.db`. `today`, `upcoming` and `tasks` are built from it without a model (D-145, D-155).
+- **Tasks.** The gateway keeps its own task list (`own_tasks`) and works with no server. A server can be used for tasks or for the calendar instead: `source/propose` reads the tool, shows a sample, and `source/set` stores the mapping after the device signs it (D-180). A task the agent adds asks first; no tool finishes or deletes one. The host's `mapping put` still works, unlisted.
 - **Change notice and health.** Sockets that read a productivity method get `_acpcode/productivity/changed {what}`, with no content. Server health is checked with `initialize` and `tools/list` only. `sandbox: "none"` servers are not checked.
 - **Retention.** A sweep removes old run sessions and the items of unmapped servers (D-157).
-- **Turning it on.** `acpcode-gateway --config <file> productivity setup`, on the gateway machine only, writes the config block and the two runners, and saves the model settings in `<stateDir>/productivity/omp`. The gateway copies them into the agent's home at each start. `initialize` says `productivity: "on"` or `"off"`; off shows a setup screen in the app (D-172, `docs/design/productivity-setup-plan.md`).
+- **Setup.** Listing `assistant` in `agents` turns Productivity on. `setup` finds the programs, saves the model settings in `<stateDir>/productivity/omp` and makes the workspace folder. `initialize` says `productivity: "on"` or `"off"`.
 - **App.** When the gateway cannot be reached, the app shows its protected copy with its age and offers no approval. New tasks wait in a queue. After a cold launch with no connection the area is not shown (open).
 
 Trust: results from upstream tools and notes written by a model are untrusted text. The app shows a note as plain text, marked as the assistant's.
@@ -212,15 +210,31 @@ Agents project ─▶ any runner writes <slug>/ ─▶ builder/check (hash) ─�
 ```
 
 - **Files.** The bytes go to the app and are never served as a page, so any file type can be read. A file that changes between chunks is refused, not mixed.
-- **Which runners use the proxy.** Kind `host`, and `srt` with `allowLocalBinding`. Containers cannot reach the gateway's loopback, so they still get the entry itself, with its secrets. If the proxy is configured but not running, a session gets no gateway server.
+- **Which runners get the proxy.** A runner that can reach the gateway's loopback: the sandbox, on the port it is given (D-175). A container cannot reach it, so it gets no gateway server at all, and its secrets are never sent (K5, D-178).
 - **Agent tools.** The code is hashed again before each start and runs under `srt` with an empty HOME. A changed file does not start.
 - **Isolation.** Each runner can have its own kind. Runners in one project still share its folder and HOME, so the weakest one sets the level for the project.
 - **Harness proof.** A workspace harness other than omp starts only while a probe record in which every cell passed matches the installed binary.
 
+### 2.13 Pairing a phone and its devices (phase 30)
+
+```
+Mac: pair ─▶ control.sock (the owner's uid only) ─▶ window: 32-byte secret, kept as its hash, 5 minutes
+Phone ─▶ wss /pair, Authorization: Bearer <secret>      (no other path accepts the secret)
+Gateway ─▶ hello {commit}                               commit = SHA-256(domain, gatewayId, nonce)
+Phone ─▶ offer {name, publicKey}                        only after a valid hello
+Gateway ─▶ check {nonce, gatewayId}                     the phone checks the commit first
+Both screens ─▶ six digits from SHA-256(domain, gatewayId, nonce, key hash, secret hash)
+Mac: person types yes ─▶ device + key stored in one step ─▶ paired {token} ─▶ close
+```
+
+- The code works once and for five minutes. The first valid offer takes the window; a second socket with the secret gets `used`.
+- The digits protect the Mac: a wrong phone gets no `yes`, and a relay cannot choose its values before it has seen both sides. They do not protect the phone, which accepts what TLS brings. TLS and the client certificate do that (D-177).
+- The device id and a hash of its token are kept in `<stateDir>/devices.json`; its public key is kept in the database. Removing a device closes its sockets and revokes its key, and the running gateway reloads at once.
+
 ## 3. Trust boundaries
 
 1. Internet to Caddy: only clients with a certificate from your client CA pass.
-2. Caddy to gateway: loopback only. The gateway trusts `X-Forwarded-For` only when `trustProxy` is true and the peer is loopback, and then uses only the last entry, which the proxy wrote.
+2. Caddy to gateway: loopback only. `trustProxy` is on when `address` is set, because a proxy stands in front. The gateway then trusts `X-Forwarded-For` only from a loopback peer, and uses only the last entry, which the proxy wrote.
 3. Gateway to agent: the agent is untrusted output. Its lines are size-capped and parsed. It runs as another user in a container, or under `srt` with a Seatbelt profile (D-122). Each runner gets only its own secrets and hosts (D-126).
 4. Repository content: untrusted. It can carry git config that runs programs (F-20).
 5. Agent HTML and images: untrusted. Sandboxed in the app (FR-37, FR-39).
@@ -237,6 +251,7 @@ Agents project ─▶ any runner writes <slug>/ ─▶ builder/check (hash) ─�
 - Git and Bob run in the project container. See D-008.
 - A runner is chosen per session, and an agent is keyed by (project, runner). See D-125, which supersedes the "fixed at creation" part of D-116.
 - Claude Code runs as a runner through `claude-agent-acp`, with per-runner secrets and domains. See D-126.
-- The gateway never approves. See D-009.
+- The gateway never approves on its own. See D-009; the two exceptions are in section 2.6 (D-128, D-140, D-179).
 - The overlay replaces `CLAUDE.md` and leaves the upstream `README.md`. See D-010.
 - The shared `.claude/` files are tracked in git. See D-011.
+- One short config file, written by `setup` and read in its old form for one release. Phones and program paths live in the state folder (D-176, D-177, D-181).

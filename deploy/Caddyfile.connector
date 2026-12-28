@@ -2,7 +2,7 @@
 # Status: example. Mark each directive verified in docs/RESULTS.md when the connector probe passes.
 #
 # This is a second site, separate from the phone listener in deploy/Caddyfile. It is not a second
-# Caddy process: add it to the main Caddy config with a top-level import (docs/MAC-SETUP.md, section 13).
+# Caddy process: add it to the main Caddy config with a top-level import (docs/REFERENCE.md, "Phone access").
 #
 # Port 8443 (D-100). The router forwards public TCP 8443 to this Mac's 8443. The phone's mutual-TLS
 # site uses the same port. Caddy tells the two apart by host name (SNI), so each client must connect

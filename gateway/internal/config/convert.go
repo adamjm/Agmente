@@ -242,7 +242,7 @@ func (c *converter) convertListen() {
 	case cfg.TrustProxy && c.opt.Address == "":
 		c.refuse("trustProxy is on in the old file: give the address phones use (setup asks for it), because version 2 turns trustProxy on when an address is set")
 	case !cfg.TrustProxy && c.opt.Address != "":
-		c.refuse("an address is given but trustProxy is off in the old file; version 2 would turn trustProxy on")
+		c.refuse("an address is given, but the old file has no \"trustProxy\": true, so no proxy was in front of the gateway, and the short format would trust one. Run setup without --address; once the proxy is in place, run setup again with --address")
 	case c.opt.Address != "" && !validAddress(c.opt.Address):
 		c.refuse("address must be host or host:port, with no scheme or path")
 	}

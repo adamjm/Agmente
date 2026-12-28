@@ -25,12 +25,12 @@ A "fail" result is a valid outcome. Do not change a test to make it pass.
 5. Record test results in `docs/RESULTS.md` with date, command and output.
 
 ## Rules
-- The gateway must never approve a tool call. Reason: the phone's approval is the last control before a shell (D-009). Exception: the phone may send MCP `alwaysAllow` for named tools, by owner override (D-089); the gateway still never approves on its own, except for a project the owner switched to auto-approve (D-124), or a session whose own setting is on (D-128).
+- The gateway must never approve a tool call. Reason: the phone's approval is the last control before a shell (D-009). Exceptions: a session whose own "act without asking" setting is on (D-128, D-179), and a tool the owner has set to Allow, which the gateway's proxy runs on that standing rule (D-140, D-168, D-178). The project-wide switch and the phone's MCP `alwaysAllow` are gone (D-178, D-179).
 - Never add a code path that lets an unauthenticated request spawn a process. Reason: that is the flaw this fork removes (F-1).
 - Run git and Bob in the project container, never in the gateway process. Reason: repo config can run programs (F-20, D-008).
 - Put new app code in new files under `ACPCode/Fork/` or `ACPCode/Security/` when it is a new feature. Upstream files may be changed freely when that is the cleaner design. Reason: this is a hard fork with no upstream merges (D-017).
 - Keep ACP and Codex behaviour separate unless a shared abstraction is tested. Reason: upstream rule in `Agents.md`.
-- Never read, print or commit secrets. Use environment variables or the Keychain. Tokens go in config only as SHA-256 hashes.
+- Never read, print or commit secrets. Use environment variables or the Keychain. A phone's token is kept only as a SHA-256 hash, in the state folder's `devices.json` (the old config format, read for one release, holds it in the config). A phone's key is a public key, in the gateway's database.
 - Do not skip, delete or loosen a test to get a green check.
 - Standard library first. The gateway has two dependencies, `github.com/coder/websocket` and `modernc.org/sqlite` (D-021, D-023); the Node test suite and Bob probes have one (`ws`). Add another only with a D-n entry.
 - Gateway wire tests are wire-level: they start the gateway as a process and never import its code (D-021). In-package deterministic simulation tests are the D-133 exception: they use fake I/O and stable `synctest.Test`.
@@ -56,4 +56,5 @@ A "fail" result is a valid outcome. Do not change a test to make it pass.
 - Gateway latency (NFR-1, NFR-2): `node gateway/test/bench.mjs` (same `ACPCODE_GATEWAY_CMD`)
 - App tests (macOS): `xcodebuild -project ACPCode.xcodeproj -scheme ACPCode -destination 'platform=iOS Simulator,name=iPhone 17' test`
 - App tests on a Mac (Designed for iPad, D-123): `xcodebuild -project ACPCode.xcodeproj -scheme ACPCode -destination 'id=<Mac id from -showdestinations>,arch=arm64' -allowProvisioningUpdates DEVELOPMENT_TEAM=JNPGD7477Q -only-testing:ACPCodeTests test`
-- New token: `gateway/bin/acpcode-gateway new-token <device-id> <identity>`
+- Set up: `gateway/bin/acpcode-gateway setup`; pair a phone: `gateway/bin/acpcode-gateway pair` (in a terminal); check: `gateway/bin/acpcode-gateway doctor`
+- Counts of the short config format (D-181): `(cd gateway && go test ./internal/config ./cmd/acpcode-gateway -run TestShortFormatCounts)`
