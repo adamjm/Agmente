@@ -26,9 +26,10 @@ import (
 	"acpcode/gateway/internal/config"
 	"acpcode/gateway/internal/control"
 	"acpcode/gateway/internal/qr"
+	"acpcode/gateway/internal/setup"
 )
 
-const pairUsage = "Usage: acpcode-gateway pair [--name <text>] [--force] [--config <file>]\n"
+const pairUsage = "Usage: acpcode-gateway pair [--name <text>] [--force] [--config <file>]"
 
 // pairCodePrefix starts the code the phone scans or pastes: version 2, the address, the secret, the name.
 const pairCodePrefix = "acpcode-pair:2"
@@ -39,13 +40,11 @@ const pairOpenWait = 10 * time.Second
 // pairCommand reads the config for the address and the state folder, then runs the exchange.
 func pairCommand(cfgPath string, args []string, stdin io.Reader, stdout, stderr io.Writer, terminal bool) int {
 	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	name := fs.String("name", "", "the name the code carries (1 to 64 bytes)")
 	force := fs.Bool("force", false, "for scripts: run even when the input or the output is not a terminal")
 	configPath := fs.String("config", cfgPath, "the config file (default ~/.acpcode/config.json)")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-		fmt.Fprint(stderr, pairUsage)
-		return 2
+	if code, ok := parse(fs, args, 0, pairUsage, stdout, stderr); !ok {
+		return code
 	}
 	hasName := *name != ""
 	if hasName {
@@ -54,7 +53,12 @@ func pairCommand(cfgPath string, args []string, stdin io.Reader, stdout, stderr 
 			return 2
 		}
 	}
-	cfg, err := config.Load(orDefault(*configPath))
+	path := orDefault(*configPath)
+	if missing := setup.MissingConfig(path, os.Getenv("HOME")); missing != "" {
+		fmt.Fprintln(stderr, missing)
+		return 1
+	}
+	cfg, err := config.Load(path)
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1

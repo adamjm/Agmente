@@ -27,15 +27,15 @@ Start with `docs/SPEC.md`. The upstream `README.md` still describes the original
 
 ## Try the gateway locally
 
+Build the gateway, then follow [docs/SETUP.md](docs/SETUP.md). It covers the install, `setup`, `pair`, `doctor` and the rest. The settings are in [docs/REFERENCE.md](docs/REFERENCE.md).
+
 ```bash
 (cd gateway && go build -trimpath -o bin/acpcode-gateway ./cmd/acpcode-gateway)
-gateway/bin/acpcode-gateway new-token iphone owner     # copy the token; put the entry in config.json
-cp gateway/config.example.json gateway/config.json  # edit tokens, agent.command, projects.roots
-gateway/bin/acpcode-gateway --config gateway/config.json --dry-run
-gateway/bin/acpcode-gateway --config gateway/config.json
+gateway/bin/acpcode-gateway setup
+gateway/bin/acpcode-gateway
 ```
 
-In the current, unmodified app, add a server with `ws://127.0.0.1:8787` (simulator) and the token as the bearer token. For a phone on the internet, put Caddy in front (`deploy/Caddyfile`) and use `wss://`.
+For a phone on the internet, put a proxy with TLS and a client certificate in front (`deploy/Caddyfile`, and the certificate script `scripts/make-client-cert.sh`). The reference has the steps.
 
 ## File map
 
@@ -51,8 +51,9 @@ In the current, unmodified app, add a server with `ws://127.0.0.1:8787` (simulat
 | `docs/RESULTS.md` | Test results with commands and output |
 | `scripts/check.sh` | The check gate |
 | `scripts/check-docs.mjs` | Keeps SPEC, PLAN and RESULTS consistent |
-| `gateway/cmd/acpcode-gateway/` | Gateway entry point: run, `--dry-run`, `new-token` |
-| `gateway/internal/` | Gateway packages: `config`, `audit`, `jsonv` (one-line JSON re-encoder), `server` (admission, guard, agent process) |
+| `gateway/cmd/acpcode-gateway/` | Gateway entry point: the run, and the commands `setup`, `pair`, `doctor`, `devices` |
+| `gateway/internal/` | Gateway packages, among them: `config`, `audit`, `jsonv` (one-line JSON re-encoder), `server` (admission, guard, agent process), `setup`, `pairing`, `devices` |
 | `gateway/test/` | Gateway tests, fake ACP agent, Bob capability fixture, benchmark |
-| `gateway/bin/acpcode-gateway new-token` | Create a device token and its hashed config entry |
+| `docs/SETUP.md` | One page: install, setup, pair, doctor, update |
+| `docs/REFERENCE.md` | Every setting, in the order of the config file |
 | `deploy/` | Caddy (mutual TLS) and systemd examples, marked "verify" |

@@ -96,3 +96,43 @@ func TestAMistakeNamesTheFlagAndRepeatsNoStrayWord(t *testing.T) {
 		t.Fatalf("exit %d: %q", code, got)
 	}
 }
+
+// A command that fails says why in words, not only with its usage line. A word too many is not
+// repeated, because it may be a key that was pasted.
+func TestANonZeroExitSaysWhy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	missing := filepath.Join(home, "nope.json")
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"doctor", "stray-word"}, 2, "a word too many"},
+		{[]string{"setup", "stray-word"}, 2, "a word too many"},
+		{[]string{"devices", "list", "stray-word"}, 2, "a word too many"},
+		{[]string{"devices", "remove", "one", "stray-word"}, 2, "a word too many"},
+		{[]string{"devices", "remove"}, 2, "The id of the phone is missing"},
+		{[]string{"devices", "remove", ""}, 2, "The id of the phone is missing"},
+		{[]string{"devices", "stray-word"}, 2, "devices takes only list or remove"},
+		{[]string{"pair", "--bogus"}, 2, "bogus"},
+		{[]string{"pair", "stray-word"}, 2, "a word too many"},
+		{[]string{"pair", "--config", missing}, 1, "There is no config file at " + missing},
+		{[]string{"devices", "--config", missing}, 1, "There is no config file at " + missing},
+		{[]string{"devices", "remove", "one", "--config", missing}, 1, "There is no config file at " + missing},
+		// --config before the command, in each way the flag can be written.
+		{[]string{"--dry-run", "doctor"}, 2, "the command comes first"},
+		{[]string{"--config"}, 2, "needs an argument"},
+		{[]string{"--config=" + missing, "doctor"}, 1, "There is no config file at " + missing},
+		{[]string{"-config", missing, "doctor"}, 1, "There is no config file at " + missing},
+		{[]string{"-config=" + missing, "doctor"}, 1, "There is no config file at " + missing},
+	} {
+		code, got := output(t, tc.args...)
+		if code != tc.code || !strings.Contains(got, tc.want) || strings.Contains(got, "stray-word") {
+			t.Errorf("%q: exit %d, want %d and %q in %q", tc.args, code, tc.code, tc.want, got)
+		}
+	}
+	if code, got := output(t, "pair", "-h"); code != 0 || !strings.Contains(got, "force") {
+		t.Errorf("pair -h: exit %d, %q", code, got)
+	}
+}

@@ -91,10 +91,26 @@ func command(target, home string) string {
 	if target == def {
 		return "acpcode-gateway"
 	}
-	if strings.ContainsAny(target, " '\"$&;()<>|*?`\\") {
-		target = "'" + strings.ReplaceAll(target, "'", `'\''`) + "'"
+	return "acpcode-gateway --config " + shellWord(target)
+}
+
+// shellWord is a path as a person pastes it into a shell.
+func shellWord(path string) string {
+	if strings.ContainsAny(path, " '\"$&;()<>|*?`\\") {
+		return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 	}
-	return "acpcode-gateway --config " + target
+	return path
+}
+
+// openState says what is wrong when others can read the state folder: the gateway then opens no
+// pairing socket (internal/control). Older guides had people make the folder by hand. "" when it is
+// private or not there.
+func openState(dir string) string {
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm()&0o077 == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Other users can read the state folder %s, so pair cannot work. Run chmod 700 %s", dir, shellWord(dir))
 }
 
 // locateConfig returns the real path of the config file, its bytes when it exists, and its mode.
@@ -152,6 +168,9 @@ func finish(env Env, opts Options, ask *asker, out io.Writer, p plan, home strin
 	same := p.oldBytes != nil && bytes.Equal(p.oldBytes, p.newConfig)
 	if same && p.devices == nil && p.programs == nil && p.settings == nil && p.workspace == "" && p.loginPath == "" {
 		fmt.Fprintf(out, "\nNothing to change: %s already says this.\n", p.target)
+		if open := openState(p.stateDir); open != "" {
+			fmt.Fprintln(out, open)
+		}
 		return nil
 	}
 	if same {
@@ -206,6 +225,9 @@ func finish(env Env, opts Options, ask *asker, out io.Writer, p plan, home strin
 	if backup != "" {
 		fmt.Fprintf(out, "The old file is kept at %s.\n", backup)
 	}
+	if open := openState(p.stateDir); open != "" {
+		fmt.Fprintln(out, open)
+	}
 	run := command(p.target, home)
 	if p.loginPath != "" {
 		fmt.Fprintf(out, "The gateway will start when you log in. To start it now, run this (setup did not run it):\n  launchctl bootstrap gui/%d %s\n", os.Getuid(), p.loginPath)
@@ -217,6 +239,15 @@ func finish(env Env, opts Options, ask *asker, out io.Writer, p plan, home strin
 	}
 	fmt.Fprintf(out, "Then check the setup with: %s doctor\n", run)
 	return nil
+}
+
+// cannotConvert heads the reasons a conversion stops, so that none of them reads like one more note.
+func cannotConvert(err error) error {
+	var re *refusal
+	if !errors.As(err, &re) {
+		return err
+	}
+	return &refusal{append([]string{"Setup cannot convert this file. Nothing was changed."}, re.lines...)}
 }
 
 // refusalOfConfig turns the config package's errors into a refusal, one line each.
@@ -278,7 +309,7 @@ func checkStored(cfg *config.Config) error {
 func convertFlow(env Env, opts Options, ask *asker, out io.Writer, p *plan, raw *jsonv.Value, home string) error {
 	cfg, err := config.Validate(raw)
 	if err != nil {
-		return refusalOfConfig(err)
+		return cannotConvert(refusalOfConfig(err))
 	}
 	fmt.Fprintf(out, "%s is in the old format. Setup will convert it to the short format.\n", p.target)
 	fmt.Fprintln(out, "The agents, folders, ports and limits stay as they are. A copy of the old file is kept.")
@@ -351,12 +382,12 @@ func convertFlow(env Env, opts Options, ask *asker, out io.Writer, p *plan, raw 
 	}
 	conv, err := config.Convert(p.oldBytes, options)
 	if err != nil {
-		return refusalOfConfig(err)
+		return cannotConvert(refusalOfConfig(err))
 	}
 	p.newConfig, p.devices, p.programs = conv.Config, conv.Devices, conv.Programs
 	checked, err := review(p)
 	if err != nil {
-		return err
+		return cannotConvert(err)
 	}
 	if len(conv.Notes) > 0 {
 		fmt.Fprintln(out, "\nThese things change:")
@@ -384,6 +415,12 @@ func newFlow(env Env, opts Options, ask *asker, out io.Writer, p *plan, existed 
 		}
 	}
 	was := doc.Get("agents") // the entries the file has, nil for a new one
+	// Older guides put the file in ~/acpcode. A bare setup would start a second, empty setup beside it.
+	if other := filepath.Join(home, "acpcode", "config.json"); !existed && opts.Config == "" && home != "" {
+		if _, err := os.Stat(other); err == nil {
+			fmt.Fprintf(out, "There is already a config at %s. To convert that one, stop here (Ctrl-C) and run: acpcode-gateway setup --config %s\n", other, shellWord(other))
+		}
+	}
 
 	projects, err := askProjects(ask, opts, home, stringAt(doc, "projects"))
 	if err != nil {

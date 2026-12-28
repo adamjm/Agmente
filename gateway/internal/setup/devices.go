@@ -3,8 +3,10 @@ package setup
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,19 @@ import (
 	"acpcode/gateway/internal/store"
 )
 
+// MissingConfig says that there is no config file yet and how to make one. It is "" when there is a
+// file, or when the trouble is something else, which the loader names.
+func MissingConfig(cfgPath, home string) string {
+	path, err := configPath(cfgPath, home)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	return fmt.Sprintf("There is no config file at %s. Run %s setup to make one.", path, command(path, home))
+}
+
 // DevicesList is `devices`: each phone that may connect, its name, when it was paired, and whether
 // it can approve changes. It prints ids and names, never a token or a hash.
 func DevicesList(cfgPath, home string, out, errOut io.Writer) int {
@@ -23,6 +38,10 @@ func DevicesList(cfgPath, home string, out, errOut io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(errOut, err.Error())
 		return 2
+	}
+	if missing := MissingConfig(path, home); missing != "" {
+		fmt.Fprintln(errOut, missing)
+		return 1
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -71,6 +90,10 @@ func DevicesRemove(cfgPath, home, id string, yes bool, in io.Reader, out, errOut
 		fmt.Fprintln(errOut, err.Error())
 		return 2
 	}
+	if missing := MissingConfig(path, home); missing != "" {
+		fmt.Fprintln(errOut, missing)
+		return 1
+	}
 	cfg, err := config.Load(path)
 	if err != nil {
 		fmt.Fprintln(errOut, strings.Join(refusalLines(err), "\n"))
@@ -105,7 +128,7 @@ func DevicesRemove(cfgPath, home, id string, yes bool, in io.Reader, out, errOut
 		fmt.Fprintf(out, "Remove %s? It will no longer connect, and its key will stop approving changes. [y/N]: ", label)
 		answer, _ := bufio.NewReader(in).ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-			fmt.Fprintln(errOut, "Not removed.")
+			fmt.Fprintln(errOut, "Not removed: the answer was not yes. To remove without the question, add --yes.")
 			return 1
 		}
 	}

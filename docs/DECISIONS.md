@@ -1571,3 +1571,19 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
 ## D-181 The old config format is read for one more release
 - **Date:** 2026-12-27
 - **Decision:** This build reads both formats. The next release removes the old one. A test counts the config values, keys, commands and example files, so they do not grow back.
+
+## D-182 Details settled while building phase 30
+- **Date:** 2026-12-28
+- **Status:** chosen while building (`docs/design/simplify-build-plan.md`, stages 1 to 6); say so to change one. Each point was checked against the code before it was written here.
+- **Decision:**
+  1. The pairing digits protect the Mac, not the phone. A wrong phone gets no `yes`, and a relay cannot choose its values before it has seen both sides. A party that holds the secret and can read the TLS connection could still pair a phone with a false gateway, or read the token; TLS and the client certificate are the protection there. A second tap on the phone would close that, and it is not built, so pairing stays one yes (D-177).
+  2. A second gateway on the same state folder runs without a control socket. The first one holds the lock. The second audits `control_unavailable` and keeps serving phones, so a fault in the control socket never stops the gateway that serves them.
+  3. `pair` needs `--force` when its output or its input is not a terminal. The code is the way in, so it is not printed or read from a pipe by accident.
+  4. A tool's send and off marks outlive its server. Removing a server, or changing its address or command, keeps those marks under the server's name or program, and the same server added again takes them back. The rest of the tool's rule is reset (`ForgetServer`, `AdoptMarks`).
+  5. An approval is bound to the tool definition it was queued with. The executor refuses a call whose schema hash no longer matches, so a changed tool cannot run a call the owner approved for its old definition.
+  6. A new tool of an imported agent asks, as every new tool does. A changed tool of an imported agent is Off until the owner looks at it (`resetChangedToolRules`).
+  7. A request with positional params is refused with `-32602`. A phone's `_meta.claudeCode` is dropped before the agent sees the request, because the adapter passes it to the Claude Code SDK, which can start the programs it names.
+  8. A permission request is answered by the gateway alone only when all three hold: the session is in a turn, the request comes from the agent of the session's own project, and the session's own setting is on. Anything else, including a read error, goes to the phones.
+  9. An old config whose default is the shell runner (`assistant-shell`) starts with the normal `assistant` as default. The gateway names the change once in its audit log (`config_ignored`), and setup shows it in the conversion notes.
+- **Reason:** These are the points where the build chose a rule that the plan did not spell out, or that a reader of the code could take another way. Recording them keeps the next change from undoing one by accident.
+- **Adds to:** D-177, D-178 and D-179. Nothing is superseded.

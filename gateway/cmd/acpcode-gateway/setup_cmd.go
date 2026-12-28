@@ -11,26 +11,33 @@ import (
 	"acpcode/gateway/internal/setup"
 )
 
-// parse reads a command's flags. It prints the usage line when they are wrong, and the flags too
-// when -h asked for them. ok false means the command ends with code.
-func parse(fs *flag.FlagSet, args []string, words int, usage string) (code int, ok bool) {
+// parse reads a command's flags and the number of words it takes after them. When they are wrong it
+// says why, then prints the usage line; -h prints the flags too. ok false means the command ends with
+// code. A word too many is not repeated, because it may be a key that was pasted.
+func parse(fs *flag.FlagSet, args []string, words int, usage string, stdout, stderr io.Writer) (code int, ok bool) {
 	fs.SetOutput(io.Discard)
 	err := fs.Parse(args)
-	if errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(os.Stdout, usage)
-		fs.SetOutput(os.Stdout)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprintln(stdout, usage)
+		fs.SetOutput(stdout)
 		fs.PrintDefaults()
 		return 0, false
+	case err != nil:
+		fmt.Fprintln(stderr, err)
+	case fs.NArg() > words:
+		fmt.Fprintln(stderr, "There is a word too many. A value goes with its flag.")
+	case fs.NArg() < words: // only `devices remove` takes a word
+		fmt.Fprintln(stderr, noPhoneID)
+	default:
+		return 0, true
 	}
-	if err != nil || fs.NArg() != words {
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-		}
-		fmt.Fprintln(os.Stderr, usage)
-		return 2, false
-	}
-	return 0, true
+	fmt.Fprintln(stderr, usage)
+	return 2, false
 }
+
+// noPhoneID is what `devices remove` says when no id is given.
+const noPhoneID = "The id of the phone is missing. Run acpcode-gateway devices to see the ids."
 
 // setupCommand is `acpcode-gateway setup` (simplify-build-plan 2.4): a new config for a new machine,
 // or the conversion of an old one. Every answer can be given as a flag, for scripts.
@@ -51,7 +58,7 @@ func setupCommand(cfg string, args []string) int {
 	fs.StringVar(&opts.LoginItem, "login-item", "", "start the gateway at login: yes or no")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "show what would be written and write nothing")
 	fs.BoolVar(&opts.Yes, "yes", false, "write without the final question")
-	if code, ok := parse(fs, args, 0, "Usage: acpcode-gateway setup [--config <file>] [flags]. It asks for what no flag gives."); !ok {
+	if code, ok := parse(fs, args, 0, "Usage: acpcode-gateway setup [--config <file>] [flags]. It asks for what no flag gives.", os.Stdout, os.Stderr); !ok {
 		return code
 	}
 	if agents != "" {
@@ -69,7 +76,7 @@ func setupCommand(cfg string, args []string) int {
 func doctorCommand(cfg string, args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	configPath := fs.String("config", cfg, "the config file (default ~/.acpcode/config.json)")
-	if code, ok := parse(fs, args, 0, "Usage: acpcode-gateway doctor [--config <file>]"); !ok {
+	if code, ok := parse(fs, args, 0, "Usage: acpcode-gateway doctor [--config <file>]", os.Stdout, os.Stderr); !ok {
 		return code
 	}
 	return setup.Doctor(setup.DefaultEnv(), *configPath, os.Stdout)
@@ -98,10 +105,12 @@ func devicesCommand(cfg string, args []string) int {
 			words = 1
 		}
 	default:
+		fmt.Fprintln(os.Stderr, "devices takes only list or remove.")
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
 	}
-	if code, ok := parse(fs, args, words, usage); !ok {
+	// With the id already taken from the front, or with list, no word is left.
+	if code, ok := parse(fs, args, words, usage, os.Stdout, os.Stderr); !ok {
 		return code
 	}
 	if verb == "list" {
@@ -111,6 +120,7 @@ func devicesCommand(cfg string, args []string) int {
 		id = fs.Arg(0)
 	}
 	if id == "" {
+		fmt.Fprintln(os.Stderr, noPhoneID)
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
 	}

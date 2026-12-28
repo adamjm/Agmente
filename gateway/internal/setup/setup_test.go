@@ -399,6 +399,30 @@ func TestOldFileIsConvertedAndKeptAsABackup(t *testing.T) {
 	}
 }
 
+// An address while converting a file with no proxy is refused. The person must read why and what to
+// do, not a line that looks like one more note.
+func TestAddressOnAnOldFileWithNoProxySaysWhatToDo(t *testing.T) {
+	f := newFx(t)
+	old := f.writeOld()
+	before := f.tree()
+	code, out, errOut := f.run(f.newOpts(func(o *Options) {
+		o.Agents = nil
+		o.Address = "gateway.example.com:8443"
+	}), "")
+	if code != 1 {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	for _, want := range []string{"cannot convert this file", "Nothing was changed", "trustProxy", "Run setup without --address"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr does not say %q: %q", want, errOut)
+		}
+	}
+	now, err := os.ReadFile(f.cfg)
+	if err != nil || !bytes.Equal(now, old) || f.tree() != before {
+		t.Fatal("the refused run changed something")
+	}
+}
+
 // failAt makes the write at one step fail.
 func failAt(step string) func(string) error {
 	return func(s string) error {
@@ -800,5 +824,76 @@ func TestDoctorDoesNotMigrateTheDatabase(t *testing.T) {
 	}
 	if version != 3 {
 		t.Fatalf("doctor migrated the database: user_version is %d, want 3", version)
+	}
+}
+
+// Older guides had people make the state folder by hand, open to others. The gateway then opens no
+// pairing socket, so setup and doctor say so and give the command.
+func TestAStateFolderOthersCanReadIsNamed(t *testing.T) {
+	f := newFx(t)
+	if err := os.MkdirAll(f.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(f.state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.writeOld()
+	want := "chmod 700 " + f.state
+	code, out, errOut := f.run(f.newOpts(func(o *Options) { o.Agents = nil }), "")
+	if code != 0 || !strings.Contains(out, want) {
+		t.Fatalf("conversion: exit %d: %s%s", code, out, errOut)
+	}
+	if _, out, _ = f.run(f.newOpts(), ""); !strings.Contains(out, want) {
+		t.Fatalf("run again: %s", out)
+	}
+	var doc bytes.Buffer
+	if code := Doctor(f.env, f.cfg, &doc); code != 1 || !strings.Contains(doc.String(), "FAULT  Other users can read the state folder") || !strings.Contains(doc.String(), want) {
+		t.Fatalf("doctor: exit %d: %s", code, doc.String())
+	}
+	if err := os.Chmod(f.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	doc.Reset()
+	Doctor(f.env, f.cfg, &doc)
+	if strings.Contains(doc.String(), "chmod 700") {
+		t.Fatalf("a private folder is still named: %s", doc.String())
+	}
+}
+
+// The old guide put the config in ~/acpcode. A bare setup there must not pass it by in silence.
+func TestANewConfigNamesTheOneTheOldGuideMade(t *testing.T) {
+	f := newFx(t)
+	elsewhere := filepath.Join(f.home, "acpcode", "config.json")
+	writeFile(t, elsewhere, f.oldConfig(), 0o600)
+	_, out, _ := f.run(f.newOpts(func(o *Options) { o.Config = ""; o.DryRun = true }), "")
+	if !strings.Contains(out, "setup --config "+elsewhere) {
+		t.Fatalf("the other config is not named: %s", out)
+	}
+	_, out, _ = f.run(f.newOpts(func(o *Options) { o.DryRun = true }), "") // --config given
+	if strings.Contains(out, elsewhere) {
+		t.Fatalf("named though --config was given: %s", out)
+	}
+}
+
+// An agent set to run in a container by hand: setup finds the container tool and stores it, so that
+// its own "run setup" refusal can be acted on.
+func TestSetupFindsTheContainerToolForAContainerAgent(t *testing.T) {
+	f := newFx(t)
+	writeFile(t, filepath.Join(f.bin, "container"), "#!/bin/sh\nexit 0\n", 0o755)
+	writeFile(t, f.cfg, fmt.Sprintf(`{"version":2,"projects":%q,"agents":{"bob":{"isolation":"container"}},"advanced":{"container":{"image":"localhost/acpcode-bob:2.0.9"}}}`, f.projects), 0o600)
+	code, out, errOut := f.run(f.newOpts(func(o *Options) { o.Agents = nil; o.Projects = ""; o.ClaudeSecrets = "" }), "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	programs, err := os.ReadFile(filepath.Join(f.state, "programs.json"))
+	if err != nil || !strings.Contains(string(programs), `"container"`) {
+		t.Fatalf("programs.json: %s %v", programs, err)
+	}
+	// With neither tool installed, the refusal says what to install.
+	g := newFx(t)
+	writeFile(t, g.cfg, fmt.Sprintf(`{"version":2,"projects":%q,"agents":{"bob":{"isolation":"container"}},"advanced":{"container":{"image":"localhost/acpcode-bob:2.0.9"}}}`, g.projects), 0o600)
+	code, out, errOut = g.run(g.newOpts(func(o *Options) { o.Agents = nil; o.Projects = ""; o.ClaudeSecrets = "" }), "")
+	if code != 1 || !strings.Contains(errOut, "podman") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
 	}
 }

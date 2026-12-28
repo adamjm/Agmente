@@ -38,6 +38,7 @@ var installHint = map[string]string{
 	"claude-agent-acp": "install the Claude Code adapter with: npm install -g @agentclientprotocol/claude-agent-acp",
 	"claude":           "install Claude Code with: npm install -g @anthropic-ai/claude-code",
 	"omp":              "install oh-my-pi version 19 with: npm install -g @oh-my-pi/pi-coding-agent@19",
+	"podman":           "install Podman, or on a Mac Apple's container tool (github.com/apple/container)",
 }
 
 // findProgram returns the full path of the program PATH finds.

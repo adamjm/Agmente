@@ -100,8 +100,10 @@ func programNames(env Env, stored map[string]config.Program, agents *jsonv.Value
 	if sandboxed {
 		names = append(names, "srt")
 	}
+	contained := false
 	for _, id := range agents.Keys {
 		if agents.Get(id).Get("isolation") != nil {
+			contained = true
 			continue
 		}
 		switch id {
@@ -115,6 +117,17 @@ func programNames(env Env, stored map[string]config.Program, agents *jsonv.Value
 		case "assistant":
 			names = append(names, "omp")
 		}
+	}
+	// A container agent needs the tool that runs its container: the one on file, else the one this
+	// machine has (Apple's container on a Mac, podman on Linux).
+	if contained {
+		tool := "podman"
+		if _, ok := stored[tool]; !ok {
+			if _, err := locate(env, stored, "container"); err == nil {
+				tool = "container"
+			}
+		}
+		names = append(names, tool)
 	}
 	return names
 }

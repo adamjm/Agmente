@@ -137,8 +137,14 @@ func main() {
 // dispatch reads the optional --config first, then the command, and runs it.
 func dispatch(args []string, stdout, stderr io.Writer) int {
 	cfg := ""
-	if len(args) >= 2 && args[0] == "--config" {
-		cfg, args = args[1], args[2:]
+	if len(args) > 0 { // every way the flag package writes it, so that a command after it still runs
+		switch name, value, joined := strings.Cut(args[0], "="); {
+		case name != "--config" && name != "-config":
+		case joined:
+			cfg, args = value, args[1:]
+		case len(args) >= 2:
+			cfg, args = args[1], args[2:]
+		}
 	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
@@ -166,6 +172,11 @@ func run(cfgArg string, args []string) int {
 	configPath := fs.String("config", cfgArg, "config file")
 	dryRun := fs.Bool("dry-run", false, "validate the config, print a summary and exit")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		} else {
+			fmt.Fprintln(os.Stderr, "There is a word too many: the command comes first, before its flags.")
+		}
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
