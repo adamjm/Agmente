@@ -80,7 +80,7 @@ final class TypingRedrawTests: XCTestCase {
     func testFetchSessionsSeesSavedAndDeletedSessions() {
         let storage = SessionStorage.inMemory()
         let serverId = UUID()
-        storage.saveServer(ACPServerConfiguration(
+        try! storage.saveServer(ACPServerConfiguration(
             id: serverId,
             name: "Local",
             scheme: "ws",

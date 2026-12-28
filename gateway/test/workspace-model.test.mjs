@@ -98,7 +98,7 @@ test('with nothing saved a workspace start writes no omp folder, and a planted l
     await symlink(outside, join(home, '.omp'));
     const second = await connect(gw.url, auth());
     const refused = await rpc(second.ws, 'session/new', { cwd: gw.dirs.workspace, mcpServers: [] });
-    assert.match(refused.error?.message ?? '', /run productivity status on the gateway machine/, JSON.stringify(refused));
+    assert.match(refused.error?.message ?? '', /run acpcode-gateway doctor on the gateway machine/, JSON.stringify(refused));
     assert.deepEqual(await readdir(outside), [], 'nothing was written outside the home');
     const line = await gw.waitForAudit((a) => a.event === 'agent_error' && a.reason === 'omp_model');
     assert.equal(line.reason, 'omp_model');

@@ -67,7 +67,6 @@ type SessionFacts struct {
 	RunningTools               []string // titles of tool calls with no terminal update, oldest first
 	PendingApprovals           int
 	StopReason                 string // the last turn's stop reason; "" when there is none
-	AlwaysAllow                *bool  // nil when the gateway does not hold the session's MCP list
 }
 
 // PromptTurn is one turn a connector prompt started. Done closes when the agent has answered the
@@ -266,7 +265,7 @@ func (c *Connector) contextFor(sid string) (map[string]any, error) {
 }
 
 // summarize builds the C7 summary: names and titles, status, usage, running tool titles (at most
-// five), pending approvals, the last stop reason and alwaysAllow. No prompt or output text. The
+// five), pending approvals and the last stop reason. No prompt or output text. The
 // result is held to maxSummaryChars: the oldest tool titles go first, then the names are shortened.
 func summarize(sid string, f SessionFacts) map[string]any {
 	tools := f.RunningTools
@@ -305,9 +304,6 @@ func summaryWith(sid string, f SessionFacts, tools []string, width int) map[stri
 	}
 	if f.StopReason != "" {
 		out["stopReason"] = f.StopReason
-	}
-	if f.AlwaysAllow != nil {
-		out["alwaysAllow"] = *f.AlwaysAllow
 	}
 	return out
 }

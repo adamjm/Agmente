@@ -1,7 +1,6 @@
 import SwiftUI
 import ACPClient
 import Security
-import UniformTypeIdentifiers
 
 struct AddServerView: View {
     @Environment(\.dismiss) private var dismiss
@@ -13,9 +12,6 @@ struct AddServerView: View {
     @State private var clientIdentity: SecIdentity?
     @State private var clientIdentityChanged = false
     @State private var showIdentityImporter = false
-    @State private var pendingP12: Data?
-    @State private var p12Passphrase = ""
-    @State private var showPassphrasePrompt = false
     @State private var host: String = ""
     @State private var token: String = ""
     @State private var cfAccessClientId: String = ""
@@ -28,23 +24,18 @@ struct AddServerView: View {
     @State private var errorMessage: String?
     @State private var showError = false
     @State private var pendingValidation: ValidatedServerConfiguration?
+    /// Set when the server could not be saved (simplify 7a). The form stays open and says why.
+    @State private var saveFailure: String?
     @State private var showingSummaryOverlay = false
     @State private var hasAttemptedSave = false
     @State private var showScanner = false
     @State private var showAdvanced: Bool
-    /// The saved server that the scanned code's address already belongs to (PLAN 27.1).
-    @State private var pairingMatch: ACPServerConfiguration?
-    /// True while a scanned code will replace `pairingMatch`'s token instead of adding a second server.
-    @State private var replaceChosen = false
 
     let editingServer: ACPServerConfiguration?
     let initialServerType: ServerType?
     let onValidate: (String, String, String, String, String, String, String, ServerType, ServerSecurityInput) async -> Result<ValidatedServerConfiguration, Error>
-    let onInsert: (ValidatedServerConfiguration) -> Void
-    /// The servers the device already has, so a scanned code can find one with the same address.
-    let existingServers: [ACPServerConfiguration]
-    /// Saves a validated configuration over an existing server (the replace-token choice).
-    let onUpdateExisting: ((UUID, ValidatedServerConfiguration) -> Void)?
+    /// Saves the validated server. Returns the text to show when it was not saved, else nil (simplify 7a).
+    let onInsert: (ValidatedServerConfiguration) -> String?
     /// Git credentials (D-105): shown in the Edit form only when the gateway is connected and this is its server.
     private let showsGitCredentials: Bool
     @StateObject private var gitCredentials: GatewayGitCredentialsModel
@@ -53,18 +44,14 @@ struct AddServerView: View {
         editingServer: ACPServerConfiguration? = nil,
         initialServerType: ServerType? = nil,
         onValidate: @escaping (String, String, String, String, String, String, String, ServerType, ServerSecurityInput) async -> Result<ValidatedServerConfiguration, Error>,
-        onInsert: @escaping (ValidatedServerConfiguration) -> Void,
+        onInsert: @escaping (ValidatedServerConfiguration) -> String?,
         gitCredentialsClient: (() -> GatewayClient?)? = nil,
-        gitCredentialsScheme: String = "wss",
-        existingServers: [ACPServerConfiguration] = [],
-        onUpdateExisting: ((UUID, ValidatedServerConfiguration) -> Void)? = nil
+        gitCredentialsScheme: String = "wss"
     ) {
         self.editingServer = editingServer
         self.initialServerType = initialServerType
         self.onValidate = onValidate
         self.onInsert = onInsert
-        self.existingServers = existingServers
-        self.onUpdateExisting = onUpdateExisting
         let identity = editingServer.flatMap { ClientIdentityStore.shared.load(serverId: $0.id) }
         _showAdvanced = State(initialValue: AddServerAdvancedRules.hasValue(
             scheme: editingServer?.scheme ?? "wss",
@@ -138,7 +125,7 @@ struct AddServerView: View {
                 }
                 .accessibilityIdentifier("AddServerScanButton")
             } footer: {
-                Text("Scan the code your computer shows. Or fill in the address and token below.")
+                Text("Scan the code your computer shows, or type its address below. A token typed by hand goes under Advanced.")
             }
         }
 
@@ -159,27 +146,18 @@ struct AddServerView: View {
                 .focused($focusedField, equals: .host)
                 .accessibilityIdentifier("HostField")
 
-            SecureField("Token (optional)", text: $token)
-#if os(iOS)
-                .textInputAutocapitalization(.never)
-#endif
-                .disableAutocorrection(true)
-                .focused($focusedField, equals: .token)
         } footer: {
             Text("The address is your computer's name or IP address, with a port if it has one.")
         }
 
-        if let match = pairingMatch {
-            Section {
-                Toggle("Replace the token of \(match.name)", isOn: $replaceChosen)
-                    .accessibilityIdentifier("PairingReplaceToggle")
-            } footer: {
-                Text("A server at \(match.host) already exists. Turn this off to add a second server for the same address.")
-            }
-        }
-
         Section {
             DisclosureGroup(isExpanded: $showAdvanced) {
+                SecureField("Token (optional)", text: $token)
+#if os(iOS)
+                    .textInputAutocapitalization(.never)
+#endif
+                    .disableAutocorrection(true)
+                    .focused($focusedField, equals: .token)
                 Toggle("Local only", isOn: $localOnly)
                     .tint(ForkColor.buttonPrimary)
                     .accessibilityIdentifier("LocalOnlyToggle")
@@ -321,23 +299,12 @@ struct AddServerView: View {
                 // On the label only: on the group it would replace the identifiers of the controls inside.
                 Text("Advanced").accessibilityIdentifier("AdvancedDisclosure")
             }
-            .fileImporter(isPresented: $showIdentityImporter, allowedContentTypes: [.pkcs12]) { result in
-                guard case .success(let url) = result else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url) else {
-                    errorMessage = "The certificate file could not be read."
-                    showError = true
-                    return
-                }
-                pendingP12 = data
-                p12Passphrase = ""
-                showPassphrasePrompt = true
-            }
-            .alert("Certificate passphrase", isPresented: $showPassphrasePrompt) {
-                SecureField("Passphrase", text: $p12Passphrase)
-                Button("Import") { importPendingIdentity() }
-                Button("Cancel", role: .cancel) { pendingP12 = nil; p12Passphrase = "" }
+            .clientCertificateImporter(isPresented: $showIdentityImporter) { identity in
+                clientIdentity = identity
+                clientIdentityChanged = true
+            } onError: { message in
+                errorMessage = message
+                showError = true
             }
         }
 
@@ -388,10 +355,13 @@ struct AddServerView: View {
                     .transition(.scale)
                 }
             }
-            .sheet(isPresented: $showScanner) {
-                PairingScanSheet { code in applyPairing(code) }
-            }
+            .pairingEntry(isPresented: $showScanner) { _ in dismiss() }
             .navigationTitle(editingServer == nil ? "Add Server" : "Edit Server")
+            .alert("Server not saved", isPresented: Binding(get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(saveFailure ?? "")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -499,8 +469,7 @@ private extension AddServerView {
                 case .success(let validation):
                     if let editingServer, Self.changesOnlyName(validation, from: editingServer) {
                         // A rename needs no acknowledgement: the connection and what the agent reports are unchanged.
-                        onInsert(validation)
-                        dismiss()
+                        if let failure = onInsert(validation) { saveFailure = failure } else { dismiss() }
                     } else {
                         pendingValidation = validation
                         showingSummaryOverlay = true
@@ -555,18 +524,6 @@ private extension AddServerView {
         return (normalizedScheme.isEmpty ? "wss" : normalizedScheme, normalizedHost)
     }
 
-    func importPendingIdentity() {
-        defer { pendingP12 = nil; p12Passphrase = "" }
-        guard let data = pendingP12 else { return }
-        do {
-            clientIdentity = try ClientIdentityStore.importPKCS12(data, passphrase: p12Passphrase)
-            clientIdentityChanged = true
-        } catch {
-            errorMessage = error.localizedDescription
-            showError = true
-        }
-    }
-
     /// The form offers ws:// only where FR-11 can allow it: Local only servers, or Debug builds (loopback).
     static func plaintextOffered(localOnly: Bool) -> Bool {
         localOnly || TransportPolicy.isDebugBuild
@@ -579,22 +536,15 @@ private extension AddServerView {
 
     func acknowledgeAndInsert() {
         guard let validation = pendingValidation else { return }
-        insertValidated(validation)
+        let failure = insertValidated(validation)
         hideSummaryOverlay()
-        dismiss()
+        if let failure { saveFailure = failure } else { dismiss() }
     }
 
-    /// Saves over the replaced server when the person chose to replace its token, else adds a server.
-    func insertValidated(_ validation: ValidatedServerConfiguration) {
-        if let target = replacementTarget, let onUpdateExisting {
-            onUpdateExisting(target.id, validation)
-        } else {
-            onInsert(validation)
-        }
-    }
-
-    var replacementTarget: ACPServerConfiguration? {
-        replaceChosen ? pairingMatch : nil
+    /// Saves a validated configuration as a new server, or as the edited one.
+    /// Returns the text to show when the server was not saved, else nil.
+    func insertValidated(_ validation: ValidatedServerConfiguration) -> String? {
+        onInsert(validation)
     }
 
     var advancedHasValue: Bool {
@@ -608,34 +558,6 @@ private extension AddServerView {
             cfAccessClientSecret: cfAccessClientSecret,
             serverType: serverType
         )
-    }
-
-    /// Fills the form from a code the person confirmed. A server with the same address keeps all of its
-    /// own settings, and only its token changes (when the person keeps the replace choice on).
-    func applyPairing(_ code: PairingCode) {
-        let plan = PairingFormPlan.make(code, existing: existingServers)
-        let match = plan.existingServerId.flatMap { id in existingServers.first { $0.id == id } }
-        pairingMatch = match
-        replaceChosen = match != nil
-        if let match {
-            name = match.name
-            spkiPins = match.spkiPins
-            workingDirectory = match.workingDirectory
-            cfAccessClientId = match.cfAccessClientId
-            cfAccessClientSecret = match.cfAccessClientSecret
-            serverType = match.serverType
-            clientIdentity = ClientIdentityStore.shared.load(serverId: match.id)
-            showCloudflareAccess = !match.cfAccessClientId.isEmpty
-        } else {
-            name = plan.name
-        }
-        // A paired gateway is always wss and never Local only (FR-11).
-        scheme = plan.scheme
-        localOnly = plan.localOnly
-        host = plan.host
-        token = plan.token
-        hasAttemptedSave = false
-        showAdvanced = advancedHasValue
     }
 }
 

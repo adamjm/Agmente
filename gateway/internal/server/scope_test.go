@@ -122,7 +122,7 @@ func TestIntentScopeAllowsInitializeAndOnlyItsOwnCalls(t *testing.T) {
 func TestFullScopeTokenIsAllowedEverything(t *testing.T) {
 	methods := []string{
 		"initialize", "session/new", "session/load", "session/list", "session/prompt", "session/cancel",
-		"_acpcode/sessions/create", "_acpcode/sessions/prompt", "_acpcode/projects/create", "_acpcode/projects/setAutoApprove",
+		"_acpcode/sessions/create", "_acpcode/sessions/prompt", "_acpcode/projects/create",
 		"_acpcode/connector/approve", "_acpcode/connector/revoke", "_acpcode/git/push", "_acpcode/sessions/setAutoApprove", "", "some/other",
 	}
 	mcp, err := jsonv.Parse([]byte(`{"mcpServers":[]}`))
@@ -184,16 +184,7 @@ func TestIntentScopeDropsPermissionAnswers(t *testing.T) {
 	}
 }
 
-// D-124: only a full-scope token may switch a project to auto-approve.
-func TestOnlyFullScopeMaySetAutoApprove(t *testing.T) {
-	for _, scope := range []string{config.ScopeIntent, config.ScopeConnector, ""} {
-		if rerr := scopeDenial(scope, "_acpcode/projects/setAutoApprove", nil); rerr == nil || rerr.Code != rpcForbidden {
-			t.Fatalf("scope %q was not refused setAutoApprove: %+v", scope, rerr)
-		}
-	}
-}
-
-// D-124 amended: the same rule for the per-session setting. Intent and connector tokens are refused
+// D-179: only a full-scope token may set whether a session acts without asking. Intent and connector tokens are refused
 // it, and an empty or unknown scope is refused too.
 func TestOnlyFullScopeMaySetSessionAutoApprove(t *testing.T) {
 	const method = "_acpcode/sessions/setAutoApprove"

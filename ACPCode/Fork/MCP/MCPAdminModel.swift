@@ -135,6 +135,15 @@ final class GatewayMCPAdminModel: ObservableObject {
         await reloadQuietly()
     }
 
+    /// Signs the use of one server for tasks or calendar, over the exact mapping text the owner was shown, and sends it
+    /// (simplify-build-plan 6). `serverId` is the gateway's MCP server id. Throws as the other signed calls do; a
+    /// `changed` refusal means the proposal is no longer the one on the gateway, and the caller proposes again.
+    func useForAgenda(serverId: String, kind: GatewaySourceKind, proposal: GatewaySourceProposal) async throws {
+        let (client, _, pins, key) = try prepareSigned(proposal.mappingText)
+        try await client.setSource(serverId: serverId, kind: kind, proposal: proposal, gatewayID: pins.gatewayID,
+                                   device: pins.deviceID, nonce: try nonce(), now: now(), signer: key)
+    }
+
     /// Asks the gateway to start one server and list its tools. Nothing is signed.
     func test(id: String) async throws -> GatewayMCPTestResult {
         guard let client = clientProvider() else { throw GatewayMCPAdminError.disconnected }

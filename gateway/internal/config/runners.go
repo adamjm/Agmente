@@ -30,6 +30,10 @@ type AgentRunner struct {
 	// shared block when the kind is the same, else the shared block itself. Its kind sets the
 	// isolation the app shows.
 	Runner Runner
+	// PortsOnly limits this agent's localhost under the srt runner to the gateway proxy's port and the
+	// `localhost:PORT` entries of AllowedDomains (its model servers). The version 2 loader sets it from
+	// PortsOnly(Command). False (version 1) leaves runner.allowLocalBinding to decide (D-175).
+	PortsOnly bool
 }
 
 // agentIDPattern is the rule for a runner id. It goes in URLs-free protocol fields and in container

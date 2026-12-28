@@ -29,30 +29,6 @@ func parseJSON(t *testing.T, s string) *jsonv.Value {
 	return v
 }
 
-// A gateway entry whose name the phone already uses is not sent: the agent never gets two servers
-// with one name, and the audit line names the reason only (D-107).
-func TestMergeDropsAGatewayEntryWhosePhoneNameIsInUse(t *testing.T) {
-	s, buf := testServer(t)
-	lib := s.library()
-	gw, err := lib.Put(mcpservers.Input{Name: "docs", Transport: "http", URL: "https://mcp.example.test/mcp"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := newProjectAgent(s, "p1")
-	entries, kept := s.agentMCPEntries(a, []string{gw.ID})
-	if len(kept) != 1 {
-		t.Fatalf("kept = %v", kept)
-	}
-	own := parseJSON(t, `[{"type":"http","name":"docs","url":"https://phone.example.test/mcp","headers":[]}]`)
-	merged := s.mergeMCP(a, own, entries)
-	if len(merged.Arr) != 1 || merged.Arr[0].Get("url").Kind != jsonv.String || merged.Arr[0].Get("url").Str != "https://phone.example.test/mcp" {
-		t.Fatalf("merged = %s", merged.Marshal())
-	}
-	if !strings.Contains(buf.String(), `"reason":"name_in_use"`) {
-		t.Fatalf("no audit line: %s", buf.String())
-	}
-}
-
 // _meta: the gateway's key is read and removed; other keys stay; an empty _meta goes too.
 func TestEnabledIDsAreReadAndTheirKeyIsRemoved(t *testing.T) {
 	p := parseJSON(t, `{"cwd":"/x","_meta":{"acpcode/mcpEnabled":["`+testID+`"],"bob/mode":"plan"}}`)
@@ -92,25 +68,6 @@ func TestMCPIDsValueAcceptsOnlyIDLists(t *testing.T) {
 	}
 	if _, ok := mcpIDsValue(parseJSON(t, "["+strings.Join(long, ",")+"]")); ok {
 		t.Fatal("a list longer than MaxEntries was accepted")
-	}
-}
-
-// The agent gets an http entry with its URL and headers, or a stdio entry with its command, args
-// and environment. Never both shapes in one entry.
-func TestAgentServerJSONHasOneShape(t *testing.T) {
-	h := agentServerJSON(mcpservers.Full{
-		Entry:   mcpservers.Entry{Name: "docs", Transport: "http", URL: "https://mcp.example.test/mcp"},
-		Secrets: mcpservers.Secrets{Headers: []mcpservers.Pair{{Name: "X-Api-Key", Value: "v"}}},
-	})
-	if got := string(h.Marshal()); got != `{"name":"docs","type":"http","url":"https://mcp.example.test/mcp","headers":[{"name":"X-Api-Key","value":"v"}]}` {
-		t.Fatalf("http = %s", got)
-	}
-	l := agentServerJSON(mcpservers.Full{
-		Entry:   mcpservers.Entry{Name: "local", Transport: "stdio", Command: "/bin/tool"},
-		Secrets: mcpservers.Secrets{Args: []string{"-x"}, Env: []mcpservers.Pair{{Name: "K", Value: "v"}}},
-	})
-	if got := string(l.Marshal()); got != `{"name":"local","command":"/bin/tool","args":["-x"],"env":[{"name":"K","value":"v"}]}` {
-		t.Fatalf("stdio = %s", got)
 	}
 }
 

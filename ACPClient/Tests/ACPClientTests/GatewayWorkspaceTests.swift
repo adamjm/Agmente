@@ -64,140 +64,9 @@ final class GatewayWorkspaceTests: XCTestCase {
 
     // MARK: - rules/list
 
-    func testRulesListDecodesServersCountsAndSignInHelp() async throws {
-        let id = String(repeating: "a", count: 32)
-        let fake = WorkspaceFakeGateway()
-        fake.results["_acpcode/mcp/rules/list"] = .object(["servers": .array([
-            .object([
-                "id": .string(id), "name": .string("mail"), "state": .string("unknown"),
-                "counts": .object(["runs": .int(1), "asks": .int(2), "off": .int(3)]),
-                "toReview": .int(4),
-                "usedBy": .array([.object(["routineId": .string("r1"), "name": .string("Morning")])]),
-                "signInHelp": .string("Sign in to Mail first."),
-            ]),
-            .object([
-                "id": .string(String(repeating: "b", count: 32)), "name": .string("calendar"), "state": .string("unknown"),
-                "counts": .object(["runs": .int(0), "asks": .int(0), "off": .int(0)]),
-                "toReview": .int(0), "usedBy": .array([]),
-            ]),
-        ])])
-        let servers = try await GatewayWorkspace(fake).rulesServers()
-        XCTAssertEqual(fake.calls.map(\.method), ["_acpcode/mcp/rules/list"])
-        XCTAssertEqual(servers.count, 2)
-        XCTAssertEqual(servers[0].id, id)
-        XCTAssertEqual(servers[0].name, "mail")
-        XCTAssertEqual(servers[0].state, .unknown)
-        XCTAssertEqual(servers[0].counts, GatewayRuleCounts(runs: 1, asks: 2, off: 3))
-        XCTAssertEqual(servers[0].toReview, 4)
-        XCTAssertEqual(servers[0].usedBy, [GatewayRoutineRef(routineId: "r1", name: "Morning")])
-        XCTAssertEqual(servers[0].signInHelp, "Sign in to Mail first.")
-        XCTAssertNil(servers[1].signInHelp)
-        XCTAssertEqual(servers[1].usedBy, [])
-    }
-
     // MARK: - rules/get
 
-    func testRulesGetDecodesRevisionAndToolFlags() async throws {
-        let fake = WorkspaceFakeGateway()
-        fake.results["_acpcode/mcp/rules/get"] = .object([
-            "revision": .int(7),
-            "tools": .array([
-                .object(["name": .string("read_mail"), "title": .string(""), "class": .string("read"), "rule": .string("runs"),
-                         "reviewed": .bool(true), "changed": .bool(false), "new": .bool(false)]),
-                .object(["name": .string("send_mail"), "title": .string("Send"), "class": .string("send"), "rule": .string("off"),
-                         "reviewed": .bool(false), "changed": .bool(true), "new": .bool(false)]),
-                .object(["name": .string("new_tool"), "title": .string(""), "class": .string("change"), "rule": .string("asks"),
-                         "reviewed": .bool(false), "changed": .bool(false), "new": .bool(true)]),
-            ]),
-        ])
-        let server = String(repeating: "a", count: 32)
-        let rules = try await GatewayWorkspace(fake).rules(serverId: server)
-        XCTAssertEqual(fake.calls.first?.params, .object(["serverId": .string(server)]))
-        XCTAssertEqual(rules.revision, 7)
-        XCTAssertEqual(rules.tools.count, 3)
-        XCTAssertEqual(rules.tools[0].toolClass, .read)
-        XCTAssertEqual(rules.tools[0].rule, .runs)
-        XCTAssertTrue(rules.tools[0].isReviewed)
-        XCTAssertFalse(rules.tools[0].isChanged)
-        XCTAssertTrue(rules.tools[1].isChanged)
-        XCTAssertFalse(rules.tools[1].isReviewed)
-        XCTAssertTrue(rules.tools[2].isNew)
-        XCTAssertEqual(rules.tools[2].rule, .asks)
-        XCTAssertEqual(rules.tools[2].toolClass, .change)
-    }
-
-    func testUnknownClassDecodesToSendAndUnknownRuleToOff() async throws {
-        let fake = WorkspaceFakeGateway()
-        fake.results["_acpcode/mcp/rules/get"] = .object([
-            "revision": .int(1),
-            "tools": .array([
-                .object(["name": .string("odd"), "title": .string(""), "class": .string("admin"), "rule": .string("auto"),
-                         "reviewed": .bool(true), "changed": .bool(false), "new": .bool(false)]),
-                .object(["name": .string("missing"), "title": .string(""),
-                         "reviewed": .bool(true), "changed": .bool(false), "new": .bool(false)]),
-            ]),
-        ])
-        let rules = try await GatewayWorkspace(fake).rules(serverId: String(repeating: "a", count: 32))
-        XCTAssertEqual(rules.tools[0].toolClass, .send)
-        XCTAssertEqual(rules.tools[0].rule, .off)
-        XCTAssertEqual(rules.tools[1].toolClass, .send)
-        XCTAssertEqual(rules.tools[1].rule, .off)
-    }
-
-    func testWireRuleNeverDecodesToRunsWhenUnknown() {
-        XCTAssertEqual(GatewayToolRule(wire: "runs"), .runs)
-        XCTAssertEqual(GatewayToolRule(wire: "RUNS"), .off)
-        XCTAssertEqual(GatewayToolRule(wire: ""), .off)
-        XCTAssertEqual(GatewayToolClass(wire: "send"), .send)
-        XCTAssertEqual(GatewayToolClass(wire: ""), .send)
-    }
-
     // MARK: - rules/set
-
-    func testRulesSetSendsRevisionAndOnlyTheKeysGiven() async throws {
-        let fake = WorkspaceFakeGateway()
-        fake.results["_acpcode/mcp/rules/set"] = .object(["revision": .int(8)])
-        let server = String(repeating: "a", count: 32)
-        let revision = try await GatewayWorkspace(fake).setRules(
-            serverId: server,
-            revision: 7,
-            tools: [
-                GatewayRuleChange(name: "read_mail", rule: .runs, reviewedHash: String(repeating: "b", count: 64)),
-                GatewayRuleChange(name: "new_tool", rule: .asks, toolClass: .change, reviewedHash: String(repeating: "c", count: 64)),
-            ]
-        )
-        XCTAssertEqual(revision, 8)
-        XCTAssertEqual(fake.calls.first?.method, "_acpcode/mcp/rules/set")
-        XCTAssertEqual(fake.calls.first?.params, .object([
-            "serverId": .string(server),
-            "revision": .int(7),
-            "tools": .array([
-                .object(["name": .string("read_mail"), "rule": .string("runs"), "reviewedHash": .string(String(repeating: "b", count: 64))]),
-                .object(["name": .string("new_tool"), "rule": .string("asks"), "class": .string("change"),
-                         "reviewedHash": .string(String(repeating: "c", count: 64))]),
-            ]),
-        ]))
-    }
-
-    func testRulesSetRefusalsMapToTypedCases() async {
-        let cases: [(ACPServiceError, GatewayProductivityError)] = [
-            (refusal(-32001, "stale", reason: "stale_revision", extra: ["revision": .int(9)]), .staleRevision(current: 9)),
-            (refusal(-32001, "send", reason: "send_cannot_run"), .sendCannotRun),
-            (refusal(-32001, "changed", reason: "changed"), .changed),
-            (refusal(-32602, "tool", reason: "unknown_tool"), .unknownTool),
-            (refusal(-32602, "server", reason: "unknown_server"), .unknownServer),
-        ]
-        for (error, expected) in cases {
-            let fake = WorkspaceFakeGateway()
-            fake.error = error
-            do {
-                _ = try await GatewayWorkspace(fake).setRules(serverId: String(repeating: "a", count: 32), revision: 1, tools: [])
-                XCTFail("expected \(expected)")
-            } catch {
-                XCTAssertEqual(error as? GatewayProductivityError, expected)
-            }
-        }
-    }
 
     func testStaleRevisionWithoutACurrentRevisionKeepsNil() {
         let mapped = GatewayProductivityError.from(code: -32001, message: "stale", data: .object(["reason": .string("stale_revision")]))
@@ -418,56 +287,9 @@ final class GatewayWorkspaceTests: XCTestCase {
         }
     }
 
-    func testRunsOrAsksWithoutReviewedHashIsRefusedBeforeAnyCall() async {
-        let fake = WorkspaceFakeGateway()
-        do {
-            _ = try await GatewayWorkspace(fake).setRules(serverId: String(repeating: "a", count: 32), revision: 1,
-                                                          tools: [GatewayRuleChange(name: "read_mail", rule: .asks)])
-            XCTFail("expected reviewRequired")
-        } catch {
-            XCTAssertEqual(error as? GatewayProductivityError, .reviewRequired)
-        }
-        XCTAssertTrue(fake.calls.isEmpty)
-    }
-
-    func testOffWithoutReviewedHashIsAllowed() async throws {
-        let fake = WorkspaceFakeGateway()
-        fake.results["_acpcode/mcp/rules/set"] = .object(["revision": .int(2)])
-        let revision = try await GatewayWorkspace(fake).setRules(serverId: String(repeating: "a", count: 32), revision: 1,
-                                                                 tools: [GatewayRuleChange(name: "read_mail", rule: .off)])
-        XCTAssertEqual(revision, 2)
-        XCTAssertEqual(fake.calls.count, 1)
-    }
-
     func testReviewRequiredRefusalFromTheGatewayIsTyped() {
         let mapped = GatewayProductivityError.from(code: -32001, message: "send", data: .object(["reason": .string("review_required")]))
         XCTAssertEqual(mapped, .reviewRequired)
-    }
-
-    func testRuleToolDecodesSchemaFieldsAndServerStateWithSince() async throws {
-        let fake = WorkspaceFakeGateway()
-        fake.results["_acpcode/mcp/rules/get"] = .object([
-            "revision": .int(1),
-            "tools": .array([.object([
-                "name": .string("read_mail"), "title": .string("Read"), "description": .string("Reads mail"),
-                "inputSchema": .string("{\"type\":\"object\"}"), "schemaHash": .string(String(repeating: "9", count: 64)),
-                "class": .string("read"), "rule": .string("runs"), "reviewed": .bool(true), "changed": .bool(false), "new": .bool(false),
-            ])]),
-        ])
-        let rules = try await GatewayWorkspace(fake).rules(serverId: String(repeating: "a", count: 32))
-        XCTAssertEqual(rules.tools[0].description, "Reads mail")
-        XCTAssertEqual(rules.tools[0].inputSchema, "{\"type\":\"object\"}")
-        XCTAssertEqual(rules.tools[0].schemaHash, String(repeating: "9", count: 64))
-
-        fake.results["_acpcode/mcp/rules/list"] = .object(["servers": .array([.object([
-            "id": .string(String(repeating: "a", count: 32)), "name": .string("mail"), "state": .string("offline"),
-            "since": .string(stamp), "counts": .object(["runs": .int(0), "asks": .int(0), "off": .int(0)]),
-            "toReview": .int(0), "usedBy": .array([]),
-        ])])])
-        let servers = try await GatewayWorkspace(fake).rulesServers()
-        XCTAssertEqual(servers[0].state, .offline)
-        XCTAssertEqual(servers[0].since, stamp)
-        XCTAssertEqual(GatewayRuleServerState(wire: "weird"), .unknown)
     }
 
     func testApproveInProgressResultKeepsItsReason() async throws {

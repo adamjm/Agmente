@@ -3,7 +3,7 @@ import Foundation
 /// What the productivity screens ask of the gateway. The screens depend only on this protocol.
 /// No gateway implementation exists yet; `SampleProductivityService` stands in (tasks 11.x to 14.x).
 @MainActor
-protocol ProductivityService: AnyObject {
+protocol ProductivityService: ToolsService {
     func today() async throws -> ProdToday
     func upcoming() async throws -> [ProdDay]
     /// The next days and the "Worth planning now" list, from one read.
@@ -19,10 +19,10 @@ protocol ProductivityService: AnyObject {
     func edit(id: String, argsHash: String, arguments: [ProdProposal.Argument]) async throws -> ProdProposal
     func addTask(title: String, clientId: UUID) async throws -> ProdTask
     func completeTask(id: String) async throws
+    /// Reopens a task of the gateway's own list that was just finished (simplify-build-plan 6, "Undo").
+    func undoCompleteTask(id: String) async throws
     /// Asks the gateway to read the calendar and task servers now (pull to refresh, 6.1).
     func refresh() async
-    func servers() async throws -> [ProdServer]
-    func saveRules(serverId: String, tools: [ProdTool]) async throws
     func startSession(serverIds: [String], shell: Bool) async throws -> String
     /// Sends the person's text to a session. Returns once the agent has it, not when the turn ends.
     func sendPrompt(sessionId: String, text: String) async throws
@@ -71,6 +71,7 @@ extension ProductivityService {
     func draftCancel(draftId: String) async throws -> ProdDraft { throw ProductivityError.unavailable }
     func upcomingAndPlanning() async throws -> (days: [ProdDay], planning: [ProdPlanItem]) { (try await upcoming(), []) }
     func planTask(serverId: String, itemId: String) async throws -> String { throw ProductivityError.unavailable }
+    func undoCompleteTask(id: String) async throws { throw ProductivityError.unavailable }
 }
 
 enum ProductivityError: Error, Equatable {

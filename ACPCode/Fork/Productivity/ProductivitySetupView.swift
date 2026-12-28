@@ -37,10 +37,10 @@ enum ProductivitySetupModel {
     static let purpose = "Productivity brings today's calendar, tasks and mail into one place, and runs routines on a schedule."
     static let reason = "You turn it on from the gateway machine, because the setup decides which programs can run there."
     static let commandLabel = "Run this on the gateway machine:"
-    /// Capitals mark what to replace. Angle brackets would be redirections if the line is pasted as it is.
-    static let command = "acpcode-gateway --config CONFIG_FILE productivity setup --model-url MODEL_SERVER_ADDRESS"
-    static let commandNote = "Replace the words in capitals. A model server address looks like http://localhost:8000/v1. If the command is not found, use the full path of the gateway program."
-    static let afterCommand = "When it finishes, restart the gateway and come back here."
+    /// One command, no placeholders: it asks each question itself and shows the change before it writes.
+    static let command = "acpcode-gateway setup"
+    static let commandNote = "It asks each question and shows the change before it writes anything. If the command is not found, use the full path of the gateway program."
+    static let afterCommand = "Then restart the gateway, and come back here."
     static let copyTitle = "Copy command"
     static let copiedTitle = "Copied"
     static let checkTitle = "Check again"

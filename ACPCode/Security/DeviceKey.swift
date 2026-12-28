@@ -24,6 +24,10 @@ protocol DeviceKeyStore: AnyObject {
     func makeKey(serverId: UUID) throws -> DeviceSigningKey
     /// Removes a server's key. A missing key is not an error.
     func deleteKey(serverId: UUID) throws
+    /// Gives `target` the key that `source` holds, replacing the key `target` had, and removes `source`. A pairing
+    /// uses this last, after the server is saved, so a failure before it leaves the old key in place. A missing
+    /// source key is an error, and nothing changes.
+    func moveKey(from source: UUID, to target: UUID) throws
 }
 
 enum DeviceKeyError: Error, Equatable {
@@ -163,6 +167,25 @@ final class KeychainDeviceKeyStore: DeviceKeyStore {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw DeviceKeyError.unavailable }
     }
 
+    func moveKey(from source: UUID, to target: UUID) throws {
+        guard let data = try read(serverId: source) else { throw DeviceKeyError.corrupt }
+        // The target's item is updated in place, so the old key is replaced in one step, never removed first.
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: target.uuidString
+        ]
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            try write(data, serverId: target)
+        } else if status != errSecSuccess {
+            throw DeviceKeyError.unavailable
+        }
+        // The target has the key now. A source left behind holds a key nothing uses, so a failure here is not
+        // reported: reporting it would undo a pairing that has already worked.
+        try? deleteKey(serverId: source)
+    }
+
     private func read(serverId: UUID) throws -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -191,10 +214,11 @@ final class KeychainDeviceKeyStore: DeviceKeyStore {
     }
 }
 
-/// The ids a gateway server needs before a change can be signed. The gateway id is typed (or pasted) from the
-/// `enrol-device` output. The device id is the one the gateway reports for this device in `_acpcode/device/key`;
-/// the person types it only for a gateway that does not report it. Neither is secret, and neither is taken from
-/// the network. Kept in UserDefaults, one entry per server id.
+/// The ids a gateway server needs before a change can be signed. A pairing saves both as the Mac sent them on the
+/// pairing connection (the gateway id is the one its first commitment was made over). Without a pairing, the gateway
+/// id is typed (or pasted) from the `enrol-device` output, and the device id is the one the gateway reports for this
+/// device in `_acpcode/device/key`; the person types it only for a gateway that does not report it. Neither is
+/// secret. Kept in UserDefaults, one entry per server id.
 struct DeviceApprovalPins: Equatable {
     var gatewayID: String
     var deviceID: String

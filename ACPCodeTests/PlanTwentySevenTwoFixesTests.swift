@@ -6,14 +6,14 @@ import XCTest
 final class PlanTwentySevenTwoFixesTests: XCTestCase {
     // Fix 3: the pairing steps name the real command and each step.
     func testPairingStepsGiveTheRealCommandAndPlainSteps() {
-        XCTAssertTrue(PairingHelp.command.hasPrefix("acpcode-gateway pair "))
-        XCTAssertTrue(PairingHelp.command.contains("--url wss://<your address>:8443"))
-        XCTAssertTrue(PairingHelp.command.contains("<your name>"))
-        XCTAssertTrue(PairingHelp.command.contains("<phone's name>"))
-        XCTAssertEqual(PairingHelp.steps.count, 4)
-        XCTAssertTrue(PairingHelp.steps[1].contains("config entry:"), "the line the command prints")
-        XCTAssertEqual(PairingHelp.steps[2], "Restart the gateway.")
-        XCTAssertTrue(PairingHelp.steps[3].hasPrefix("Tap Scan code"))
+        // The command of D-177 needs nothing filled in. The old form with a device id and --url is removed.
+        XCTAssertEqual(PairingHelp.command, "acpcode-gateway pair")
+        XCTAssertFalse(PairingHelp.steps.joined().contains("<"))
+        // Pairing does the setup in one step, so the old config-entry and restart steps are gone (D-177).
+        XCTAssertEqual(PairingHelp.steps.count, 3)
+        XCTAssertTrue(PairingHelp.steps[0].hasPrefix("On your Mac, open Terminal and run this command"))
+        XCTAssertTrue(PairingHelp.steps[1].hasPrefix("Tap Scan code"))
+        XCTAssertTrue(PairingHelp.steps[2].contains("six digits"))
     }
 
     // Fix 4: a file with no known type opens as text when it is text, else no preview.

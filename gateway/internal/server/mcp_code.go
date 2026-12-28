@@ -1,12 +1,12 @@
 package server
 
-// The MCP proxy for ordinary coding sessions (D-168, PLAN 24.2). A session whose agent can reach the
+// The MCP proxy for ordinary coding sessions (D-168, D-178). A session whose agent can reach the
 // gateway's loopback, and that has at least one gateway MCP server, gets one MCP server: the proxy.
 // The proxy holds the upstream URLs and secrets, so the agent never sees them. The owner's rules are
-// read on each call (proxy.MintMode with ModeCode): Runs passes; Asks, and a tool nobody has reviewed
-// or whose definition changed since the review, is held for the owner; a tool the owner set off is
-// refused. The token belongs to one session and ends with it, as in the workspace (workspace_proxy.go).
-// The phone's own entries stay first and unchanged. A session with no gateway server gets no proxy.
+// read on each call (proxy.MintMode with ModeSession): Runs passes; Asks, and a tool nobody has
+// reviewed, is held for the owner; a tool the owner set off is refused. The token belongs to one
+// session and ends with it, as in the workspace (workspace_proxy.go). An agent that cannot reach the
+// proxy gets no gateway server at all (K5): its entries carry addresses and secrets, and none is sent.
 
 import (
 	"context"
@@ -16,40 +16,33 @@ import (
 	"acpcode/gateway/internal/toolrules"
 )
 
-// codeMode is the proxy mode of an ordinary coding session (D-168).
-const codeMode = toolrules.ModeCode
-
 // runnerReachesLoopback says whether a runner's agent can reach the proxy on the gateway's loopback.
-// It reads the runner's own block (D-167): a host process reaches loopback, an srt process only with
-// its own allowLocalBinding, and a container (podman, apple) does not, so it keeps the entries.
+// It reads the runner's own block (D-167): a host process reaches loopback, an srt process with its own
+// allowLocalBinding or with the proxy's port given to it (PortsOnly, D-175), and a container (podman,
+// apple) does not, so it gets no gateway server.
 func (s *Server) runnerReachesLoopback(runnerID string) bool {
 	r := s.cfg.RunnerOf(runnerID)
 	switch r.Kind {
 	case "host":
 		return true
 	case "srt":
-		return r.AllowLocalBinding
+		a, _ := s.cfg.Agent(runnerID)
+		return r.AllowLocalBinding || a.PortsOnly
 	}
 	return false
 }
 
 // proxyPort is the loopback port of the MCP proxy, or 0 when none is configured: the productivity
 // block's port when that block is present, else mcpProxyPort (D-168). The proxy runs on it.
-func (s *Server) proxyPort() int {
-	if pc := s.cfg.Productivity; pc != nil {
-		return pc.ProxyPort
-	}
-	return s.cfg.MCPProxyPort
-}
+func (s *Server) proxyPort() int { return s.cfg.ProxyPort() }
 
 // proxyConfigured says whether the proxy is configured, whether or not it could bind its port: the
 // productivity block configures it, and so does mcpProxyPort.
 func (s *Server) proxyConfigured() bool { return s.cfg.Productivity != nil || s.cfg.MCPProxyPort != 0 }
 
 // codeProxyMissing says that a coding session on this agent's runner must get the proxy, the proxy is
-// configured, and it is not running (its port could not be bound). Such a session gets the phone's
-// own entries and no gateway server: the gateway's entries carry their secrets, and they must not
-// reach the agent by a fallback (D-168).
+// configured, and it is not running (its port could not be bound). Such a session gets no gateway
+// server (K5): a fallback would send the entries with their secrets.
 func (s *Server) codeProxyMissing(a *projectAgent) bool {
 	return s.wsMCP == nil && s.proxyConfigured() && s.runnerReachesLoopback(a.runner)
 }
@@ -82,88 +75,45 @@ func (s *Server) codeServers(ids []string) []string {
 }
 
 // mintSession gives a coding session's key its token for its servers, with the owner's rules for an
-// ordinary session (ModeCode, which holds an unreviewed tool and refuses an off one).
+// ordinary session (ModeSession: a tool nobody has reviewed is held, and one the owner set off is refused).
 func (w *workspaceMCP) mintSession(a *projectAgent, key string, ids []string) (string, []string) {
 	servers, kept := w.servers(ids)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.owners[key] = a
-	return w.proxy.MintMode(key, servers, codeMode), kept
+	return w.proxy.MintMode(key, servers, toolrules.ModeSession), kept
 }
 
-// codeSessionNew builds the mcpServers of a coding session/new: the phone's entries, then the proxy.
-// The session's key is handed to the caller (a.wsKey) and bound once the agent accepts the session.
-// The caller has checked that the session has at least one gateway server.
+// codeSessionNew builds the mcpServers of a coding session/new: the proxy, or none when the session
+// has no gateway server. It returns the ids the session takes. The session's key is handed to the
+// caller (a.wsKey) and bound once the agent accepts the session.
 func (s *Server) codeSessionNew(a *projectAgent, params *jsonv.Value) ([]string, bool) {
 	want := s.codeSessionIDs(a, params)
 	dropEnabledIDs(params)
+	kept := s.codeServers(want)
+	if len(kept) == 0 {
+		params.Set("mcpServers", emptyList())
+		return nil, true
+	}
 	key := s.wsMCP.newKey()
 	token, kept := s.wsMCP.mintSession(a, key, want)
 	a.wsKey = key
-	params.Set("mcpServers", s.mergeMCP(a, mcpKept(params), []agentEntry{proxyEntry(s.wsMCP.url, token)}))
+	params.Set("mcpServers", gatewayEntry(s.wsMCP.url, token))
 	return kept, true
 }
 
-// codeLoadList is the mcpServers a coding session's load or resume carries: the phone's entries, then
-// a new token for the session's stored set. A session with no gateway server gets no proxy. It is
-// also the gateway's own load after an idle stop, a restart or a close (a.mu held, as loadMCPLocked).
-func (s *Server) codeLoadList(a *projectAgent, sid string, own *jsonv.Value) *jsonv.Value {
+// codeLoadList is the mcpServers a coding session's load or resume carries: a new token for the
+// session's stored set, or none when it has no gateway server. It is also the gateway's own load after
+// an idle stop, a restart or a close (a.mu held, as loadMCPList).
+func (s *Server) codeLoadList(a *projectAgent, sid string) *jsonv.Value {
 	ids, err := s.store.SessionMCP(context.Background(), sid)
 	if err != nil {
 		s.audit.Log("store_error", a.fields(audit.Fields{Reason: "session_mcp"}))
 		ids = nil
 	}
 	if len(s.codeServers(ids)) == 0 {
-		return s.mergeMCP(a, own, nil)
+		return emptyList()
 	}
 	token, _ := s.wsMCP.mintSession(a, s.wsMCP.keyFor(sid), ids)
-	return s.mergeMCP(a, own, []agentEntry{proxyEntry(s.wsMCP.url, token)})
-}
-
-// proxyEntry is the proxy as one agentEntry, under the name the agent sees it.
-func proxyEntry(url, token string) agentEntry {
-	return agentEntry{name: proxyServerName, value: gatewayEntry(url, token).Arr[0]}
-}
-
-// hasNamedEntry says whether a phone list holds an entry with this name.
-func hasNamedEntry(list *jsonv.Value, name string) bool {
-	if list == nil || list.Kind != jsonv.Array {
-		return false
-	}
-	for _, e := range list.Arr {
-		if n, ok := e.Get("name").StringValue(); ok && n == name {
-			return true
-		}
-	}
-	return false
-}
-
-// codeReservedRefusal refuses a phone list that names its own server "gw" for a session that gets
-// the proxy (D-168). A session with no gateway server gets no proxy, so its "gw" is an ordinary name.
-// It is checked before a request reaches the agent, with a.mu held. Returns nil when the list is fine.
-func (s *Server) codeReservedRefusal(who audit.Who, a *projectAgent, method, sid string, params *jsonv.Value) *rpcError {
-	if s.wsMCP == nil || params == nil || !hasNamedEntry(params.Get("mcpServers"), proxyServerName) {
-		return nil
-	}
-	if ws, err := s.projectIsWorkspace(context.Background(), a.id); err != nil || ws || !s.codeProxyOn(a) {
-		return nil // the workspace refuses phone entries on its own (FR-53)
-	}
-	var ids []string
-	switch method {
-	case "session/new":
-		ids = s.codeSessionIDs(a, params)
-	case "session/load", "session/resume":
-		stored, err := s.store.SessionMCP(context.Background(), sid)
-		if err != nil {
-			return nil
-		}
-		ids = stored
-	default:
-		return nil
-	}
-	if len(s.codeServers(ids)) == 0 {
-		return nil
-	}
-	s.audit.Log("mcp_refused", with(who, audit.Fields{Method: method, Reason: "reserved_name"}))
-	return invalidParams("the name %s is the gateway's MCP proxy; rename the server", proxyServerName)
+	return gatewayEntry(s.wsMCP.url, token)
 }

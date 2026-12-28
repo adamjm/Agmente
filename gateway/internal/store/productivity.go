@@ -97,8 +97,8 @@ type Tool struct {
 	Rule         string
 	Reversible   bool // the owner says a call can be undone; false makes runs asks
 	ReviewedHash string
-	// OwnerOff is true when the owner set the tool to off (D-168). An off tool that was never set by
-	// the owner is held, not refused, in a coding session.
+	// OwnerOff is true when the owner set the tool to off (D-168, D-178): it stays off also after its
+	// definition changes.
 	OwnerOff  bool
 	FirstSeen string
 	Updated   string
@@ -119,8 +119,9 @@ type RuleChange struct {
 	Reversible *bool
 }
 
-// UpsertTools records a server's tools. A tool new to the catalogue gets rule off and class change,
-// and no reviewed hash. A tool already there keeps its rule, class and reviewed hash, and takes the
+// UpsertTools records a server's tools. A tool new to the catalogue gets rule asks and class change,
+// and no reviewed hash (D-178: a new tool asks; off is only the owner's choice), unless a restriction
+// was kept for it when the server's rules were forgotten. A tool already there keeps its rule, class and reviewed hash, and takes the
 // new title, description, schema and schema hash. It returns how many tools were new. The whole list
 // is one transaction. A tool the server no longer lists is left in place.
 func (s *Store) UpsertTools(ctx context.Context, serverID string, tools []ToolInput, at, by string) (int, error) {
@@ -155,10 +156,14 @@ func (s *Store) UpsertTools(ctx context.Context, serverID string, tools []ToolIn
 		err := tx.QueryRowContext(ctx, `SELECT schema_hash FROM tool_catalog WHERE server_id = ? AND tool_name = ?`, serverID, t.Name).Scan(&stored)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
+			class, rule, off, err := markedDefault(ctx, tx, serverID, t.Name)
+			if err != nil {
+				return 0, err
+			}
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO tool_catalog (server_id, tool_name, title, description, input_schema, schema_hash, class, rule, reversible, reviewed_hash, first_seen, updated, updated_by)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)`,
-				serverID, t.Name, t.Title, t.Description, t.InputSchema, t.SchemaHash, ClassChange, RuleOff, at, at, by); err != nil {
+				`INSERT INTO tool_catalog (server_id, tool_name, title, description, input_schema, schema_hash, class, rule, reversible, reviewed_hash, owner_off, first_seen, updated, updated_by)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?)`,
+				serverID, t.Name, t.Title, t.Description, t.InputSchema, t.SchemaHash, class, rule, off, at, at, by); err != nil {
 				return 0, err
 			}
 			added++
@@ -315,16 +320,54 @@ func (s *Store) SetToolRules(ctx context.Context, serverID string, revision int6
 	return next, nil
 }
 
+// markID is the key of the restrictions kept for one server id.
+func markID(serverID string) string { return "id:" + serverID }
+
+// markedDefault is what a tool new to the catalogue gets: class change and rule asks, or the
+// restrictions kept for it.
+func markedDefault(ctx context.Context, tx *sql.Tx, serverID, tool string) (class, rule string, off bool, err error) {
+	var send bool
+	err = tx.QueryRowContext(ctx, `SELECT send, owner_off FROM tool_marks WHERE mark_key = ? AND tool_name = ?`, markID(serverID), tool).Scan(&send, &off)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	class, rule = ClassChange, RuleAsks
+	if send {
+		class = ClassSend
+	}
+	if off {
+		rule = RuleOff
+	}
+	return class, rule, off, err
+}
+
 // ForgetServer removes a server's catalogue and rules. Call it when a server is removed, or when
-// its URL or command changes, so a different server under the same id cannot inherit them: the next
-// UpsertTools lists every tool as new and off. The rules revision goes up and is never reset, so a
-// change prepared before this call stays stale.
-func (s *Store) ForgetServer(ctx context.Context, serverID string) error {
+// its URL or command changes, so a different server under the same id cannot inherit what was
+// allowed: the next UpsertTools lists every tool as new, and it asks. Only the restrictions stay, the
+// send class and off, so no socket change can lift them (D-178). They are kept for the server's id,
+// and under each key given (they name the server across a remove and an add, AdoptMarks). The rules
+// revision goes up and is never reset, so a change prepared before this call stays stale.
+func (s *Store) ForgetServer(ctx context.Context, serverID string, keys ...string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// The catalogue is what the owner sees and last set, so it replaces what was kept before. A tool
+	// that was not listed since the last forget keeps what is under the id.
+	for _, key := range append([]string{markID(serverID)}, keys...) {
+		if _, err := tx.ExecContext(ctx, copyMarks, key, markID(serverID)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR REPLACE INTO tool_marks (mark_key, tool_name, send, owner_off)
+			 SELECT ?, tool_name, class = 'send', owner_off FROM tool_catalog WHERE server_id = ?`, key, serverID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_marks WHERE send = 0 AND owner_off = 0`); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_catalog WHERE server_id = ?`, serverID); err != nil {
 		return err
 	}
@@ -339,6 +382,59 @@ func (s *Store) ForgetServer(ctx context.Context, serverID string) error {
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM item_sources WHERE server_id = ?`, serverID); err != nil {
 		return err
+	}
+	return tx.Commit()
+}
+
+// copyMarks copies the marks of one key (the second argument) to another, the stricter value winning.
+const copyMarks = `INSERT INTO tool_marks (mark_key, tool_name, send, owner_off)
+	SELECT ?, tool_name, send, owner_off FROM tool_marks WHERE mark_key = ?
+	ON CONFLICT (mark_key, tool_name) DO UPDATE SET send = max(send, excluded.send), owner_off = max(owner_off, excluded.owner_off)`
+
+// SetAllOff sets every tool of a server to off, as the owner's off: for code that changed under an
+// approval (D-165, D-171).
+func (s *Store) SetAllOff(ctx context.Context, serverID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE tool_catalog SET rule = 'off', owner_off = 1, reversible = 0 WHERE server_id = ?`, serverID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tool_sources SET rules_revision = rules_revision + 1 WHERE server_id = ?`, serverID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AdoptMarks gives a server the restrictions kept under the keys: the send class and off of a server
+// with the same name or program that was removed (ForgetServer). Call it when the server is added.
+func (s *Store) AdoptMarks(ctx context.Context, serverID string, keys ...string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, key := range keys {
+		if _, err := tx.ExecContext(ctx, copyMarks, markID(serverID), key); err != nil {
+			return err
+		}
+	}
+	// A list that already happened takes them too.
+	for _, q := range []string{
+		`UPDATE tool_catalog SET class = 'send', rule = CASE rule WHEN 'runs' THEN 'asks' ELSE rule END
+		 WHERE server_id = ? AND tool_name IN (SELECT tool_name FROM tool_marks WHERE mark_key = ? AND send = 1)`,
+		`UPDATE tool_catalog SET rule = 'off', owner_off = 1
+		 WHERE server_id = ? AND tool_name IN (SELECT tool_name FROM tool_marks WHERE mark_key = ? AND owner_off = 1)`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, serverID, markID(serverID)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

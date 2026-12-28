@@ -120,6 +120,25 @@ final class GatewayAgendaMappingTests: XCTestCase {
         XCTAssertEqual(caller.methods, ["_acpcode/productivity/today"])
     }
 
+    /// Today says itself whether a calendar is read: the sources it lists hold one of kind "events" (D-180). No second
+    /// call is made for it.
+    func testTheCalendarIsInUseOnlyWhenTodayReadsAnEventsSource() async throws {
+        var rows: [ACP.Value] = [agendaSource("tasks", ok: true)]
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/productivity/today") { _ in
+            .object(["date": .string("2026-12-24"), "timezone": .string("Europe/London"), "configured": .bool(true),
+                     "canAddTask": .bool(true), "sources": .array(rows), "proposals": .array([]),
+                     "events": .array([]), "tasks": .array([]), "notes": .array([])])
+        }
+        let tasksOnly = try await makeService(caller).today()
+        XCTAssertFalse(tasksOnly.calendarInUse, "a task server is not a calendar")
+
+        rows.append(agendaSource("events", ok: false, errorCode: "not_checked"))
+        let both = try await makeService(caller).today()
+        XCTAssertTrue(both.calendarInUse, "a calendar not read yet is still in use")
+        XCTAssertEqual(Set(caller.methods), ["_acpcode/productivity/today"])
+    }
+
     func testNotConfiguredIsReportedNotAsAnError() async throws {
         let caller = FakeWorkspaceCaller()
         caller.on("_acpcode/productivity/today") { _ in

@@ -1529,3 +1529,73 @@ Date: 2026-11-08. Branch `feat/g2-state-snapshot` (from `31cf6de`). Extends D-09
   5. Standard library only; Node is already needed for the wire tests.
 - **Risk, accepted by using it:** the key reaches every app in the owner's developer account, and any program that runs as the owner can read the file. Agents under `srt` cannot, because the owner's home is unreadable there (D-122).
 - **Not chosen:** GitHub Actions, because the Admin key would sit with a public repository.
+
+## D-175 An agent reaches named local ports, not all of them
+- **Date:** 2026-12-27
+- **Status:** approved with `docs/design/simplify-plan.md` ("build out the simplification plan"). Details for D-175 to D-181 are in `docs/design/simplify-build-plan.md`; say so to change one.
+- **Decision:** With a version 2 config, an agent under `srt` gets `localhost:<port>` for the gateway proxy and for a model server on this Mac, and no local binding. The gateway decides this per agent in code. Bob and Claude Code keep all local ports until their probe has passed, because Bob opens a listener of its own.
+- **Amends:** D-122 (`allowLocalBinding`), D-168.
+
+## D-176 One short config file, written by `setup`
+- **Date:** 2026-12-27
+- **Decision:** The version 2 file names the projects folder, the address and the agents. The gateway knows the command, variables and hosts of Bob, Claude Code and the assistant. Program paths and devices live in the state folder. `setup` writes the file and converts an old one, with a preview and a backup; `doctor` checks it. What the short form cannot say goes under `advanced`; what cannot be converted stops the conversion.
+- **Reason:** A person had to write 62 values and understand them at the first problem.
+- **Kept:** Programs, folders and the sandbox are still set on the host only. No socket method reads or changes the config.
+- **Removed:** signed file URLs (D-061 to D-064), `_acpcode/mcp/list` and `mcp/set` (D-084 to D-086, D-089), `productivity setup` and `status` as commands of their own.
+- **Amends:** D-116, D-126, D-167, D-172.
+
+## D-177 Pairing is one action, and the code is worth nothing alone
+- **Date:** 2026-12-27
+- **Decision:** `pair` shows a one-time code. The phone offers its key, both screens show six digits, and a "yes" typed at the Mac gives the phone its token and enrols its key in one step, with no restart. The code opens nothing else, lasts five minutes and takes one offer.
+- **Reason:** The old code was the token itself, so a photo of it was enough, and the key needed three copies by hand.
+- **Amends:** D-161 (a key was enrolled only from standard input; it is still accepted only at the Mac), D-170 item 5, FR-104.
+
+## D-178 One MCP list and one choice per tool
+- **Date:** 2026-12-27
+- **Decision:** MCP servers live on the gateway only. The phone's own list is offered for moving once and then removed. Each tool is Off, Ask or Allow. Allow needs the reason "it only reads" or "it can be undone"; a tool that sends is never Allow. A new or changed tool asks, everywhere. Agents that cannot reach the proxy get no gateway tools, so no agent gets an MCP address or secret.
+- **Weaker, on purpose:** in Productivity a new tool was off and is now Ask, so the model sees the name and description that the server wrote. Nothing runs without the owner.
+- **Supersedes:** D-084, D-086, D-088, D-089. **Amends:** D-107 item 5, D-140, D-160, D-165, D-168, D-170 item 1.
+
+## D-179 Acting without asking is for one session
+- **Date:** 2026-12-27
+- **Decision:** The project switch is removed, and every project and session returns to asking at the upgrade. A person may set one session to act without asking; the app never remembers or preselects it. The assistant is one agent; its shell is a switch in a Productivity session.
+- **Reason:** A switch on a project is easy to forget.
+- **Supersedes:** D-124. **Amends:** D-128 (no "inherit").
+
+## D-180 The gateway keeps a task list of its own
+- **Date:** 2026-12-27
+- **Decision:** Tasks work without any server. A server can be used for tasks or the calendar instead: the gateway proposes how to read it, shows a sample, and the owner approves with the device key. An agent may add a task, which asks; it cannot finish or delete one.
+- **Reason:** A mapping file written by hand stood between the owner and the first task.
+- **Amends:** D-145, D-155.
+
+## D-181 The old config format is read for one more release
+- **Date:** 2026-12-27
+- **Decision:** This build reads both formats. The next release removes the old one. A test counts the config values, keys, commands and example files, so they do not grow back.
+
+## D-182 Details settled while building phase 30
+- **Date:** 2026-12-28
+- **Status:** chosen while building (`docs/design/simplify-build-plan.md`, stages 1 to 6); say so to change one. Each point was checked against the code before it was written here.
+- **Decision:**
+  1. The pairing digits protect the Mac, not the phone. A wrong phone gets no `yes`, and a relay cannot choose its values before it has seen both sides. A party that holds the secret and can read the TLS connection could still pair a phone with a false gateway, or read the token; TLS and the client certificate are the protection there. A second tap on the phone would close that, and it is not built, so pairing stays one yes (D-177).
+  2. A second gateway on the same state folder runs without a control socket. The first one holds the lock. The second audits `control_unavailable` and keeps serving phones, so a fault in the control socket never stops the gateway that serves them.
+  3. `pair` needs `--force` when its output or its input is not a terminal. The code is the way in, so it is not printed or read from a pipe by accident.
+  4. A tool's send and off marks outlive its server. Removing a server, or changing its address or command, keeps those marks under the server's name or program, and the same server added again takes them back. The rest of the tool's rule is reset (`ForgetServer`, `AdoptMarks`).
+  5. An approval is bound to the tool definition it was queued with. The executor refuses a call whose schema hash no longer matches, so a changed tool cannot run a call the owner approved for its old definition.
+  6. A new tool of an imported agent asks, as every new tool does. A changed tool of an imported agent is Off until the owner looks at it (`resetChangedToolRules`).
+  7. A request with positional params is refused with `-32602`. A phone's `_meta.claudeCode` is dropped before the agent sees the request, because the adapter passes it to the Claude Code SDK, which can start the programs it names.
+  8. A permission request is answered by the gateway alone only when all three hold: the session is in a turn, the request comes from the agent of the session's own project, and the session's own setting is on. Anything else, including a read error, goes to the phones.
+  9. An old config whose default is the shell runner (`assistant-shell`) starts with the normal `assistant` as default. The gateway names the change once in its audit log (`config_ignored`), and setup shows it in the conversion notes.
+- **Reason:** These are the points where the build chose a rule that the plan did not spell out, or that a reader of the code could take another way. Recording them keeps the next change from undoing one by accident.
+- **Adds to:** D-177, D-178 and D-179. Nothing is superseded.
+
+## D-183 An agent speaks only for its own sessions
+- **Date:** 2026-12-28
+- **Status:** a fix from the final review of phase 30; say so to change it.
+- **Decision:**
+  1. The gateway checks the session id in every agent message. A session belongs to the agent (project and runner) it was recorded with. An update, title or usage for another agent's session is dropped. A form for one is refused. A permission request for one is still asked, but under the project that really asks and with no session. Each is audited as `foreign_session`.
+  2. An agent that answers `session/new` with a session of another agent gets no session, and the phone gets an error.
+  3. A notification from an agent whose method starts with `_acpcode/` is dropped: those come from the gateway only.
+  4. `devices remove` and `revoke-token` signal the process in `gateway.pid` only if it started before that file was written. A crash leaves the file, and the pid may belong to another program.
+- **Limit:** one agent process holds all sessions of its project and runner, so the gateway cannot tell them apart when the agent names the wrong one of its own.
+- **Reason:** Agent output is untrusted (ARCHITECTURE 3). Before this, an agent could write into another project's chat, or show its own request as another project's.
+- **Adds to:** D-026, D-179, D-182 item 8.

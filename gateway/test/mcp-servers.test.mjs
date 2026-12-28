@@ -6,7 +6,21 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createServer as netServer } from 'node:net';
 import { auth, connect, FAKE_AGENT, gatewayCommand, makeDirs, rawConfig, rpc, sleep, spawnGateway } from './helpers.mjs';
+
+// A free loopback port for the proxy. The agent gets a gateway server only through the proxy (K5, D-178).
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = netServer();
+    s.unref();
+    s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
 
 const DOCS = { name: 'docs', transport: 'http', url: 'https://mcp.example.test/mcp', headers: [{ name: 'X-Api-Key', value: 'SECRET-HEADER-7731' }], defaultEnabled: true };
 const LOCAL = { name: 'local', transport: 'stdio', command: '/opt/acp/SECRET-CMD-4410', args: ['--token', 'SECRET-ARG-5520'], env: [{ name: 'API_KEY', value: 'SECRET-ENV-6631' }], defaultEnabled: false };
@@ -16,7 +30,7 @@ const SECRET_TEXT = ['SECRET-HEADER-7731', 'SECRET-CMD-4410', 'SECRET-ARG-5520',
 async function boot() {
   const dirs = await makeDirs();
   const recDir = join(dirs.base, 'rec');
-  const config = rawConfig(dirs.root, { agent: { command: [process.execPath, FAKE_AGENT], envPassthrough: ['PATH', 'ACPCODE_TEST_RECORD_DIR'] } });
+  const config = rawConfig(dirs.root, { mcpProxyPort: await freePort(), agent: { command: [process.execPath, FAKE_AGENT], envPassthrough: ['PATH', 'ACPCODE_TEST_RECORD_DIR'] } });
   const h = { dirs, recDir, configFile: join(dirs.base, 'config.json'), gw: null };
   h.start = async () => {
     h.gw = await spawnGateway(config, { env: { ACPCODE_TEST_RECORD_DIR: recDir }, configDir: dirs.base });
@@ -123,7 +137,10 @@ test('session/new: an id the gateway does not have is refused with -32602, and t
   }
 });
 
-test('two sessions in one project carry different sets; a session with no ids takes the defaults', async () => {
+// D-178: the agent never receives an entry. Each session gets the gateway's proxy, which holds the
+// servers, and the session's own set is kept by the gateway (D-107). These tests check the set's
+// flow through the proxy; the proxy's own tool rules are in workspace-proxy and code-proxy.
+test('two sessions in one project carry only the proxy; no entry, address, header or variable value reaches the agent', async () => {
   const h = await boot();
   try {
     const docsId = putEntry(h, DOCS);
@@ -135,16 +152,10 @@ test('two sessions in one project carry different sets; a session with no ids ta
     const third = await newSession(h, ws, null);
     assert.notEqual(first, second);
     const news = callsOf(h, 'session/new').map((c) => c.params);
-    assert.deepEqual(news.map(names), [['docs'], ['local'], ['docs']], 'each session carries its own set; no ids means the defaults');
-    const docsSent = news[0].mcpServers[0];
-    assert.equal(docsSent.type, 'http');
-    assert.equal(docsSent.url, DOCS.url);
-    assert.deepEqual(docsSent.headers, [{ name: 'X-Api-Key', value: 'SECRET-HEADER-7731' }], 'the agent gets the header value');
-    const localSent = news[1].mcpServers[0];
-    assert.equal(localSent.command, LOCAL.command);
-    assert.deepEqual(localSent.args, LOCAL.args);
-    assert.deepEqual(localSent.env, LOCAL.env);
+    assert.deepEqual(news.map(names), [['gw'], ['gw'], ['gw']], 'each session carries the proxy only');
     assert.equal(news[0]._meta, undefined, 'the gateway removes its own _meta key before the agent sees it');
+    const input = calls(h).map((c) => JSON.stringify(c)).join('\n');
+    for (const secret of [...SECRET_TEXT, 'mcp.example.test']) assert.equal(input.includes(secret), false, `the agent input holds ${secret}`);
     const text = JSON.stringify(h.gw.audit);
     for (const secret of SECRET_TEXT) assert.equal(text.includes(secret), false, `the audit log holds ${secret}`);
     assert.ok(third);
@@ -154,7 +165,7 @@ test('two sessions in one project carry different sets; a session with no ids ta
   }
 });
 
-test('setEnabled: refused while a turn is open; once it ends, the next prompt loads the new set', async () => {
+test('setEnabled: refused while a turn is open; once it ends, the next prompt loads with the proxy and no entry', async () => {
   const h = await boot();
   try {
     const docsId = putEntry(h, DOCS);
@@ -174,7 +185,8 @@ test('setEnabled: refused while a turn is open; once it ends, the next prompt lo
     assert.equal((await prompt(ws, sid)).result?.stopReason, 'end_turn');
     const loads = callsOf(h, 'session/load');
     assert.equal(loads.length, 1, 'one load, sent by the gateway before the prompt');
-    assert.deepEqual(names(loads[0].params), ['local'], 'the reload carries the new set only');
+    assert.deepEqual(names(loads[0].params), ['gw'], 'the reload carries the proxy only');
+    assert.equal(JSON.stringify(loads[0].params).includes('SECRET-'), false);
     assert.ok(callsOf(h, 'session/close').length >= 1, 'the session was closed in the agent first');
     ws.close();
   } finally {
@@ -182,7 +194,7 @@ test('setEnabled: refused while a turn is open; once it ends, the next prompt lo
   }
 });
 
-test('restart: each session keeps its set, and its next load carries it', async () => {
+test('restart: each session keeps its set, and its next load carries the proxy and nothing else', async () => {
   const h = await boot();
   try {
     const docsId = putEntry(h, DOCS);
@@ -202,14 +214,14 @@ test('restart: each session keeps its set, and its next load carries it', async 
     assert.equal((await prompt(ws, two)).result?.stopReason, 'end_turn');
     assert.equal((await prompt(ws, one)).result?.stopReason, 'end_turn');
     const loads = calls(h).slice(before).filter((c) => c.method === 'session/load').map((c) => [c.params.sessionId, names(c.params)]);
-    assert.deepEqual(loads, [[two, ['local']], [one, ['docs']]], 'each session reloads with its own set after the restart');
+    assert.deepEqual(loads, [[two, ['gw']], [one, ['gw']]], 'each session reloads with the proxy after the restart');
     ws.close();
   } finally {
     await h.cleanup();
   }
 });
 
-test('a removed entry is dropped with an audit line, and the session still works', async () => {
+test('a removed entry does not fail the session, and the agent never gets it or its secrets', async () => {
   const h = await boot();
   try {
     const docsId = putEntry(h, DOCS);
@@ -227,9 +239,8 @@ test('a removed entry is dropped with an audit line, and the session still works
     const res = await prompt(ws, sid);
     assert.equal(res.result?.stopReason, 'end_turn', 'the removed entry does not fail the turn');
     const loads = callsOf(h, 'session/load');
-    assert.deepEqual(names(loads.at(-1).params), ['local'], 'the removed entry is not sent to the agent');
-    const dropped = h.gw.audit.find((l) => l.event === 'mcp_missing');
-    assert.equal(dropped?.reason, `id=${docsId}`, 'the audit line names the id only');
+    assert.deepEqual(names(loads.at(-1).params), ['gw'], 'the agent gets the proxy only');
+    assert.ok(h.gw.audit.find((l) => l.event === 'mcp_missing' && l.reason === `id=${docsId}`), 'the removed entry is audited by its id only');
     assert.equal(JSON.stringify(h.gw.audit).includes('SECRET-HEADER-7731'), false);
     ws.close();
   } finally {

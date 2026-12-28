@@ -216,8 +216,11 @@ private struct TaskRecord: Codable {
     var flags: [String]
     var assistantNote: NoteRecord?
     var missingPreparation: NoteRecord?
+    /// Optional, so a copy written before source names still loads.
+    var sourceName: String?
 
     init(_ task: ProdTask) {
+        sourceName = task.sourceName
         assistantNote = task.assistantNote.map(NoteRecord.init)
         missingPreparation = task.missingPreparation.map(NoteRecord.init)
         id = task.id
@@ -231,10 +234,12 @@ private struct TaskRecord: Codable {
     }
 
     var model: ProdTask {
-        ProdTask(id: id, title: title, note: note, due: due, origin: origin, doneAt: doneAt,
-                 section: ProdTask.Section(rawValue: section) ?? .later,
-                 flags: flags.compactMap(ProdFlag.init(rawValue:)), assistantNote: assistantNote?.model,
-                 missingPreparation: missingPreparation?.model)
+        var task = ProdTask(id: id, title: title, note: note, due: due, origin: origin, doneAt: doneAt,
+                            section: ProdTask.Section(rawValue: section) ?? .later,
+                            flags: flags.compactMap(ProdFlag.init(rawValue:)), assistantNote: assistantNote?.model,
+                            missingPreparation: missingPreparation?.model)
+        task.sourceName = sourceName
+        return task
     }
 }
 

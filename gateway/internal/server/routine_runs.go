@@ -158,7 +158,7 @@ func (s *Server) runSessionMCP(a *projectAgent, l *runLaunch, params *jsonv.Valu
 
 // mintMode is mint for a session of a given mode (proxy.MintMode).
 func (w *workspaceMCP) mintMode(a *projectAgent, key string, ids []string, mode toolrules.Mode) (string, []string) {
-	servers, kept := w.servers(ids)
+	servers, kept := w.workspaceServers(ids)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.owners[key] = a
@@ -167,7 +167,7 @@ func (w *workspaceMCP) mintMode(a *projectAgent, key string, ids []string, mode 
 
 // mintRun is mint for a routine run or rehearsal (proxy.MintRun).
 func (w *workspaceMCP) mintRun(a *projectAgent, key string, ids []string, mode toolrules.Mode, narrow map[string]string, maxWrites int, reads *runReads) string {
-	servers, _ := w.servers(ids)
+	servers, _ := w.workspaceServers(ids)
 	if reads != nil {
 		w.s.recordReads(servers, reads)
 	}

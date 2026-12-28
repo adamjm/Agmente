@@ -8,6 +8,9 @@
 //     [slow:MS]       wait MS between chunks (default 0)
 //     [permission]    before replying, send session/request_permission and wait for the answer
 //     [permission:allow-only]  the same, with only allow options (to test a timeout with no reject)
+//     [as-session:<id>]  name another session in the permission request; [as-session:none] names none
+//   session/new takes params._meta['acpcode-test/sessionId'] as the new session's id, so a test can
+//   make the agent answer with an id that is already in use.
 //     [write:NAME]    write the file NAME ("x\n") under the session's cwd before replying
 //     [remove:NAME]   remove the file NAME under the session's cwd
 //     [symlink:NAME>TARGET]  create a symlink NAME that points at TARGET
@@ -153,7 +156,7 @@ function directives(text) {
   };
   const allowOnly = text.includes('[permission:allow-only]');
   const all = (name) => [...text.matchAll(new RegExp(`\\[${name}:([^\\]]+)\\]`, 'g'))].map((m) => m[1]);
-  return { edits: all('edit'), image: text.includes('[image]'), link: text.includes('[link]'), writes: all('write'), removes: all('remove'), symlinks: all('symlink').map((v) => v.split('>')), chunks: Math.max(1, num('chunks', 1)), slowMs: num('slow', 0), permission: allowOnly || text.includes('[permission]'), allowOnly };
+  return { edits: all('edit'), image: text.includes('[image]'), link: text.includes('[link]'), writes: all('write'), removes: all('remove'), symlinks: all('symlink').map((v) => v.split('>')), chunks: Math.max(1, num('chunks', 1)), slowMs: num('slow', 0), permission: allowOnly || text.includes('[permission]'), allowOnly, asSession: all('as-session')[0] };
 }
 
 function replay(record) {
@@ -237,7 +240,7 @@ async function runTurn(msg, entry) {
       const toolCall = { toolCallId, title: 'Run echo', kind: 'execute', status: 'pending', rawInput: { command: 'echo fake' } };
       update(record.sessionId, { sessionUpdate: 'tool_call', ...toolCall });
       const req = requestClient('session/request_permission', {
-        sessionId: record.sessionId,
+        ...(d.asSession === 'none' ? {} : { sessionId: d.asSession ?? record.sessionId }),
         toolCall,
         options: [ // verify against Bob
           { optionId: 'proceed_once', name: 'Allow once', kind: 'allow_once' },
@@ -300,7 +303,7 @@ const handlers = {
     // Test-only (routines-draft.test.mjs): answer session/new late, so a draft can be cancelled first.
     if (process.env.ACPCODE_TEST_NEW_DELAY_MS) await sleep(Number(process.env.ACPCODE_TEST_NEW_DELAY_MS));
     const record = {
-      sessionId: `sess-${randomBytes(8).toString('hex')}`,
+      sessionId: msg.params?._meta?.['acpcode-test/sessionId'] ?? `sess-${randomBytes(8).toString('hex')}`,
       cwd: msg.params?.cwd ?? null,
       title: null,
       mode: msg.params?._meta?.['bob/mode'] ?? 'agent',

@@ -73,17 +73,18 @@ func (s *Server) queueRunCall(ctx context.Context, c proxy.Call, rehearsal bool)
 
 	now := time.Now().UTC()
 	p, err := proposals.NewProposal(proposals.NewInput{
-		ID:        newProposalID(),
-		GroupID:   proposals.GroupID(run.RunID, c.ServerID, c.Tool),
-		RunID:     run.RunID,
-		RoutineID: run.RoutineID,
-		SessionID: run.SessionID,
-		ServerID:  c.ServerID,
-		Tool:      c.Tool,
-		Args:      c.Args,
-		Rehearsal: rehearsal,
-		Created:   now,
-		Expires:   now.Add(time.Duration(run.ExpiryHours) * time.Hour),
+		ID:         newProposalID(),
+		GroupID:    proposals.GroupID(run.RunID, c.ServerID, c.Tool),
+		RunID:      run.RunID,
+		RoutineID:  run.RoutineID,
+		SessionID:  run.SessionID,
+		ServerID:   c.ServerID,
+		Tool:       c.Tool,
+		Args:       c.Args,
+		SchemaHash: c.SchemaHash, // the definition the call was made for (executor.go)
+		Rehearsal:  rehearsal,
+		Created:    now,
+		Expires:    now.Add(time.Duration(run.ExpiryHours) * time.Hour),
 	})
 	if err != nil {
 		// The error text of NewProposal names the rule, never the arguments.

@@ -588,4 +588,19 @@ final class ResponseDispatcherTests: XCTestCase {
             return false
         })
     }
+
+    /// A gateway extension answer that names a session (approval, MCP set, a planned task) is not a session
+    /// activation: activating it cleared that session's models and modes.
+    func testAnExtensionAnswerDoesNotActivateASession() {
+        let result: ACP.Value = .object(["sessionId": .string("s1"), "enabled": .bool(false)])
+
+        for method in ["_acpcode/sessions/setAutoApprove", "_acpcode/mcp/servers/setEnabled"] {
+            let actions = ACPResponseDispatcher.dispatchSuccess(result: result, method: method,
+                                                                context: ACPResponseDispatchContext())
+            XCTAssertFalse(actions.contains { action in
+                if case .sessionActivated = action { return true }
+                return false
+            }, method)
+        }
+    }
 }

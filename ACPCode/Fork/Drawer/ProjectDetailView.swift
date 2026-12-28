@@ -14,6 +14,8 @@ struct ProjectDetailView: View {
     /// Starts a session in the chosen project. The caller sends it, as the gateway's new-session flow does.
     /// Returns the gateway's message when the session could not be started, else nil.
     let onCreateSession: (GatewayProject, [String]?, GatewayNewSessionChoice) async -> String?
+    /// What each runner last offered on this device, for the sheet's Model and Mode menus (FR-89).
+    var controlOffer: (String) -> RunnerControlMemory.Offer? = { _ in nil }
     /// The runners the gateway lists (multi-runner). Empty when there is no choice to show.
     var runners: [GatewayRunner] = []
     /// The gateway's default runner id, for the new-session sheet.
@@ -58,6 +60,7 @@ struct ProjectDetailView: View {
                 mcpClient: mcpClient,
                 runners: runners,
                 defaultRunner: defaultRunner,
+                controlOffer: controlOffer,
                 onCancel: { showingNewSession = false },
                 onCreate: { chosen, mcpIDs, choice in
                     let message = await onCreateSession(chosen, mcpIDs, choice)
@@ -99,6 +102,13 @@ struct ProjectDetailView: View {
                             .foregroundStyle(ForkColor.textSecondary)
                             .accessibilityIdentifier("projectDetailRunner")
                         ProjectIsolationNote(runners: runners)
+                    }
+                    if project.ownMcp {
+                        // The owner should know these servers come from the project folder, not from the gateway's Tools.
+                        Text(ProjectDetailCopy.ownMcp)
+                            .font(.footnote)
+                            .foregroundStyle(ForkColor.textSecondary)
+                            .accessibilityIdentifier("projectDetailOwnMcp")
                     }
                     SidebarProjectHeader(
                         section: GatewayProjectSection(project: project, sessions: sessions),
@@ -177,7 +187,8 @@ struct ProjectDetailView: View {
                             status: ForkStatusKind(session.status),
                             unread: session.unread,
                             isHighlighted: session.status == .running,
-                            secondary: GatewaySessionRunnerRules.sessionLabel(session, project: project, runners: runners)
+                            secondary: GatewaySessionRunnerRules.sessionLabel(session, project: project, runners: runners),
+                            actsWithoutAsking: session.autoApprove
                         )
                     }
                     .buttonStyle(.plain)
@@ -218,4 +229,10 @@ private struct OptionalGitSheet: ViewModifier {
             content
         }
     }
+}
+
+/// The words of the project screen that are not from the gateway.
+enum ProjectDetailCopy {
+    /// Shown when the project has its own MCP servers in its folder (`ownMcp`). The gateway's Tools do not reach them.
+    static let ownMcp = "This project has its own MCP servers. Bob starts them itself."
 }

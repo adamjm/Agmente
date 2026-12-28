@@ -441,7 +441,7 @@ struct SessionPlaceholderView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(ForkColor.textSecondary)
             if onAddServer != nil {
-                Text("Tap Scan code. The next screen shows the command to run on your computer, then scans the code it prints.")
+                Text("Tap Scan code. It shows the command to run on your computer, then scans the code that command prints.")
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(ForkColor.textSecondary)

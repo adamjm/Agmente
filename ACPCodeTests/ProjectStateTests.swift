@@ -308,3 +308,29 @@ final class ProjectStateRouterTests: XCTestCase {
         XCTAssertTrue(h.model.updates.contains { $0.message.hasPrefix("Notification _acpcode/notice") }, "_acpcode/notice still takes the default path")
     }
 }
+
+// MARK: - The title of an open gateway session
+
+@MainActor
+final class GatewaySessionTitleTests: XCTestCase {
+    /// A gateway session opened from the home is not in the server's own session list, so its title comes from the
+    /// gateway's index (D-127). The top bar used to say "Session".
+    func testAnOpenGatewaySessionShowsTheGatewaysTitle() async {
+        let fake = ProjectStateFakeGateway()
+        fake.results["_acpcode/projects/list"] = projectsList([("p-site", "Site")])
+        fake.results["_acpcode/sessions/index"] = .object(["sessions": .array([
+            .object(["sessionId": .string("s1"), "projectId": .string("p-site"), "title": .string("Fix the build"),
+                     "status": .string("idle"), "lastActivity": .string("2026-12-27T09:00:00Z"), "headSeq": .int(1), "unread": .int(0)]),
+            .object(["sessionId": .string("s2"), "projectId": .string("p-site"), "title": .string(""),
+                     "status": .string("idle"), "lastActivity": .string("2026-12-27T09:00:00Z"), "headSeq": .int(1), "unread": .int(0)]),
+        ])])
+        let app = AppViewModel(storage: SessionStorage.inMemory(), shouldStartNetworkMonitoring: false,
+                               shouldConnectOnStartup: false)
+        app.gatewayHome.configure(serverId: UUID()) { GatewayClient(fake) }
+        await app.gatewayHome.refresh()
+
+        XCTAssertEqual(app.sessionDisplayTitle(for: "s1"), "Fix the build")
+        XCTAssertEqual(app.sessionDisplayTitle(for: "s2"), "Session", "an empty title is not shown")
+        XCTAssertEqual(app.sessionDisplayTitle(for: "unknown"), "Session")
+    }
+}

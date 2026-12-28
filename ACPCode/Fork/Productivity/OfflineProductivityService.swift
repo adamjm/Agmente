@@ -23,8 +23,9 @@ final class OfflineProductivityService: ProductivityService {
     func edit(id: String, argsHash: String, arguments: [ProdProposal.Argument]) async throws -> ProdProposal { throw offline }
     func addTask(title: String, clientId: UUID) async throws -> ProdTask { throw offline }
     func completeTask(id: String) async throws { throw offline }
-    func servers() async throws -> [ProdServer] { throw offline }
+    func toolsServers() async throws -> [ToolsServer] { throw offline }
     func saveRules(serverId: String, tools: [ProdTool]) async throws { throw offline }
+    func setDefault(serverId: String, enabled: Bool) async throws -> Bool { throw offline }
     func startSession(serverIds: [String], shell: Bool) async throws -> String { throw offline }
     func routines() async throws -> [ProdRoutine] { throw offline }
     func routine(id: String) async throws -> ProdRoutine { throw offline }

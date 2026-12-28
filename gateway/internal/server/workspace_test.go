@@ -134,11 +134,13 @@ func TestWorkspaceGate(t *testing.T) {
 		{"intent token refused", intent, "", "session/new", empty(), true},
 		{"connector token refused", audit.Who{Scope: config.ScopeConnector}, "", "session/prompt", empty(), true},
 		{"Bob runner refused", full, "default", "session/new", empty(), true},
-		{"phone MCP entry refused", full, "", "session/new", withMCP(`[{"name":"x","command":"y","args":[],"env":[]}]`), true},
+		// The phone's list is removed before routing and only counted (D-178), so the gate never sees it.
+		{"phone MCP entry ignored", full, "", "session/new", withMCP(`[{"name":"x","command":"y","args":[],"env":[]}]`), false},
 		{"empty MCP list allowed", full, "", "session/new", withMCP(`[]`), false},
 		{"auto-approve true refused", full, "", "session/new", meta(`true`), true},
-		{"auto-approve false refused", full, "", "session/new", meta(`false`), true},
-		{"auto-approve null is inherit", full, "", "session/new", meta(`null`), false},
+		// The app sends false for every session it makes, Productivity ones included (D-179), so false is allowed.
+		{"auto-approve false allowed: the app sends it for every session", full, "", "session/new", meta(`false`), false},
+		{"auto-approve null asks", full, "", "session/new", meta(`null`), false},
 		{"omp runner allowed", full, "assistant", "session/new", empty(), false},
 		{"shell runner allowed", full, "assistant-shell", "session/prompt", empty(), false},
 	}
@@ -157,21 +159,14 @@ func TestWorkspaceAutoApproveNever(t *testing.T) {
 	if err := e.db.RecordSession(ctx, "ws-session", e.id); err != nil {
 		t.Fatal(err)
 	}
-	on := true
-	if err := e.db.SetSessionAutoApprove(ctx, "ws-session", &on); err != nil {
+	if err := e.db.SetSessionAutoApprove(ctx, "ws-session", true); err != nil {
 		t.Fatal(err)
 	}
 	if e.s.autoApproves(ctx, e.id, "ws-session") {
 		t.Fatal("a stored session setting must not make the workspace auto-approve")
 	}
-	if _, err := e.db.SetAutoApprove(ctx, e.id, true); err != nil {
-		t.Fatal(err)
-	}
-	if e.s.autoApproves(ctx, e.id, "") {
-		t.Fatal("a workspace must never auto-approve, even with the stored switch on")
-	}
-	if _, rerr := e.s.setAutoApprove(ctx, audit.Who{Scope: config.ScopeFull}, wsJSON(t, `{"projectId":"`+e.id+`","enabled":false}`)); rerr == nil {
-		t.Fatal("setAutoApprove must refuse the workspace")
+	if _, rerr := e.s.setSessionAutoApprove(ctx, audit.Who{Scope: config.ScopeFull}, wsJSON(t, `{"sessionId":"ws-session","enabled":true}`)); rerr == nil {
+		t.Fatal("setSessionAutoApprove must refuse a workspace session")
 	}
 }
 
@@ -263,7 +258,8 @@ func TestWorkspaceReloadCarriesOnlyTheProxy(t *testing.T) {
 	a := e.s.agentFor(e.id, "")
 	kept := wsJSON(t, `[{"name":"x","command":"y","args":[],"env":[]}]`)
 	a.mu.Lock()
-	got := e.s.loadMCPLocked(a, "ws-session", kept)
+	_ = kept // the phone's list is ignored before routing (D-178); the reload never reads it
+	got := e.s.loadMCPList(a, "ws-session")
 	a.mu.Unlock()
 	assertProxyOnly(t, got)
 }

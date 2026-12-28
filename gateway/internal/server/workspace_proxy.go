@@ -280,6 +280,28 @@ func (sl *upstreamSlot) closeWhenIdle() {
 	sl.mu.Unlock()
 }
 
+// workspaceServers is servers with the own list in front, for a workspace session or run. The own
+// list is not a library entry, so it is never looked up, and it is not kept with the session: a load
+// adds it again (D-180). Coding sessions never get it.
+func (w *workspaceMCP) workspaceServers(ids []string) ([]proxy.Server, []string) {
+	servers, kept := w.servers(ids)
+	for i := range servers {
+		servers[i].Name = workspaceName(servers[i].Name)
+	}
+	own := proxy.Server{ID: ownServerID, Name: ownServerID, Upstream: ownUpstream{s: w.s}}
+	return append([]proxy.Server{own}, servers...), kept
+}
+
+// workspaceName is the name a library server goes by next to the own list. A server added before
+// "gateway" was reserved would share its tool names, and the proxy then lists nothing at all. The
+// name given here starts with a space, which no library server's name can (D-180).
+func workspaceName(name string) string {
+	if name == ownServerID {
+		return " " + ownServerID + " (yours)"
+	}
+	return name
+}
+
 // newKey is a random proxy key for a session that has no id yet.
 func (w *workspaceMCP) newKey() string {
 	raw := make([]byte, 16)
@@ -292,7 +314,7 @@ func (w *workspaceMCP) newKey() string {
 // mint gives the key a token for the servers its ids name, and returns the token and the ids that
 // were found. A key that already had a token loses it (proxy.Mint). a is the agent that will hold it.
 func (w *workspaceMCP) mint(a *projectAgent, key string, ids []string) (string, []string) {
-	servers, kept := w.servers(ids)
+	servers, kept := w.workspaceServers(ids)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.owners[key] = a
@@ -301,7 +323,7 @@ func (w *workspaceMCP) mint(a *projectAgent, key string, ids []string) (string, 
 
 // mintAskWrites is mint for a session whose writes are held (proxy.MintAskWrites).
 func (w *workspaceMCP) mintAskWrites(a *projectAgent, key string, ids []string) (string, []string) {
-	servers, kept := w.servers(ids)
+	servers, kept := w.workspaceServers(ids)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.owners[key] = a
@@ -565,10 +587,9 @@ func (s *Server) workspaceAgentFiles(p store.Project) ([]string, []string, error
 	return append(argv, overlay.Args(shell, path)...), []string{path}, nil
 }
 
-// workspaceProxyNames are the names the overlay allows: each reviewed tool of every gateway server
-// whose rule is Runs or Asks, at any class, and whose reviewed definition is the current one. A
-// session lists exactly these (Runs runs, Asks is held for the owner), so omp never asks a second
-// time for one of them. The proxy checks the same again on every call (D-141).
+// workspaceProxyNames are the names the overlay allows: each tool of every gateway server that is
+// not off, reviewed or not, so omp never asks on its own about a tool the proxy lists. The proxy
+// decides on every call whether it runs, is held for the owner or is queued (D-141, D-178).
 func (s *Server) workspaceProxyNames() ([]string, error) {
 	ctx := context.Background()
 	entries, err := s.library().Entries()
@@ -582,10 +603,19 @@ func (s *Server) workspaceProxyNames() ([]string, error) {
 			return nil, err
 		}
 		for _, t := range tools {
-			if rule := toolrules.Effective(toRulesTool(t), ""); (rule == toolrules.RuleRuns || rule == toolrules.RuleAsks) &&
-				t.ReviewedHash != "" && t.ReviewedHash == t.SchemaHash {
-				names = append(names, toolrules.ProxyName(e.Name, t.Name))
+			if toolrules.Effective(toRulesTool(t), "") != toolrules.RuleOff {
+				names = append(names, toolrules.ProxyName(workspaceName(e.Name), t.Name))
 			}
+		}
+	}
+	// The own list's tools are named the same way, so the overlay allows them like any gateway tool (D-180).
+	own, err := s.store.ListTools(ctx, ownServerID)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range own {
+		if toolrules.Effective(toRulesTool(t), "") != toolrules.RuleOff {
+			names = append(names, toolrules.ProxyName(ownServerID, t.Name))
 		}
 	}
 	return names, nil

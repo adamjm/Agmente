@@ -13,11 +13,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"acpcode/gateway/internal/audit"
 	"acpcode/gateway/internal/jsonv"
 	"acpcode/gateway/internal/mapping"
 	"acpcode/gateway/internal/mcpservers"
+	"acpcode/gateway/internal/store"
 	"acpcode/gateway/internal/upstream"
 )
 
@@ -78,7 +80,7 @@ func (s *Server) mcpAdminPut(ctx context.Context, who audit.Who, params *jsonv.V
 	unlock() // the sync below takes the list's lock again
 	s.audit.Log("mcp_server_put", with(who, audit.Fields{Reason: "id=" + entry.ID}))
 	if full, _, err := s.library().Resolve([]string{entry.ID}); err == nil && len(full) == 1 {
-		s.syncAfterChange(full[0]) // the tools appear on the rules screen, Off until reviewed
+		s.syncAfterChange(full[0]) // the tools appear on the rules screen as new, asking
 	}
 	return map[string]string{"id": entry.ID}, nil
 }
@@ -99,7 +101,7 @@ func (p *planError) reasonOr() string {
 // applyPut plans and stores one put inside a locked transaction. It maps each planning error to a
 // refusal that names the reason and nothing else.
 func (s *Server) applyPut(ctx context.Context, txn *mcpservers.Txn, sub mcpservers.Submitted) (mcpservers.Entry, *planError) {
-	entry, err := ApplyMCPPut(txn, sub, func(id string) error { return s.store.ForgetServer(ctx, id) }, s.cfg.StateDir)
+	entry, err := ApplyMCPPut(ctx, txn, sub, s.store, s.cfg.StateDir)
 	switch {
 	case err == nil:
 		return entry, nil
@@ -117,10 +119,13 @@ func (s *Server) applyPut(ctx context.Context, txn *mcpservers.Txn, sub mcpserve
 	return entry, &planError{err: &rpcError{Code: rpcInternal, Message: "cannot save the MCP server list"}, reason: "store_error"}
 }
 
-// ApplyMCPPut stores one planned put (the host command uses it too). A change to what runs first forgets the server's tool rules
-// (forget), so the changed server starts Off (FR-55). A server that leaves the sandbox loses its home
-// folder, so nothing it wrote inside the sandbox loads outside it. The caller holds the list.
-func ApplyMCPPut(txn *mcpservers.Txn, sub mcpservers.Submitted, forget func(id string) error, stateDir string) (mcpservers.Entry, error) {
+// ApplyMCPPut stores one planned put (the host command uses it too). A change to what runs first
+// forgets the server's tool rules, so the changed server's tools are new and ask; the send class and
+// off stay (D-178). An imported agent tool whose sandbox changes starts off (D-165, D-171). A new entry
+// takes the restrictions of a removed one with its name or program. A server that leaves the sandbox
+// loses its home folder, so nothing it wrote inside the sandbox loads outside it. The caller holds the
+// list.
+func ApplyMCPPut(ctx context.Context, txn *mcpservers.Txn, sub mcpservers.Submitted, rules *store.Store, stateDir string) (mcpservers.Entry, error) {
 	in, ch, err := txn.Plan(sub)
 	if err != nil {
 		return mcpservers.Entry{}, err
@@ -128,17 +133,31 @@ func ApplyMCPPut(txn *mcpservers.Txn, sub mcpservers.Submitted, forget func(id s
 	if err := txn.CheckAgentTool(in); err != nil {
 		return mcpservers.Entry{}, err // before a rule is forgotten or a home removed
 	}
-	if ch.Forget {
-		if err := forget(in.ID); err != nil {
+	old, existed := txn.Full(in.ID)
+	existed = existed && in.ID != ""
+	if existed && ch.Forget {
+		if strings.HasPrefix(old.Entry.Source, "agent:") {
+			if err := rules.SetAllOff(ctx, in.ID); err != nil {
+				return mcpservers.Entry{}, errForget
+			}
+		}
+		if err := rules.ForgetServer(ctx, in.ID, mcpservers.MarkKeys(old.Entry, old.Secrets)...); err != nil {
 			return mcpservers.Entry{}, errForget
 		}
 	}
-	if old, ok := txn.Full(in.ID); ok && in.ID != "" && old.Entry.SandboxMode() == "srt" && in.Sandbox == "none" {
+	if existed && old.Entry.SandboxMode() == "srt" && in.Sandbox == "none" {
 		if err := os.RemoveAll(filepath.Join(stateDir, "mcp-home", upstream.HomeName(in.ID, old.Entry.ToolDir))); err != nil {
 			return mcpservers.Entry{}, errForget
 		}
 	}
-	return txn.Put(in)
+	entry, err := txn.Put(in)
+	if err != nil || existed {
+		return entry, err
+	}
+	if err := rules.AdoptMarks(ctx, entry.ID, mcpservers.MarkKeys(entry, mcpservers.Secrets{Args: in.Args})...); err != nil {
+		return mcpservers.Entry{}, errForget
+	}
+	return entry, nil
 }
 
 // errForget is a failure to forget the rules or empty a home: the change is not stored.
@@ -159,11 +178,12 @@ func (s *Server) mcpAdminDelete(ctx context.Context, who audit.Who, params *json
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the MCP server list"}
 	}
 	defer unlock()
-	if _, ok := txn.Full(id); !ok {
+	old, ok := txn.Full(id)
+	if !ok {
 		s.audit.Log("mcp_refused", with(who, audit.Fields{Method: "_acpcode/mcp/servers/delete", Reason: reasonUnknownID}))
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "unknown MCP server", Data: map[string]any{"reason": reasonUnknownID}}
 	}
-	if err := s.store.ForgetServer(ctx, id); err != nil {
+	if err := s.store.ForgetServer(ctx, id, mcpservers.MarkKeys(old.Entry, old.Secrets)...); err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot forget the server's tool rules"}
 	}
 	if err := mapping.Delete(mapping.Dir(s.cfg.StateDir), id); err != nil {

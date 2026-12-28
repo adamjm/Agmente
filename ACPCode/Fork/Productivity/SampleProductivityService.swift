@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import ACPClient
 
 /// Made-up data in the shape of the wireframes. Nothing leaves the device.
 @MainActor
@@ -8,6 +9,7 @@ final class SampleProductivityService: ProductivityService {
     private(set) var taskList: [ProdTask]
     private(set) var serverList: [ProdServer]
     private(set) var routineList: [ProdRoutine]
+    private var onForNewSessions: Set<String> = ["mail", "calendar"]
     private var fileStore: [String: ProdRoutineFiles] = [:]
     let now: Date
     private let calendar = Calendar.current
@@ -43,23 +45,24 @@ final class SampleProductivityService: ProductivityService {
             ProdTask(id: "t4", title: "Draft the quarterly note", due: at(3, 12), section: .week, flags: [.noTimeSetAside]),
             ProdTask(id: "t5", title: "Sort the garage", section: .later)
         ]
-        func tool(_ name: String, _ title: String, _ cls: ProdToolClass, _ rule: ProdRule, new: Bool = false) -> ProdTool {
-            ProdTool(name: name, title: title, toolClass: cls, rule: rule, isNew: new)
+        // Sending and deleting tools can only ask (simplify 4.2); the others may be allowed.
+        func tool(_ name: String, _ title: String, canAllow: Bool, _ rule: ProdRule, new: Bool = false) -> ProdTool {
+            ProdTool(name: name, title: title, rule: rule, isNew: new, canAllow: canAllow)
         }
         serverList = [
             ProdServer(id: "mail", name: "Mail", tools: [
-                tool("search_messages", "Search mail", .read, .runs), tool("get_message", "Read a message", .read, .runs),
-                tool("list_folders", "List folders", .read, .runs), tool("create_draft", "Save a draft", .change, .asks),
-                tool("send_message", "Send a message", .send, .asks), tool("delete_message", "Delete a message", .send, .off),
-                tool("move_message", "Move a message", .change, .off), tool("mark_read", "Mark as read", .change, .off)],
+                tool("search_messages", "Search mail", canAllow: true, .runs), tool("get_message", "Read a message", canAllow: true, .runs),
+                tool("list_folders", "List folders", canAllow: true, .runs), tool("create_draft", "Save a draft", canAllow: true, .asks),
+                tool("send_message", "Send a message", canAllow: false, .asks), tool("delete_message", "Delete a message", canAllow: false, .off),
+                tool("move_message", "Move a message", canAllow: true, .off), tool("mark_read", "Mark as read", canAllow: true, .off)],
                        usedByRoutines: ["Morning review", "Follow-up chaser"], signInHelp: "On your Mac, open Mail and sign in again."),
             ProdServer(id: "calendar", name: "Calendar", tools: [
-                tool("list_events", "List events", .read, .runs), tool("update_event", "Change an event", .change, .asks),
-                tool("create_event", "Add an event", .change, .asks)], usedByRoutines: ["Morning review", "Week ahead"]),
+                tool("list_events", "List events", canAllow: true, .runs), tool("update_event", "Change an event", canAllow: true, .asks),
+                tool("create_event", "Add an event", canAllow: true, .asks)], usedByRoutines: ["Morning review", "Week ahead"]),
             ProdServer(id: "tasks", name: "Tasks", isReachable: false, unreachableSince: at(0, 6, 10), tools: [
-                tool("list_tasks", "List tasks", .read, .runs), tool("create_task", "Add a task", .change, .asks)]),
+                tool("list_tasks", "List tasks", canAllow: true, .runs), tool("create_task", "Add a task", canAllow: true, .asks)]),
             ProdServer(id: "notes", name: "Notes", tools: [
-                tool("search_notes", "Search notes", .read, .off, new: true), tool("create_note", "Add a note", .change, .off, new: true)])
+                tool("search_notes", "Search notes", canAllow: true, .asks, new: true), tool("create_note", "Add a note", canAllow: true, .asks, new: true)])
         ]
         routineList = [
             ProdRoutine(id: "r1", name: "Morning review", scheduleText: "Weekdays at 07:00", days: [1, 2, 3, 4, 5], times: ["07:00"],
@@ -159,14 +162,27 @@ final class SampleProductivityService: ProductivityService {
         taskList[i].doneAt = now
     }
 
-    func servers() async throws -> [ProdServer] { serverList }
+    func toolsServers() async throws -> [ToolsServer] {
+        serverList.map { server in
+            let program = server.id == "notes"
+            return ToolsServer(server: server, entry: GatewayMCPServer(
+                id: server.id, name: server.name, transport: program ? "stdio" : "http",
+                url: program ? nil : "https://\(server.id).example.com/mcp",
+                defaultEnabled: onForNewSessions.contains(server.id), sandbox: "srt"))
+        }
+    }
+
+    func setDefault(serverId: String, enabled: Bool) async throws -> Bool {
+        guard serverList.contains(where: { $0.id == serverId }) else { throw ProductivityError.notFound }
+        if enabled { onForNewSessions.insert(serverId) } else { onForNewSessions.remove(serverId) }
+        return enabled
+    }
 
     func saveRules(serverId: String, tools: [ProdTool]) async throws {
         guard let i = serverList.firstIndex(where: { $0.id == serverId }) else { throw ProductivityError.notFound }
         serverList[i].tools = tools.map { tool in
             var saved = tool
             saved.isNew = false
-            saved.isChanged = false
             return saved
         }
     }

@@ -1,30 +1,14 @@
 {
-  "listen": { "host": "127.0.0.1", "port": 8787 },
-  "trustProxy": true,
-  "tokens": [
-    {
-      "id": "iphone",
-      "identity": "owner",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  "version": 2,
+  "projects": "/Users/you/acpcode/projects",
+  "address": "gateway.example.com:8443",
+  "agents": {
+    "bob": {},
+    "claude": {
+      "secrets": "/Users/you/acpcode/claude.env"
+    },
+    "assistant": {
+      "model": "http://localhost:8000/v1"
     }
-  ],
-  "agent": {
-    "command": ["bob", "acp", "--accept-license", "--log-level", "warn"],
-    "envPassthrough": ["PATH", "HOME", "LANG", "BOB_API_KEY"]
-  },
-  "projects": { "roots": ["/srv/acpcode/projects"] },
-  "stateDir": "/var/lib/acpcode/state",
-  "runner": { "kind": "podman", "image": "acpcode-bob:2.0.9" },
-  "files": { "host": "files.example.com", "ttlSeconds": 300, "maxBytes": 20971520 },
-  "limits": {
-    "maxMessageBytes": 16777216,
-    "maxAgentsPerIdentity": 1,
-    "maxAgentsTotal": 4,
-    "maxConnectionsPerIdentity": 8,
-    "authFailuresPerWindow": 10,
-    "authWindowSeconds": 60,
-    "lockoutSeconds": 600,
-    "approvalTimeoutSeconds": 43200,
-    "idleSeconds": 1800
   }
 }

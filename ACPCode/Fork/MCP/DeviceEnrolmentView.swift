@@ -29,12 +29,9 @@ final class DeviceEnrolmentModel: ObservableObject {
         self.serverId = serverId
         self.keys = keys
         self.defaults = defaults
-        let pins = DeviceApprovalPins.load(serverId: serverId, defaults: defaults)
-        savedPins = pins
-        gatewayID = pins?.gatewayID ?? ""
-        typedDeviceID = pins?.deviceID ?? ""
-        reportedDevice = DeviceApprovalPins.reportedDevice(serverId: serverId, defaults: defaults)
-        publicPEM = Self.readPEM(keys: keys, serverId: serverId)
+        gatewayID = ""
+        typedDeviceID = ""
+        reload()
     }
 
     /// The device id that is used: the reported one, else the typed one.
@@ -47,7 +44,7 @@ final class DeviceEnrolmentModel: ObservableObject {
 
     /// The command the person runs on the Mac.
     var enrolCommand: String {
-        "acpcode-gateway --config CONFIG_FILE enrol-device \(deviceID.isEmpty ? "DEVICE_ID" : deviceID)"
+        "acpcode-gateway enrol-device \(deviceID.isEmpty ? "DEVICE_ID" : deviceID)"
     }
 
     /// A plain sentence for the first id that is wrong, or nil.
@@ -128,6 +125,19 @@ final class DeviceEnrolmentModel: ObservableObject {
         idsMessage = nil
     }
 
+    /// Reads the key and ids from the device again. Pairing writes them while this screen is open.
+    func reload() {
+        let pins = DeviceApprovalPins.load(serverId: serverId, defaults: defaults)
+        savedPins = pins
+        gatewayID = pins?.gatewayID ?? ""
+        typedDeviceID = pins?.deviceID ?? ""
+        reportedDevice = DeviceApprovalPins.reportedDevice(serverId: serverId, defaults: defaults)
+        publicPEM = Self.readPEM(keys: keys, serverId: serverId)
+        approval = .unknown
+        message = nil
+        idsMessage = nil
+    }
+
     /// Makes a new key. An earlier key stops being able to approve anything.
     func makeKey() {
         do {
@@ -176,11 +186,15 @@ final class DeviceEnrolmentModel: ObservableObject {
 struct DeviceEnrolmentView: View {
     @StateObject private var model: DeviceEnrolmentModel
     let clientProvider: () -> GatewayClient?
+    private let serverId: UUID
     @State private var confirmNewKey = false
+    @State private var showPairing = false
+    @State private var pairings = 0
     @Environment(\.scenePhase) private var scenePhase
 
     init(serverId: UUID, clientProvider: @escaping () -> GatewayClient?) {
         _model = StateObject(wrappedValue: DeviceEnrolmentModel(serverId: serverId))
+        self.serverId = serverId
         self.clientProvider = clientProvider
     }
 
@@ -188,14 +202,27 @@ struct DeviceEnrolmentView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: ForkSpacing.s16) {
                 statusCard
-                stepsCard
-                idsCard
+                pairAgainCard
+                // Older gateways have no pairing. Their steps stay here, under a disclosure, for them.
+                DisclosureGroup("Set up by hand (gateways without pairing)") {
+                    VStack(alignment: .leading, spacing: ForkSpacing.s16) {
+                        stepsCard
+                        idsCard
+                    }
+                    .padding(.top, ForkSpacing.s8)
+                }
+                .accessibilityIdentifier("deviceEnrolmentByHand")
             }
             .padding(ForkSpacing.s16)
         }
+        .pairingEntry(isPresented: $showPairing, fixedServerId: serverId) { _ in
+            // The pairing wrote a new key and new ids. Read them, and ask the gateway again.
+            model.reload()
+            pairings += 1
+        }
         .navigationTitle("Approve with \(DeviceWords.here)")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .task(id: pairings) {
             // The key is enrolled on the Mac while this screen is open, so ask again until setup is done.
             while !Task.isCancelled {
                 await model.refresh(client: clientProvider())
@@ -244,6 +271,22 @@ struct DeviceEnrolmentView: View {
                     .foregroundStyle(ForkColor.textSecondary)
                     .accessibilityIdentifier("deviceEnrolmentMessage")
             }
+        }
+        .padding(ForkSpacing.s16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .forkCard()
+    }
+
+    /// The first offer: pairing does the whole setup, so the steps below are for older gateways only.
+    private var pairAgainCard: some View {
+        VStack(alignment: .leading, spacing: ForkSpacing.s8) {
+            Text("Pair with your Mac").font(ForkType.sectionHeader)
+            Text("Pairing sets up this approval in one step: run pair on your Mac, then scan its code here. A gateway paired this way needs no steps by hand.")
+                .font(ForkType.rowMeta)
+                .foregroundStyle(ForkColor.textSecondary)
+            Button("Pair with your Mac") { showPairing = true }
+                .buttonStyle(.forkPrimary)
+                .accessibilityIdentifier("deviceEnrolmentPairAgain")
         }
         .padding(ForkSpacing.s16)
         .frame(maxWidth: .infinity, alignment: .leading)

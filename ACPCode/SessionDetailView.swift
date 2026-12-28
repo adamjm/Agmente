@@ -23,7 +23,7 @@ struct SessionDetailView: View {
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showPhotoPermissionAlert = false
     @State private var showDeleteSessionConfirm = false
-    /// The session whose "On" auto-approve is waiting for the owner to confirm (D-128). Nil when none is waiting.
+    /// The session whose "Act without asking" is waiting for the person to confirm (D-179). Nil when none is waiting.
     @State private var autoApproveConfirmSessionId: String?
     @State private var deleteSessionError: String?
     @State private var expandedThoughts: Set<UUID> = []
@@ -44,16 +44,9 @@ struct SessionDetailView: View {
     @State private var scrollToBottomAction: (() -> Void)?
     @State private var scrollPosition: UUID?
 
-    /// The agent's title when it sent one (FR-33), else the gateway's (it names a session from its first prompt),
-    /// else the session summary's title.
+    /// The agent's title when it sent one (FR-33), else the one the app lists the session under.
     private var sessionDisplayTitle: String {
-        if let title = sessionViewModel.forkMeta.title { return title }
-        let id = serverViewModel.sessionId
-        if serverViewModel.isGatewayServer,
-           let title = model.gatewayHome.sessions.first(where: { $0.sessionId == id })?.title, !title.isEmpty {
-            return title
-        }
-        return serverViewModel.sessionSummaries.first(where: { $0.id == id })?.title ?? "Session"
+        sessionViewModel.forkMeta.title ?? model.sessionDisplayTitle(for: serverViewModel.sessionId)
     }
 
     /// The session's runner (and branch, for a worktree project) on a gateway that lists two or more runners.
@@ -90,14 +83,12 @@ struct SessionDetailView: View {
         return model.gatewayHome.projects.first(where: { $0.id == context.projectId })?.name ?? "Files"
     }
 
-    /// The badge when this session's effective auto-approve is on: its own setting, else its project's switch.
-    /// Shown only on a gateway server, so a non-gateway server sees nothing new.
-    private var gatewayAutoApproveOn: Bool? {
+    /// This session's approval setting, or nil when it has none: not a gateway, a Productivity session, or a
+    /// session the gateway's list does not name yet (simplify 5). It drives the header badge and the menu.
+    private var gatewayApproval: GatewayApprovalChoice? {
         guard serverViewModel.isGatewayServer else { return nil }
-        let id = serverViewModel.sessionId
-        guard let session = model.gatewayHome.sessions.first(where: { $0.sessionId == id }) else { return nil }
-        let projectOn = model.gatewayHome.projects.first { $0.id == session.projectId }?.autoApprove ?? false
-        return session.autoApprove ?? projectOn
+        return GatewayApprovalChoice.offered(sessionId: serverViewModel.sessionId,
+                                             sessions: model.gatewayHome.sessions, projects: model.gatewayHome.projects)
     }
 
     private var selectedCommand: SessionCommand? {
@@ -125,15 +116,15 @@ struct SessionDetailView: View {
                         .truncationMode(.middle)
                         .accessibilityIdentifier("sessionHeaderRunner")
                 }
-                if gatewayAutoApproveOn == true {
-                    // D-128: the same badge as the project's, for this session's effective value.
-                    Label("Auto-approve", systemImage: "checkmark.shield")
+                if gatewayApproval == .actWithoutAsking {
+                    // Simplify 5: this session acts without asking. The same badge everywhere it shows.
+                    Label(GatewayApprovalChoice.headerWord, systemImage: "checkmark.shield")
                         .labelStyle(.titleAndIcon)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Capsule().fill(ForkColor.toneFill(.approval)))
                         .foregroundStyle(ForkColor.tone(.approval))
-                        .accessibilityLabel("Auto-approve is on for this session")
+                        .accessibilityLabel("This session acts without asking")
                         .accessibilityIdentifier("gatewayAutoApprove.\(serverViewModel.sessionId)")
                 }
                 if let planEntries = sessionViewModel.forkMeta.plan {
@@ -278,26 +269,26 @@ struct SessionDetailView: View {
                 }()
                 ToolbarItem(placement: placement) {
                     Menu {
-                        if serverViewModel.isGatewayServer {
-                            // D-128: this session's auto-approve. "On" asks first; the gateway applies it to the next request.
+                        if let current = gatewayApproval {
+                            // Simplify 5: this session only. "Act without asking" asks first; the gateway applies it to the next
+                            // request. Nothing is remembered on this device.
                             Menu {
                                 let sessionId = serverViewModel.sessionId
-                                let current = model.gatewayHome.sessions.first { $0.sessionId == sessionId }?.autoApprove
-                                ForEach(GatewayAutoApproveChoice.allCases, id: \.self) { choice in
+                                ForEach(GatewayApprovalChoice.allCases, id: \.self) { choice in
                                     Toggle(choice.title, isOn: Binding(
-                                        get: { choice.value == current },
+                                        get: { choice == current },
                                         set: { _ in
                                             if choice.needsConfirmation {
                                                 autoApproveConfirmSessionId = sessionId
                                             } else {
-                                                Task { await model.gatewayHome.setSessionAutoApprove(sessionId: sessionId, enabled: choice.value) }
+                                                Task { await model.gatewayHome.setSessionAutoApprove(sessionId: sessionId, enabled: choice.isOn) }
                                             }
                                         }
                                     ))
                                     .accessibilityIdentifier("gatewayAutoApprove.\(choice)")
                                 }
                             } label: {
-                                Label("Auto-approve", systemImage: "checkmark.shield")
+                                Label("Approval", systemImage: "checkmark.shield")
                             }
                             .accessibilityIdentifier("gatewayAutoApprove.menu")
                         }
@@ -352,19 +343,21 @@ struct SessionDetailView: View {
             }
         }
         .confirmationDialog(
-            "Auto-approve every tool call in this session?",
+            GatewayApprovalChoice.confirmationTitle,
             isPresented: Binding(
                 get: { autoApproveConfirmSessionId != nil },
                 set: { if !$0 { autoApproveConfirmSessionId = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("Turn on auto-approve", role: .destructive) {
+            Button(GatewayApprovalChoice.confirmationButton, role: .destructive) {
                 guard let sessionId = autoApproveConfirmSessionId else { return }
                 autoApproveConfirmSessionId = nil
                 Task { await model.gatewayHome.setSessionAutoApprove(sessionId: sessionId, enabled: true) }
             }
             Button("Cancel", role: .cancel) { autoApproveConfirmSessionId = nil }
+        } message: {
+            Text(GatewayApprovalChoice.confirmationText)
         }
         .confirmationDialog(
             "Delete Session?",

@@ -1,0 +1,43 @@
+{
+  "listen": {"host": "127.0.0.1", "port": 8788},
+  "tokens": [
+    {"id": "iphone", "identity": "owner", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}
+  ],
+  "runners": {
+    "omp": {
+      "command": ["/Users/you/.local/bin/omp", "acp"],
+      "envPassthrough": ["PATH", "OPENAI_API_KEY", "TAVILY_API_KEY"]
+    },
+    "assistant": {
+      "name": "Assistant",
+      "command": ["/Users/you/.local/bin/omp", "acp"],
+      "envPassthrough": ["PATH", "OPENAI_API_KEY", "TAVILY_API_KEY"]
+    },
+    "assistant-shell": {
+      "name": "Assistant shell",
+      "command": ["/Users/you/.local/bin/omp", "acp"],
+      "envPassthrough": ["PATH", "OPENAI_API_KEY", "TAVILY_API_KEY"]
+    }
+  },
+  "defaultRunner": "omp",
+  "projects": {"roots": ["/Users/you/acpcode/projects"]},
+  "stateDir": "/Users/you/acpcode/state",
+  "runner": {
+    "kind": "srt",
+    "srt": "/Users/you/.npm-global/bin/srt",
+    "allowedDomains": ["localhost", "api.example.com"],
+    "allowRead": ["/Users/you/.bun", "/Users/you/.local"],
+    "allowLocalBinding": true
+  },
+  "productivity": {
+    "workspace": "/Users/you/acpcode/projects/workspace",
+    "runner": "assistant",
+    "shellRunner": "assistant-shell",
+    "proxyPort": 8790,
+    "timezone": "Australia/Sydney",
+    "workingHours": ["09:00", "17:00"],
+    "earlyBefore": "08:00",
+    "refreshSeconds": 900,
+    "proposalRetentionDays": 7
+  }
+}

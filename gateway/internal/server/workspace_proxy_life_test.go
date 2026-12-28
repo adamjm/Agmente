@@ -140,7 +140,15 @@ func TestWorkspaceRemovedServerIsNotReached(t *testing.T) {
 		t.Fatal(err)
 	}
 	servers, _ := e.s.wsMCP.servers([]string{entry.ID})
-	sl := servers[0].Upstream.(*upstreamSlot)
+	var sl *upstreamSlot
+	for _, sv := range servers {
+		if sv.ID == entry.ID { // the own list is in the same list and is not a library slot (D-180)
+			sl = sv.Upstream.(*upstreamSlot)
+		}
+	}
+	if sl == nil {
+		t.Fatal("the library entry is not in the proxy")
+	}
 	if _, err := lib.Delete(entry.ID); err != nil {
 		t.Fatal(err)
 	}

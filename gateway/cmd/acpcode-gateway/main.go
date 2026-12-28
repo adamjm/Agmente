@@ -1,13 +1,8 @@
 // Command acpcode-gateway is the authenticated ACP gateway (SPEC 6.4).
 //
-//	acpcode-gateway --config <file> [--dry-run]
-//	acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]
-//	acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]
-//	acpcode-gateway --config <file> revoke-token <device-id>
-//	acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]   (the gateway's MCP list, D-107)
-//	acpcode-gateway --config <file> mcp-server mapping put <id> < mapping.json | mapping delete <id>   (productivity mappings, D-145)
-//	acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule ...   (FR-55)
-//	acpcode-gateway --config <file> productivity setup|status [flags]   (the productivity workspace, D-172)
+// With no command it runs the gateway. The commands people use are setup, pair, doctor and devices
+// (`acpcode-gateway help`). The others are for tests and the Mac admin, and keep their own flags.
+// The config file is ~/.acpcode/config.json unless --config names another.
 package main
 
 import (
@@ -24,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,60 +29,159 @@ import (
 	"acpcode/gateway/internal/mapping"
 	"acpcode/gateway/internal/push"
 	"acpcode/gateway/internal/server"
+	"acpcode/gateway/internal/setup"
 	"acpcode/gateway/internal/store"
 )
 
-const usage = "Usage: acpcode-gateway --config <file> [--dry-run]\n       acpcode-gateway new-token <device-id> <identity> [--scope full|intent|connector]\n       acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]\n       acpcode-gateway --config <file> revoke-token <device-id>\n       acpcode-gateway --config <file> mcp-server list|put|delete|sync [id]\n       acpcode-gateway --config <file> mcp-server mapping put <id> | mapping delete <id>\n       acpcode-gateway --config <file> routine put|list\n       acpcode-gateway --config <file> tool-rule list [id] | set <id> <tool> --rule runs|asks|off\n       acpcode-gateway --config <file> enrol-device <device-id> < public-key.pem\n       acpcode-gateway --config <file> device-key list | revoke <device-id>\n       acpcode-gateway --config <file> productivity setup|status [flags]\n"
+// usage is the help for the gateway's own run and for a bad argument.
+const usage = "Usage: acpcode-gateway [--config <file>] [--dry-run]     run the gateway\n" +
+	"       acpcode-gateway [--config <file>] setup | pair | doctor | devices | help\n"
 
 // pidFileName is the running gateway's process id, in the state directory. revoke-token signals it.
 const pidFileName = "gateway.pid"
 
-func main() {
-	if len(os.Args) > 1 && os.Args[1] == "pair" {
-		os.Exit(pairCommand(os.Args[2:], os.Stdout, os.Stderr, isTerminal(os.Stdout)))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "new-token" {
-		os.Exit(newToken(os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "revoke-token" {
-		os.Exit(revokeTokenCommand(os.Args[2], os.Args[4:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 4 && os.Args[1] == "--config" && os.Args[3] == "mcp-server" && os.Args[4] == "mapping" {
-		os.Exit(mappingCommand(append(os.Args[1:3:3], os.Args[5:]...), os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "mcp-server" {
-		os.Exit(mcpServerCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "enrol-device" {
-		os.Exit(enrolDeviceCommand(os.Args[2], os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "device-key" {
-		os.Exit(deviceKeyCommand(os.Args[2], os.Args[4:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "routine" {
-		os.Exit(routineCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "harness" {
-		os.Exit(harnessCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 3 && os.Args[1] == "--config" && os.Args[3] == "productivity" {
-		os.Exit(productivityCommand(os.Args[2], os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--config" && len(os.Args) > 3 && os.Args[3] == "tool-rule" {
-		os.Exit(toolRuleCommand(append(os.Args[1:3:3], os.Args[4:]...), os.Stdout, os.Stderr))
-	}
-	os.Exit(run(os.Args[1:]))
+// command is one word on the command line. run gets the config file ("" for the default) and the
+// words after the command. listed commands are shown by help.
+type command struct {
+	run    func(cfg string, args []string) int
+	listed bool
+	about  string
 }
 
-func run(args []string) int {
+// commands is the table of commands. The first four are the ones people use; the rest keep their
+// flags and are not listed.
+func commands() map[string]command {
+	return map[string]command{
+		"setup": {run: setupCommand, listed: true, about: "set up this Mac, or convert an old config file"},
+		"pair": {run: func(cfg string, args []string) int {
+			return pairCommand(cfg, args, os.Stdin, os.Stdout, os.Stderr, isTerminal(os.Stdout))
+		}, listed: true, about: "pair a phone so it can connect"},
+		"doctor":  {run: doctorCommand, listed: true, about: "check the setup and say what is wrong"},
+		"devices": {run: devicesCommand, listed: true, about: "list paired phones; devices remove <id> removes one"},
+		"new-token": {run: func(_ string, args []string) int {
+			return newToken(args, os.Stdout, os.Stderr)
+		}},
+		"revoke-token": {run: func(cfg string, args []string) int {
+			return revokeTokenCommand(orDefault(cfg), args, os.Stdout, os.Stderr)
+		}},
+		"mcp-server": {run: func(cfg string, args []string) int {
+			if len(args) > 0 && args[0] == "mapping" {
+				return mappingCommand(withConfig(cfg, args[1:]), os.Stdin, os.Stdout, os.Stderr)
+			}
+			return mcpServerCommand(withConfig(cfg, args), os.Stdin, os.Stdout, os.Stderr)
+		}},
+		"enrol-device": {run: func(cfg string, args []string) int {
+			return enrolDeviceCommand(orDefault(cfg), args, os.Stdin, os.Stdout, os.Stderr)
+		}},
+		"device-key": {run: func(cfg string, args []string) int {
+			return deviceKeyCommand(orDefault(cfg), args, os.Stdout, os.Stderr)
+		}},
+		"routine": {run: func(cfg string, args []string) int {
+			return routineCommand(withConfig(cfg, args), os.Stdin, os.Stdout, os.Stderr)
+		}},
+		"harness": {run: func(cfg string, args []string) int {
+			return harnessCommand(withConfig(cfg, args), os.Stdout, os.Stderr)
+		}},
+		"tool-rule": {run: func(cfg string, args []string) int {
+			return toolRuleCommand(withConfig(cfg, args), os.Stdout, os.Stderr)
+		}},
+	}
+}
+
+// orDefault is the config file given, else the default one.
+func orDefault(cfg string) string {
+	if cfg == "" {
+		return defaultConfigPath()
+	}
+	return cfg
+}
+
+// withConfig puts the config file in front of the words of a command that reads it as a flag.
+func withConfig(cfg string, args []string) []string {
+	return append([]string{"--config", orDefault(cfg)}, args...)
+}
+
+// defaultConfigPath is ~/.acpcode/config.json; a process with no home folder gets a name that fails
+// at load, which says what to do.
+func defaultConfigPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "config.json"
+	}
+	return filepath.Join(home, ".acpcode", "config.json")
+}
+
+// printHelp lists the commands people use, and says what a bare run does.
+func printHelp(w io.Writer) {
+	fmt.Fprint(w, "acpcode-gateway lets your phone use the coding agents on this Mac.\n\n")
+	fmt.Fprint(w, "Usage: acpcode-gateway [--config <file>] [command]\n")
+	fmt.Fprint(w, "With no command the gateway runs. The config file is ~/.acpcode/config.json unless --config names another.\n\n")
+	fmt.Fprint(w, "Commands:\n")
+	names := []string{}
+	for name, c := range commands() {
+		if c.listed {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(w, "  %-9s %s\n", name, commands()[name].about)
+	}
+	fmt.Fprintf(w, "  %-9s %s\n", "help", "show this list")
+	fmt.Fprint(w, "\nRun a command with -h to see its flags.\n")
+}
+
+func main() {
+	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// dispatch reads the optional --config first, then the command, and runs it.
+func dispatch(args []string, stdout, stderr io.Writer) int {
+	cfg := ""
+	if len(args) > 0 { // every way the flag package writes it, so that a command after it still runs
+		switch name, value, joined := strings.Cut(args[0], "="); {
+		case name != "--config" && name != "-config":
+		case joined:
+			cfg, args = value, args[1:]
+		case len(args) >= 2:
+			cfg, args = args[1], args[2:]
+		}
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+			printHelp(stdout)
+			return 0
+		}
+		return run(cfg, args)
+	}
+	if args[0] == "help" {
+		printHelp(stdout)
+		return 0
+	}
+	c, ok := commands()[args[0]]
+	if !ok {
+		fmt.Fprintf(stderr, "acpcode-gateway: %q is not a command.\n", args[0])
+		printHelp(stderr)
+		return 2
+	}
+	return c.run(cfg, args[1:])
+}
+
+func run(cfgArg string, args []string) int {
 	fs := flag.NewFlagSet("acpcode-gateway", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	configPath := fs.String("config", "", "config file")
+	configPath := fs.String("config", cfgArg, "config file")
 	dryRun := fs.Bool("dry-run", false, "validate the config, print a summary and exit")
-	if err := fs.Parse(args); err != nil || *configPath == "" || fs.NArg() > 0 {
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		} else {
+			fmt.Fprintln(os.Stderr, "There is a word too many: the command comes first, before its flags.")
+		}
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
+	*configPath = orDefault(*configPath)
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
@@ -114,6 +209,13 @@ func run(args []string) int {
 	defer db.Close()
 
 	logger := audit.New(os.Stderr)
+	// Keys of an old file that this build no longer uses are named once, so nothing is dropped in silence.
+	for _, key := range cfg.IgnoredKeys {
+		logger.Log("config_ignored", audit.Fields{Reason: key})
+	}
+	if cfg.ShellDefaultNote != "" {
+		logger.Log("config_ignored", audit.Fields{Reason: cfg.ShellDefaultNote})
+	}
 	// Multi-runner: the stored projects must name runners the config still has (PrepareRunners).
 	if err := server.PrepareRunners(context.Background(), cfg, db); err != nil {
 		fmt.Fprintf(os.Stderr, "cannot start: %v\n", err)
@@ -222,22 +324,23 @@ func printSummary(cfg *config.Config) int {
 		StateDir      string        `json:"stateDir"`
 		Limits        config.Limits `json:"limits"`
 		Push          any           `json:"push"`
-		Files         any           `json:"files"`
+		// Set only when the file's defaultRunner was replaced (D-179).
+		DefaultRunnerNote string `json:"defaultRunnerNote,omitempty"`
 		// Left out when the block is absent, so such a summary is unchanged.
 		Productivity *config.Productivity `json:"productivity,omitempty"`
 	}{
-		Files:         filesSummary(cfg.Files),
-		Listen:        fmt.Sprintf("%s:%d", cfg.ListenHost, cfg.ListenPort),
-		Runner:        cfg.Runner,
-		TrustProxy:    cfg.TrustProxy,
-		Tokens:        tokens,
-		DefaultRunner: cfg.DefaultRunner,
-		Runners:       runnerLines(cfg.Runners),
-		Roots:         roots,
-		StateDir:      cfg.StateDir,
-		Limits:        cfg.Limits,
-		Push:          pushSummary(cfg.Push),
-		Productivity:  cfg.Productivity,
+		Listen:            fmt.Sprintf("%s:%d", cfg.ListenHost, cfg.ListenPort),
+		Runner:            cfg.Runner,
+		TrustProxy:        cfg.TrustProxy,
+		Tokens:            tokens,
+		DefaultRunner:     cfg.DefaultRunner,
+		DefaultRunnerNote: cfg.ShellDefaultNote,
+		Runners:           runnerLines(cfg),
+		Roots:             roots,
+		StateDir:          cfg.StateDir,
+		Limits:            cfg.Limits,
+		Push:              pushSummary(cfg.Push),
+		Productivity:      cfg.Productivity,
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
@@ -247,20 +350,6 @@ func printSummary(cfg *config.Config) int {
 	}
 	fmt.Fprintln(os.Stdout, "Config OK (dry run).")
 	return 0
-}
-
-// filesSummary describes the files block without its key. Nil when the feature is off.
-func filesSummary(f *config.Files) any {
-	if f == nil {
-		return nil
-	}
-	out := map[string]any{"host": f.Host, "ttlSeconds": f.TTLSeconds, "maxBytes": f.MaxBytes}
-	if f.SecretFile != "" {
-		out["keyFile"] = f.SecretFile
-	} else {
-		out["key"] = "random per process"
-	}
-	return out
 }
 
 // newToken prints a new random token once, and the config entry that holds only its hash. The
@@ -356,7 +445,7 @@ func revokeTokenCommand(configPath string, args []string, stdout, stderr io.Writ
 		return 1
 	}
 	fmt.Fprintf(stdout, "Revoked token %q. Its open connections close and its next request is refused.\n", id)
-	if pid, ok := runningGateway(cfg.StateDir); ok {
+	if pid, ok := setup.RunningGateway(cfg.StateDir); ok {
 		if err := syscall.Kill(pid, syscall.SIGHUP); err == nil {
 			fmt.Fprintf(stdout, "Told the running gateway (pid %d) to reload the list.\n", pid)
 			return 0
@@ -366,33 +455,21 @@ func revokeTokenCommand(configPath string, args []string, stdout, stderr io.Writ
 	return 0
 }
 
-// runningGateway reads the pid file and reports the pid when that process is alive.
-func runningGateway(stateDir string) (int, bool) {
-	data, err := os.ReadFile(filepath.Join(stateDir, pidFileName))
-	if err != nil {
-		return 0, false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 1 {
-		return 0, false
-	}
-	return pid, syscall.Kill(pid, 0) == nil
-}
-
 // runnerLine is one runner in the --dry-run summary: its command and environment names, never values.
 type runnerLine struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
-	Kind           string   `json:"kind"` // the runner's own block kind (D-167)
+	ShellOf        string   `json:"shellOf,omitempty"` // the agent this runner is the shell variant of (simplify 5)
+	Kind           string   `json:"kind"`              // the runner's own block kind (D-167)
 	Command        string   `json:"command"`
 	EnvPassthrough []string `json:"envPassthrough"`
 	Image          string   `json:"image,omitempty"`
 }
 
-func runnerLines(rs []config.AgentRunner) []runnerLine {
+func runnerLines(cfg *config.Config) []runnerLine {
 	out := []runnerLine{}
-	for _, r := range rs {
-		out = append(out, runnerLine{ID: r.ID, Name: r.Name, Kind: r.Runner.Kind, Command: strings.Join(r.Command, " "), EnvPassthrough: append([]string{}, r.EnvPassthrough...), Image: r.Image})
+	for _, r := range cfg.Runners {
+		out = append(out, runnerLine{ID: r.ID, Name: r.Name, ShellOf: cfg.ShellOf(r.ID), Kind: r.Runner.Kind, Command: strings.Join(r.Command, " "), EnvPassthrough: append([]string{}, r.EnvPassthrough...), Image: r.Image})
 	}
 	return out
 }

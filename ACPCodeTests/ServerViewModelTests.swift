@@ -185,13 +185,20 @@ final class ServerViewModelTests: XCTestCase {
                           !answered.contains(method),
                           !silent.contains(method) else { continue }
                     if method == "session/new" {
-                        try? self.enqueueResponse(id: id, result: newResult, on: connection)
+                        if refuse.contains(method) {
+                            try? self.enqueueError(id: id, error: .serverError(code: -32603, message: "refused"), on: connection)
+                        } else {
+                            try? self.enqueueResponse(id: id, result: newResult, on: connection)
+                        }
                     } else if method.hasPrefix("session/set_") {
                         if refuse.contains(method) {
                             try? self.enqueueError(id: id, error: .serverError(code: -32602, message: "refused"), on: connection)
                         } else {
                             try? self.enqueueResponse(id: id, result: .object([:]), on: connection)
                         }
+                    } else if method == "_acpcode/projects/list" {
+                        // A gateway session asks for the project's default mode before session/new.
+                        try? self.enqueueResponse(id: id, result: .object(["projects": .array([])]), on: connection)
                     } else {
                         continue
                     }
@@ -214,7 +221,11 @@ final class ServerViewModelTests: XCTestCase {
         controls: RunnerControlChoice,
         connection: RecordingWebSocketConnection,
         controlDeadline: TimeInterval = 10,
-        firstDraft: String? = nil
+        firstDraft: String? = nil,
+        firstMessage: String? = nil,
+        initialize: Bool = true,
+        workingDirectory: String? = nil,
+        configure: (ServerViewModel) -> Void = { _ in }
     ) async throws -> ServerViewModel {
         let provider = RecordingWebSocketProvider(connection: connection)
         let client = ACPClient(
@@ -234,10 +245,12 @@ final class ServerViewModelTests: XCTestCase {
                   let initId = initRequest["id"] as? Int else { return }
             try? self.enqueueResponse(id: initId, result: .object(["status": .string("ok")]), on: connection)
         }
-        let initialized = await manager.initializeAndWait(
-            payload: ACPInitializationPayload(clientName: "ACP Code iOS", clientVersion: "0.1.0")
-        )
-        XCTAssertTrue(initialized)
+        if initialize {
+            let initialized = await manager.initializeAndWait(
+                payload: ACPInitializationPayload(clientName: "ACP Code iOS", clientVersion: "0.1.0")
+            )
+            XCTAssertTrue(initialized)
+        }
 
         let serverViewModel = ServerViewModel(
             id: UUID(),
@@ -255,8 +268,10 @@ final class ServerViewModelTests: XCTestCase {
         )
         serverViewModel.controlDeadlineSeconds = controlDeadline
         serverViewModel.pendingFirstDraft = firstDraft.map { PendingBuilderMessage(text: $0, slug: "mail", serverId: serverViewModel.id) }
-        serverViewModel.startNewSession(workingDirectory: nil, mcpEnabledIDs: nil, controls: controls)
-        serverViewModel.sendPrompt(promptText: "hello", images: [])
+        configure(serverViewModel)
+        // With a first message the new-session path sends it itself; else the test sends one like the composer does.
+        serverViewModel.startNewSession(workingDirectory: workingDirectory, mcpEnabledIDs: nil, controls: controls, firstMessage: firstMessage)
+        if firstMessage == nil { serverViewModel.sendPrompt(promptText: "hello", images: []) }
         return serverViewModel
     }
 
@@ -285,6 +300,74 @@ final class ServerViewModelTests: XCTestCase {
         _ = await waitForSentRequest(connection: connection, method: "session/prompt")
         XCTAssertEqual(viewModel.currentSessionViewModel?.draft.text, "Sort my mail")
         XCTAssertNil(viewModel.pendingFirstDraft)
+    }
+
+    // MARK: The first message typed in the new-session sheet (simplify 5)
+
+    private var noControls: RunnerControlChoice { RunnerControlChoice(model: nil, mode: nil, runnerId: "picked-runner") }
+
+    private func promptTexts(_ connection: RecordingWebSocketConnection) -> [String] {
+        sentRequests(connection: connection)
+            .filter { $0["method"] as? String == "session/prompt" }
+            .compactMap { ($0["params"] as? [String: Any])?["prompt"] as? [[String: Any]] }
+            .map { $0.compactMap { $0["text"] as? String }.joined() }
+    }
+
+    func testTheFirstMessageIsSentOnceInTheNewSession() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection)
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: noControls, connection: connection, firstMessage: "Plan the week"
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(promptTexts(connection), ["Plan the week"])
+        XCTAssertEqual(viewModel.sessionId, "picked-session")
+        XCTAssertEqual(viewModel.currentSessionViewModel?.chatMessages.first?.content, "Plan the week")
+        XCTAssertEqual(viewModel.currentSessionViewModel?.draft.text, "", "it was sent, so it is not left in the box too")
+        XCTAssertNil(viewModel.unsentFirstMessage)
+    }
+
+    func testAFirstMessageThatCannotBeSentYetWaitsInTheMessageBox() async throws {
+        let connection = RecordingWebSocketConnection()
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: noControls, connection: connection, firstMessage: "Plan the week", initialize: false
+        )
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(viewModel.currentSessionViewModel?.draft.text, "Plan the week")
+        XCTAssertFalse(hasSentRequest(connection: connection, method: "session/prompt"))
+    }
+
+    func testAFirstMessageIsKeptWhenTheSessionCannotBeCreated() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection, refuse: ["session/new"])
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: noControls, connection: connection, firstMessage: "Plan the week"
+        )
+        for _ in 0..<200 where viewModel.sessionCreateError == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(viewModel.unsentFirstMessage, "Plan the week")
+        XCTAssertFalse(hasSentRequest(connection: connection, method: "session/prompt"))
+        viewModel.dismissSessionCreateError()
+        XCTAssertNil(viewModel.unsentFirstMessage)
+    }
+
+    /// The header mark and the session menu read the gateway's list, so a new session must be in it at once.
+    func testANewGatewaySessionReloadsTheHomeList() async throws {
+        let connection = RecordingWebSocketConnection()
+        answerPickedSessionMethods(connection: connection)
+        var reloads = 0
+        let viewModel = try await startPickedSessionAndSendFirstPrompt(
+            controls: noControls, connection: connection, firstMessage: "hi",
+            // A gateway session is started in a project's folder, never without one.
+            workingDirectory: "/tmp",
+            configure: { server in
+                server.updateGatewayInfo(GatewayInfo(version: "0.3.0-dev", extensions: ["sessions"]))
+                server.onGatewayHomeRefresh = { reloads += 1 }
+            }
+        )
+        _ = await waitForSentRequest(connection: connection, method: "session/prompt")
+        XCTAssertEqual(reloads, 1)
+        withExtendedLifetime(viewModel) {}
     }
 
     /// The picks show in the session's own menus, or the person would see the default and think nothing was set.
@@ -732,7 +815,7 @@ final class ServerViewModelTests: XCTestCase {
 
         let serverId = UUID()
         let storage = SessionStorage.inMemory()
-        storage.saveServer(makeStoredServer(id: serverId))
+        try! storage.saveServer(makeStoredServer(id: serverId))
         let cacheDelegate = StorageBackedCacheDelegate(storage: storage)
         let serverViewModel = ServerViewModel(
             id: serverId,
@@ -792,7 +875,7 @@ final class ServerViewModelTests: XCTestCase {
     func testCachedSessionsReopenFromStorageForLoadCapableAgents() async throws {
         let serverId = UUID()
         let storage = SessionStorage.inMemory()
-        storage.saveServer(makeStoredServer(id: serverId))
+        try! storage.saveServer(makeStoredServer(id: serverId))
         storage.saveSession(
             StoredSessionInfo(
                 sessionId: "copilot-session-1",
@@ -880,7 +963,7 @@ final class ServerViewModelTests: XCTestCase {
 
         let serverId = UUID()
         let storage = SessionStorage.inMemory()
-        storage.saveServer(makeStoredServer(id: serverId))
+        try! storage.saveServer(makeStoredServer(id: serverId))
         storage.saveSession(
             StoredSessionInfo(sessionId: "stale-session-1", title: "old chat", cwd: "/tmp", updatedAt: Date()),
             forServerId: serverId
@@ -971,7 +1054,7 @@ final class ServerViewModelTests: XCTestCase {
 
         let serverId = UUID()
         let storage = SessionStorage.inMemory()
-        storage.saveServer(makeStoredServer(id: serverId))
+        try! storage.saveServer(makeStoredServer(id: serverId))
         storage.saveSession(
             StoredSessionInfo(sessionId: "stale-session-2", title: "old chat", cwd: "/tmp", updatedAt: Date()),
             forServerId: serverId
@@ -1054,7 +1137,7 @@ final class ServerViewModelTests: XCTestCase {
 
         let serverId = UUID()
         let storage = SessionStorage.inMemory()
-        storage.saveServer(makeStoredServer(id: serverId))
+        try! storage.saveServer(makeStoredServer(id: serverId))
 
         let serverViewModel = ServerViewModel(
             id: serverId,
@@ -1188,7 +1271,7 @@ final class ServerViewModelTests: XCTestCase {
 
         let serverId = UUID()
         let storage = SessionStorage.inMemory()
-        storage.saveServer(makeStoredServer(id: serverId))
+        try! storage.saveServer(makeStoredServer(id: serverId))
         let serverViewModel = ServerViewModel(
             id: serverId,
             name: "Local",
@@ -1230,6 +1313,30 @@ final class ServerViewModelTests: XCTestCase {
                        "a blank plain connection must not send session/new")
         XCTAssertTrue(log.lines.contains(plainACPBlankWorkingDirectoryMessage),
                       "the user is told to set a working directory; got \(log.lines)")
+    }
+
+    /// The old phone MCP list is kept only to move or delete its entries. Nothing in it goes to an agent (simplify 4.2).
+    func testSessionNewCarriesNothingFromTheOldPhoneList() async throws {
+        let (connection, serverViewModel, _) = try await makeInitializedServer(gateway: true, workingDirectory: "/w")
+        let url = LegacyPhoneMCPStore.fileURL(serverId: serverViewModel.id)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let entry: [String: Any] = ["id": UUID().uuidString, "name": "Docs", "transport": "http",
+                                    "url": "https://docs.example.com/mcp", "headerNames": [String](),
+                                    "envNames": [String](), "isEnabled": true]
+        try JSONSerialization.data(withJSONObject: ["servers": [entry]]).write(to: url)
+        defer { try? LegacyPhoneMCPStore.removeAll(serverId: serverViewModel.id) }
+        XCTAssertEqual(LegacyPhoneMCPStore.entries(serverId: serverViewModel.id).count, 1)
+
+        serverViewModel.sendNewSession(workingDirectory: "/w") // a gateway session names its project (FR-26)
+
+        // A gateway create asks for the projects first.
+        let asked = await waitForSentRequest(connection: connection, method: "_acpcode/projects/list")
+        let askedId = try XCTUnwrap(asked?["id"] as? Int)
+        try enqueueResponse(id: askedId, result: .object(["projects": .array([])]), on: connection)
+
+        let request = await waitForSentRequest(connection: connection, method: "session/new")
+        let params = try XCTUnwrap(request?["params"] as? [String: Any])
+        XCTAssertEqual((params["mcpServers"] as? [Any])?.count, 0)
     }
 
     /// A stored "/" connection still starts its session at "/" (no migration of existing connections).

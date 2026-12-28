@@ -34,13 +34,15 @@ const killGrace = 2 * time.Second
 const Version = "0.3.0-dev"
 
 // extensions lists the _acpcode/* method groups this gateway serves (D-026).
-var extensions = []string{"projects", "sessions", "approvals", "git", "push", "files", "files2", "mcpAdmin", "tail"}
+var extensions = []string{"projects", "sessions", "approvals", "git", "push", "files2", "mcpAdmin", "tail"}
 
 //go:embed default-initialize.json
 var defaultInitialize []byte // Bob 2.0.9's initialize result (F-11), until an agent has started
 
 // Server is one gateway.
 type Server struct {
+	proposing  sync.Mutex  // one source proposal at a time (sources.go)
+	mappingMu  sync.Mutex  // one change of the source mappings at a time (sources.go)
 	uploads    uploadLocks // one upload in flight per project (D-115)
 	cfg        *config.Config
 	audit      *audit.Logger
@@ -113,16 +115,26 @@ type Server struct {
 
 	draft draftMgr // the routine draft in progress and its maps (routine_draft.go)
 
+	// pair is the window a `pair` command opens and the /pair sockets it serves (pair.go, pair_control.go).
+	pair pairManager
+	// ctlLn is the control socket the `pair` command talks to (control.sock), and ctlStop removes it.
+	ctlLn   net.Listener
+	ctlStop func()
+
 	revokedMu sync.Mutex      // guards revoked
+	tokenMu   sync.RWMutex    // guards tokens
+	devicesMu sync.Mutex      // one change to the device list at a time (devices.go)
+	tokens    []config.Token  // the phones that may connect (devices.go)
 	revoked   map[string]bool // token ids refused at every upgrade and request (token_revoke.go)
 }
 
 func New(cfg *config.Config, logger *audit.Logger, db *store.Store) *Server {
 	s := &Server{
-		cfg:   cfg,
-		audit: logger,
-		store: db,
-		rand:  rand.Reader,
+		cfg:    cfg,
+		tokens: cfg.Tokens,
+		audit:  logger,
+		store:  db,
+		rand:   rand.Reader,
 		limiter: newFailureLimiter(int(cfg.Limits.AuthFailuresPerWindow),
 			time.Duration(cfg.Limits.AuthWindowSeconds)*time.Second,
 			time.Duration(cfg.Limits.LockoutSeconds)*time.Second),
@@ -182,18 +194,26 @@ func (s *Server) Listen() (net.Listener, error) {
 	if err := s.startWorkspaceMCP(); err != nil { // the workspace's MCP proxy, when the block is present (workspace_proxy.go)
 		return nil, err
 	}
+	if s.cfg.Productivity != nil { // the own task list's tools in the catalogue (own_tasks.go, D-180)
+		if err := s.ensureOwnTools(context.Background()); err != nil {
+			return nil, err
+		}
+	}
 	s.startAgenda()        // the productivity cache refresh timer (agenda_api.go)
 	s.startHealth()        // the MCP server health checks (source_health.go)
 	s.startProposalSweep() // stored proposals: recovery at start, then expiry (proposals.go, executor.go)
 	s.startRetention()     // run sessions and cached items of removed servers (retention.go)
+	s.openControl()        // the `pair` command's socket (pair_control.go)
 	ln, err := net.Listen("tcp", net.JoinHostPort(s.cfg.ListenHost, strconv.Itoa(s.cfg.ListenPort)))
 	if err != nil {
+		s.closeControl()
 		s.stopHealth()
 		s.closeWorkspaceMCP()
 		return nil, err
 	}
 	if err := s.connector.Listen(); err != nil { // the connector listener, when enabled (D-095)
 		_ = ln.Close()
+		s.closeControl()
 		s.stopHealth()
 		s.closeWorkspaceMCP()
 		return nil, err
@@ -204,6 +224,9 @@ func (s *Server) Listen() (net.Listener, error) {
 func (s *Server) Serve(ln net.Listener) error {
 	s.startScheduler()  // routine runs: recovery, then the 30 s poll (scheduler.go); no-op without the block
 	s.connector.Start() // no-op unless the connector is enabled
+	if s.ctlLn != nil {
+		go s.serveControl(s.ctlLn)
+	}
 	return s.http.Serve(ln)
 }
 
@@ -215,6 +238,8 @@ func (s *Server) Shutdown() {
 		s.stopCatalogueSync() // background catalogue listings stop with the gateway (D-168)
 	}
 	s.connector.Close()
+	s.endPairing()   // an open pairing window ends with the gateway (pair_control.go)
+	s.closeControl() // the socket goes, and the next gateway may make its own
 	s.stopHealth()
 	s.stopAgenda() // before the upstream clients close
 	s.closeWorkspaceMCP()
@@ -330,6 +355,9 @@ func (s *Server) initializeResult() *jsonv.Value {
 	for _, e := range extensions {
 		exts.Arr = append(exts.Arr, jsonv.Str(e))
 	}
+	if s.proxyConfigured() { // D-178: the one-choice tool rules work with or without the productivity block
+		exts.Arr = append(exts.Arr, jsonv.Str("toolChoice"))
+	}
 	if s.cfg.Productivity != nil { // plan 5.2: the productivity methods exist only with the block
 		exts.Arr = append(exts.Arr, jsonv.Str("productivity"), jsonv.Str("builder")) // builder: D-165
 	}
@@ -343,6 +371,9 @@ func (s *Server) initializeResult() *jsonv.Value {
 		r := jsonv.Obj()
 		r.Set("id", jsonv.Str(a.ID))
 		r.Set("name", jsonv.Str(a.Name))
+		if shell := s.cfg.ShellOf(a.ID); shell != "" {
+			r.Set("shellOf", jsonv.Str(shell)) // simplify 5: the shell variant of an agent, never listed as one of its own
+		}
 		// Isolation and workspace eligibility come from the runner's own block (D-167, FR-102).
 		rb := s.cfg.RunnerOf(a.ID)
 		r.Set("isolation", jsonv.Str(isolationOf(rb.Kind)))
@@ -431,16 +462,6 @@ func (s *Server) route(ctx context.Context, c *client, msg *jsonv.Value, method 
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// The files host serves signed files only, and never the ACP socket (D-061, ARCHITECTURE 2.5).
-	if s.isFilesHost(r) {
-		if isUpgrade(r) {
-			s.audit.Log("reject", audit.Fields{Client: clientKey(r, s.cfg.TrustProxy), Status: 403, Reason: "files_host"})
-			reject(w, http.StatusForbidden, nil)
-			return
-		}
-		s.serveFile(w, r)
-		return
-	}
 	if isUpgrade(r) {
 		s.handleUpgrade(w, r)
 		return
@@ -494,8 +515,14 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusTooManyRequests, map[string]string{"Retry-After": strconv.FormatInt(s.cfg.Limits.LockoutSeconds, 10)})
 		return
 	}
+	// /pair takes only the one-time secret of an open window (pair.go). The device token is never
+	// read on that path, and the secret is never read on the normal one.
+	if r.URL.Path == pairPath {
+		s.handlePairUpgrade(w, r, client)
+		return
+	}
 	// 3. Token (FR-1).
-	entry := findToken(s.cfg.Tokens, r.Header.Get("Authorization"))
+	entry := s.lookupToken(r.Header.Get("Authorization"))
 	if entry == nil {
 		s.limiter.recordFailure(client)
 		s.audit.Log("reject", audit.Fields{Client: client, Status: 401, Reason: "token"})
@@ -541,11 +568,16 @@ func (s *Server) handleConnection(ws clientConn, entry *config.Token, clientAddr
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := newClient(ctx, ws, who, s.cfg.Limits.MaxMessageBytes, func() { s.audit.Log("client_slow", with(who, audit.Fields{})) })
+	c.token = entry
 	s.audit.Log("connect", with(who, audit.Fields{}))
 
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
 	s.mu.Unlock()
+	// The list may have changed between the upgrade check and now (devices.go).
+	if !s.stillPaired(*entry) {
+		c.closeWith(deviceClosedCode, "device removed")
+	}
 	defer func() {
 		close(c.done)
 		left := s.unsubscribeAll(c)
@@ -616,6 +648,11 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 	}
 	method, hasMethod := msg.Get("method").StringValue()
 	id := msg.Get("id")
+	if c.token != nil && !s.stillPaired(*c.token) {
+		s.audit.Log("device_removed", with(who, audit.Fields{Method: method}))
+		c.closeWith(deviceClosedCode, "device removed")
+		return
+	}
 	if s.isRevoked(who.Device) {
 		// A token revoked since the socket opened: its next message closes the socket (token_revoke.go).
 		s.audit.Log("token_revoked", with(who, audit.Fields{Method: method}))
@@ -708,7 +745,7 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 			return
 		}
 		// These may wait for an MCP server, so they do not hold up the socket's other messages.
-		if isAgendaMethod(method) && !id.IsNull() {
+		if (isAgendaMethod(method) || isSourceMethod(method)) && !id.IsNull() {
 			go s.serveSlowExtension(ctx, who, method, id, msg.Get("params"), reply)
 			return
 		}
@@ -730,16 +767,14 @@ func (s *Server) handleMessage(ctx context.Context, c *client, typ websocket.Mes
 		return
 	}
 
-	if mcpMethods[method] {
-		// The phone's MCP list is checked before routing, so a refused list reaches no agent (D-084).
-		if rerr := s.checkMCPList(who, method, msg.Get("params")); rerr != nil {
-			reply(id, nil, rerr)
-			return
-		}
+	// The phone's MCP list and agent options are removed before routing, so no agent sees them (D-178).
+	if rerr := s.ignorePhoneMCP(who, method, msg.Get("params")); rerr != nil {
+		reply(id, nil, rerr)
+		return
 	}
-	var autoApprove *bool // session/new: the session's auto-approve, read before the key is removed
+	var autoApprove bool // session/new: the session's auto-approve, read before the key is removed
 	if method == "session/new" {
-		// The auto-approve key is checked before routing, so a bad value starts no agent (D-124 amended).
+		// The auto-approve key is checked before routing, so a bad value starts no agent (D-179).
 		v, rerr := requestAutoApprove(msg.Get("params"))
 		if rerr != nil {
 			reply(id, nil, rerr)

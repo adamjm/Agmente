@@ -20,12 +20,12 @@ public enum GatewayProductivityError: Error, Equatable, Sendable {
     case staleRevision(current: Int?)
     /// `send_cannot_run`: a send tool cannot be set to runs.
     case sendCannotRun
+    /// `needs_reason`: a tool was set to allow with no reason (it only reads, or it can be undone).
+    case needsReason
     /// `review_required`: a `runs` or `asks` rule was sent without the `reviewedHash` the owner was shown.
     case reviewRequired
     /// `changed`: the tool changed since the owner read it, or the reviewed hash is not the current one.
     case changed
-    /// `irreversible_runs`: a tool that cannot be undone was set to Runs. Only a reversible tool can run unattended.
-    case irreversibleRuns
     case unknownTool
     case unknownServer
     case unknownProposal
@@ -57,9 +57,9 @@ public enum GatewayProductivityError: Error, Equatable, Sendable {
         switch reason {
         case "stale_revision": return .staleRevision(current: data?["revision"]?.intValue)
         case "send_cannot_run": return .sendCannotRun
+        case "needs_reason": return .needsReason
         case "changed": return .changed
         case "review_required": return .reviewRequired
-        case "irreversible_runs": return .irreversibleRuns
         case "unknown_tool": return .unknownTool
         case "unknown_server": return .unknownServer
         case "unknown_proposal": return .unknownProposal
@@ -77,9 +77,9 @@ public enum GatewayProductivityError: Error, Equatable, Sendable {
         case .notFullScope: return "This connection may not change the workspace."
         case .staleRevision: return "The tool rules changed since they were read. Reload and try again."
         case .sendCannotRun: return "A tool that sends can only ask, never run."
+        case .needsReason: return "Say whether the tool only reads, or whether what it does can be undone."
         case .changed: return "The tool changed since it was read. Review it again."
         case .reviewRequired: return "Review the tool before it can run or ask."
-        case .irreversibleRuns: return "Only a tool that can be undone can run without asking. Mark it as reversible first."
         case .unknownTool: return "That tool is no longer on the server."
         case .unknownServer: return "That MCP server is no longer on the gateway."
         case .unknownProposal: return "That proposal no longer exists."
@@ -158,11 +158,14 @@ public struct GatewayProductivityInfo: Equatable, Sendable {
     public let openTasks: Int
     /// Routines whose latest run failed.
     public let failedRoutines: Int
+    /// Which server is used for tasks and for calendar. Nil on a gateway that predates `sources`.
+    public let sources: GatewayAgendaSources?
 
     public init(
         workspaceProjectId: String, workspacePath: String, runner: String, shellRunner: String, timezone: String,
-        workingHours: [String], approvals: Int, openTasks: Int, failedRoutines: Int
+        workingHours: [String], approvals: Int, openTasks: Int, failedRoutines: Int, sources: GatewayAgendaSources? = nil
     ) {
+        self.sources = sources
         self.workspaceProjectId = workspaceProjectId
         self.workspacePath = workspacePath
         self.runner = runner
@@ -190,7 +193,8 @@ extension GatewayWorkspace {
             workingHours: (result["workingHours"]?.arrayValue ?? []).compactMap(\.stringValue),
             approvals: counts["approvals"]?.intValue ?? 0,
             openTasks: counts["openTasks"]?.intValue ?? 0,
-            failedRoutines: counts["failedRoutines"]?.intValue ?? 0
+            failedRoutines: counts["failedRoutines"]?.intValue ?? 0,
+            sources: GatewayAgendaSources(gatewayValue: result["sources"])
         )
     }
 }

@@ -150,7 +150,8 @@ func (u recordingUpstream) Call(ctx context.Context, name string, args json.RawM
 // recordReads wraps the servers of a run that have a mapping, so reads is filled by the run's calls.
 func (s *Server) recordReads(servers []proxy.Server, reads *runReads) {
 	for i, srv := range servers {
-		if srv.Upstream == nil {
+		// The own list has no mapping: its tasks take no notes.
+		if srv.Upstream == nil || srv.ID == ownServerID {
 			continue
 		}
 		m, ok, err := mapping.Load(mapping.Dir(s.cfg.StateDir), srv.ID)

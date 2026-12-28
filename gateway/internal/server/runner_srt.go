@@ -15,6 +15,9 @@ package server
 //   - Writes: this project's folder and its home. TMPDIR is <home>/tmp: srt would otherwise point
 //     it at /tmp/claude, which every sandbox shares.
 //   - Network: runner.allowedDomains for the agent; none for git; the git hosts for a push.
+//   - Localhost: an agent gets every loopback port with runner.allowLocalBinding. A PortsOnly agent
+//     gets the gateway proxy's port and the `localhost:PORT` hosts of its list, with no local binding
+//     and NO_PROXY emptied (D-175). Git and push get none.
 //   - .git/hooks is never writable. .git/config is writable only for the commands the gateway builds
 //     (git init, remote add, the push neutralizer), never for the agent. srt's own rules are globs,
 //     which do not stop a rename of the whole .git folder, so gitDenies names the paths (D-171).
@@ -30,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,7 +77,7 @@ type srtSpec struct {
 	agent     bool     // the agent process: it may reach its runner's allowedDomains (D-126)
 	domains   []string // hosts the process may reach (git push: the git hosts)
 	gitConfig bool     // may write .git/config (never .git/hooks)
-	localhost bool     // may use localhost ports (the agent only, when configured)
+	localhost bool     // may use localhost: the agent only, and only as far as its runner says (D-175)
 	readOnly  []string // extra paths it may read (the push scratch folder)
 }
 
@@ -129,19 +133,30 @@ func (r *srtRunner) denyRegions() []string {
 // paths come from the project's runner (agentFor), not from the shared runner block (D-126).
 func (r *srtRunner) settings(p store.Project, home string, spec srtSpec) srtSettings {
 	var s srtSettings
-	a, _ := agentFor(r.cfg, p) // start checks the runner first; an unknown one gets no extra hosts or paths
+	a, err := agentFor(r.cfg, p) // start checks the runner first; an unknown one gets nothing extra
 	domains := spec.domains
 	if spec.agent {
 		domains = append(append([]string{}, domains...), a.AllowedDomains...)
 	}
-	if spec.localhost && r.cfg.Runner.AllowLocalBinding {
+	switch {
+	case !spec.localhost || err != nil:
+	case a.PortsOnly:
+		// srt matches `localhost:PORT` exactly (D-175). A loopback name with no port in the agent's
+		// hosts would open every port, so it is dropped.
+		domains = slices.DeleteFunc(slices.Clone(domains), func(d string) bool {
+			return d == "localhost" || strings.HasSuffix(d, ".localhost")
+		})
+		if port := r.cfg.ProxyPort(); port > 0 {
+			domains = append(domains, "localhost:"+strconv.Itoa(port))
+		}
+	case r.cfg.RunnerOf(a.ID).AllowLocalBinding: // the agent's own block, else the shared one
 		// Bob's HTTP client sends even a loopback request through srt's proxy, which refuses a
 		// host that is not listed. An MCP URL must use the name localhost (config refuses IP literals).
 		domains = append(append([]string{}, domains...), "localhost")
+		s.Network.AllowLocalBinding = true
 	}
 	s.Network.AllowedDomains = uniq(domains)
 	s.Network.DeniedDomains = []string{}
-	s.Network.AllowLocalBinding = spec.localhost && r.cfg.Runner.AllowLocalBinding
 	s.Filesystem.DenyRead = r.denyRegions()
 	var allow []string
 	for _, path := range append([]string{p.Path, home}, append(spec.readOnly, a.AllowRead...)...) {
@@ -218,6 +233,12 @@ func (r *srtRunner) command(p store.Project, home, settingsName string, spec srt
 	}
 	tmpDir := filepath.Join(home, "tmp")
 	wrapper := []string{"/usr/bin/env", "TMPDIR=" + tmpDir, "CLAUDE_CODE_TMPDIR=" + tmpDir, "NODE_USE_ENV_PROXY=1"}
+	if a, err := agentFor(r.cfg, p); err == nil && spec.localhost && a.PortsOnly {
+		// srt sets NO_PROXY to localhost and the loopback addresses, which sends a loopback request
+		// direct and past the allowed-ports rule. Empty, the request goes through srt's proxy, which
+		// checks the port (RESULTS 2026-12-24).
+		wrapper = append(wrapper, "NO_PROXY=", "no_proxy=")
+	}
 	srtEnv := []string{"PATH=" + os.Getenv("PATH")}
 	for _, kv := range env {
 		if len(kv) >= 5 && kv[:5] == "PATH=" {

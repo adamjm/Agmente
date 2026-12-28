@@ -72,7 +72,7 @@ enum GatewayRoutineMapping {
         switch reason {
         case "owner": return "Off. You turned it off."
         case "edited": return "Paused after an edit. Rehearse it again to turn it on."
-        case "rules_changed": return "Paused because a tool rule changed. Rehearse it again to turn it on."
+        case "rules_changed": return "Paused because a tool choice changed. Rehearse it again to turn it on."
         default: return "Off."
         }
     }

@@ -126,9 +126,22 @@ test('unreadable and non-JSON config files are refused', async () => {
   const missing = spawnSync(cmd, [...args, '--config', '/nonexistent/acpcode.json', '--dry-run'], { encoding: 'utf8' });
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /cannot read \/nonexistent\/acpcode\.json/);
-  const noArg = spawnSync(cmd, args, { encoding: 'utf8' });
-  assert.equal(noArg.status, 2);
-  assert.match(noArg.stderr, /Usage: .*--config <file> \[--dry-run\]/);
+  // With no --config the gateway reads ~/.acpcode/config.json. A home with no such file says so,
+  // and names the file, instead of printing usage.
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'acpcode-home-'));
+  try {
+    const noArg = spawnSync(cmd, args, { encoding: 'utf8', env: { ...process.env, HOME: home } });
+    assert.equal(noArg.status, 1);
+    assert.match(noArg.stderr, /cannot read .*\.acpcode\/config\.json/);
+    const badFlag = spawnSync(cmd, [...args, '--no-such-flag'], { encoding: 'utf8' });
+    assert.equal(badFlag.status, 2);
+    assert.match(badFlag.stderr, /Usage: acpcode-gateway \[--config <file>\] \[--dry-run\]/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('the dry run applies defaults and prints no token hashes', async () => {
@@ -161,8 +174,35 @@ test('the dry run applies defaults and prints no token hashes', async () => {
   assert.equal(run.stdout.includes(hashToken(TOKEN)), false, 'no hash in the summary');
 });
 
-test('the example config passes the dry run', async () => {
-  const { readFileSync } = await import('node:fs');
-  const run = await dryRun(readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
-  assert.equal(run.status, 0, run.stderr);
+test('the example config passes the dry run, with its folders and programs file made', async () => {
+  // The example names /Users/you paths and needs a programs file from setup (version 2). The test
+  // puts both in a temp folder, as check.sh does, and leaves the example text otherwise as written.
+  const { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'acpcode-example-'));
+  try {
+    mkdirSync(join(root, 'projects', 'workspace'), { recursive: true });
+    mkdirSync(join(root, 'state'), { recursive: true });
+    writeFileSync(join(root, 'claude.env'), 'ANTHROPIC_AUTH_TOKEN=unused\n', { mode: 0o600 });
+    const text = readFileSync(new URL('../config.example.json', import.meta.url), 'utf8')
+      .replaceAll('/Users/you/acpcode/projects', join(root, 'projects'))
+      .replaceAll('/Users/you/acpcode/claude.env', join(root, 'claude.env'));
+    writeFileSync(join(root, 'config.json'), text, { mode: 0o600 });
+    const programs = {
+      version: 1,
+      programs: {
+        bob: { path: '/opt/homebrew/bin/bob' },
+        'claude-agent-acp': { path: '/opt/homebrew/bin/claude-agent-acp' },
+        omp: { path: '/opt/homebrew/bin/omp' },
+        srt: { path: '/opt/homebrew/bin/srt' },
+      },
+    };
+    writeFileSync(join(root, 'state', 'programs.json'), JSON.stringify(programs), { mode: 0o600 });
+    const [cmd, ...args] = gatewayCommand();
+    const run = spawnSync(cmd, [...args, '--config', join(root, 'config.json'), '--dry-run'], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(run.status, 0, run.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

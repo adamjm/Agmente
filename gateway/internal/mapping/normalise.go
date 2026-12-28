@@ -306,6 +306,9 @@ func Midnight(y int, m time.Month, d int, loc *time.Location) time.Time {
 	return t
 }
 
+// PlainTitle is a title as the agenda shows one, for a task that no server sent.
+func PlainTitle(s string) string { return clean(s, maxTitle) }
+
 // cleanID returns an id exactly as the server gave it, because a write sends it back. A blank id,
 // one over maxID bytes or one with an unsafe character gives "" and the record is skipped.
 func cleanID(s string) string {

@@ -2,53 +2,11 @@ import XCTest
 @testable import ACPCode
 import ACPClient
 
-/// The pairing flow outside the scanner: the form plan, the link refusal and the app's own URL settings
-/// (PLAN 27.1, FR-104, T-132).
+/// The pairing flow outside the scanner and its sheets: the advanced group, the link refusal and the app's own URL
+/// settings (stage 3 of the simplification plan, FR-104, T-132). Matching an address and saving are in
+/// PairingSaveTests; the sheet's phases are in PairingFlowModelTests.
 final class PairingFlowTests: XCTestCase {
-    private let token = "Ab3_-" + String(repeating: "x", count: 38)
-
-    private func code(host: String = "gateway.example.net:8443", name: String? = "Work Mac") throws -> PairingCode {
-        var text = "acpcode-pair:1?u=wss://\(host)&t=\(token)"
-        if let name { text += "&n=\(name.replacingOccurrences(of: " ", with: "%20"))" }
-        guard case .success(let code) = PairingCode.parse(text) else { throw XCTSkip("fixture did not parse") }
-        return code
-    }
-
-    private func server(id: UUID = UUID(), name: String, host: String, scheme: String = "wss") -> ACPServerConfiguration {
-        ACPServerConfiguration(id: id, name: name, scheme: scheme, host: host, token: "old", cfAccessClientId: "", cfAccessClientSecret: "", workingDirectory: "", serverType: .acp, localOnly: false)
-    }
-
-    func testANewAddressFillsTheFormFromTheCode() throws {
-        let plan = PairingFormPlan.make(try code(), existing: [])
-        XCTAssertEqual(plan.name, "Work Mac")
-        XCTAssertEqual(plan.host, "gateway.example.net:8443")
-        XCTAssertEqual(plan.token, token)
-        XCTAssertEqual(plan.scheme, "wss")
-        XCTAssertFalse(plan.localOnly)
-        XCTAssertNil(plan.existingServerId)
-    }
-
-    func testTheNameFallsBackToTheAddressWhenTheCodeHasNone() throws {
-        XCTAssertEqual(PairingFormPlan.make(try code(name: nil), existing: []).name, "gateway.example.net:8443")
-    }
-
-    func testASameAddressServerIsFoundIgnoringCaseAndATrailingSlash() throws {
-        let id = UUID()
-        let existing = [server(id: id, name: "Home", host: "Gateway.Example.net:8443/")]
-        let plan = PairingFormPlan.make(try code(), existing: existing)
-        XCTAssertEqual(plan.existingServerId, id)
-    }
-
-    func testADifferentPortIsADifferentServer() throws {
-        let existing = [server(name: "Home", host: "gateway.example.net")]
-        XCTAssertNil(PairingFormPlan.make(try code(), existing: existing).existingServerId)
-    }
-
-    func testAPlainWsServerAtTheSameAddressIsStillTheSameServer() throws {
-        let id = UUID()
-        let existing = [server(id: id, name: "LAN", host: "gateway.example.net:8443", scheme: "ws")]
-        XCTAssertEqual(PairingFormPlan.make(try code(), existing: existing).existingServerId, id)
-    }
+    private let secret = "Ab3_-" + String(repeating: "x", count: 38)
 
     func testTheAdvancedGroupOpensOnlyForAValueInIt() {
         func has(scheme: String = "wss", localOnly: Bool = false, pins: String = "", identity: Bool = false,
@@ -70,9 +28,12 @@ final class PairingFlowTests: XCTestCase {
     }
 
     func testAPairingLinkIsNeverAServerOrASession() throws {
-        let link = URL(string: "acpcode-pair:1?u=wss://gateway.example.net:8443&t=\(token)&n=Work")!
+        let link = URL(string: "acpcode-pair:2?u=wss://gateway.example.net:8443&s=\(secret)&n=Work")!
         XCTAssertTrue(DeepLink.isPairingCodeLink(link))
         XCTAssertNil(DeepLink.parse(link))
+        let old = URL(string: "acpcode-pair:1?u=wss://gateway.example.net:8443&t=\(secret)&n=Work")!
+        XCTAssertTrue(DeepLink.isPairingCodeLink(old), "a version 1 link is refused the same way")
+        XCTAssertNil(DeepLink.parse(old))
         XCTAssertFalse(DeepLink.isPairingCodeLink(URL(string: "acpcode://session/2F0C6E4A-1B7D-4C8E-9A55-0123456789AB/abc")!))
     }
 

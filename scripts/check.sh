@@ -54,7 +54,22 @@ step "App release script tests"
 node --test scripts/test/testflight.test.mjs
 
 step "Gateway dry run with the example config"
-gateway/bin/acpcode-gateway --config gateway/config.example.json --dry-run > /dev/null
+# The example names /Users/you paths and needs the programs file that setup writes. The check gives
+# it throwaway folders, a placeholder secrets file and a programs file in a temp folder, and leaves
+# the example text otherwise as written.
+example_dir="$(mktemp -d "${TMPDIR:-/tmp}/acpcode-check-XXXXXX")"
+trap 'rm -rf "$example_dir"' EXIT
+mkdir -p "$example_dir/projects/workspace" "$example_dir/state"
+printf 'ANTHROPIC_AUTH_TOKEN=check-only\nANTHROPIC_MODEL=check\n' > "$example_dir/claude.env"
+chmod 600 "$example_dir/claude.env"
+sed -e "s#/Users/you/acpcode/projects#$example_dir/projects#" \
+    -e "s#/Users/you/acpcode/claude.env#$example_dir/claude.env#" \
+    gateway/config.example.json > "$example_dir/config.json"
+cat > "$example_dir/state/programs.json" <<'JSON'
+{"version":1,"programs":{"bob":{"path":"/opt/homebrew/bin/bob"},"claude-agent-acp":{"path":"/opt/homebrew/bin/claude-agent-acp"},"omp":{"path":"/opt/homebrew/bin/omp"},"srt":{"path":"/opt/homebrew/bin/srt"}}}
+JSON
+chmod 600 "$example_dir/state/programs.json"
+gateway/bin/acpcode-gateway --config "$example_dir/config.json" --dry-run > /dev/null
 echo "ok"
 
 step "No secrets in the overlay"

@@ -8,46 +8,56 @@ struct GatewayNewSessionChoice: Equatable {
     var runner: String?
     /// True when the session starts in a new git worktree of the project.
     var worktree: Bool
-    /// The session's auto-approve (D-128): nil is "Use project setting" (inherit), true is On, false is Off.
-    var autoApprove: Bool? = nil
+    /// True when the session acts without asking (simplify 5). False is "Ask me", which is what a new session starts at.
+    var autoApprove: Bool = false
     /// The model and mode picked in the sheet (goals plan 23.3). Sent after `session/new`, never in the request.
     var controls: RunnerControlChoice? = nil
+    /// The first message typed in the sheet. It is placed in the new session's message box, never sent (simplify 5).
+    /// Not sent to the gateway.
+    var firstMessage: String = ""
 
-    /// What a session without a runner choice sends: the project's runner, no worktree, the project's setting.
-    static let projectDefault = GatewayNewSessionChoice(runner: nil, worktree: false, autoApprove: nil)
+    /// What a session without a runner choice sends: the project's runner, no worktree, "Ask me".
+    static let projectDefault = GatewayNewSessionChoice(runner: nil, worktree: false, autoApprove: false)
 }
 
-/// The auto-approve choice of the new-session sheet (D-128). Pure, so the rules are tested without a view.
-enum GatewayAutoApproveChoice: CaseIterable, Hashable {
-    case useProject
-    case on
-    case off
+/// The approval choice of one session (simplify 5): "Ask me" or "Act without asking". It is for that session only.
+/// It is never stored on the device and never carried over from the last session: a new session starts at "Ask me".
+enum GatewayApprovalChoice: CaseIterable, Hashable {
+    case askMe
+    case actWithoutAsking
 
     var title: String {
         switch self {
-        case .useProject: "Use project setting"
-        case .on: "On"
-        case .off: "Off"
+        case .askMe: "Ask me"
+        case .actWithoutAsking: "Act without asking"
         }
     }
 
-    /// The value sent on the wire: nil is inherit.
-    var value: Bool? {
-        switch self {
-        case .useProject: nil
-        case .on: true
-        case .off: false
-        }
+    /// The value the gateway stores for the session.
+    var isOn: Bool { self == .actWithoutAsking }
+
+    /// Turning acting on asks first; turning it off applies at once.
+    var needsConfirmation: Bool { self == .actWithoutAsking }
+
+    static func of(_ on: Bool) -> GatewayApprovalChoice { on ? .actWithoutAsking : .askMe }
+
+    /// The setting a session shows and lets the person change, or nil when it has none. "Act without asking" never
+    /// applies in the Productivity workspace (D-179), and a session or project the app does not know yet may be in
+    /// it, so both show nothing.
+    static func offered(sessionId: String, sessions: [GatewaySession], projects: [GatewayProject]) -> GatewayApprovalChoice? {
+        guard let session = sessions.first(where: { $0.sessionId == sessionId }),
+              let project = projects.first(where: { $0.id == session.projectId }),
+              !project.isProductivityWorkspace else { return nil }
+        return of(session.autoApprove)
     }
 
-    /// Choosing On asks first, with the same kind of wording as the project toggle (the owner accepts the risk).
-    var needsConfirmation: Bool { self == .on }
+    /// The confirmation shown before a session starts acting without asking. One plain sentence says what it means.
+    static let confirmationTitle = "Act without asking in this session?"
+    static let confirmationText = "Tools in this session will run without asking you first, until you turn this off. Other sessions still ask."
+    static let confirmationButton = "Act without asking"
 
-    /// The label of a session's effective value in the header: On when the session's own setting or, with
-    /// inherit, its project's switch is on.
-    static func effectiveLabel(sessionSetting: Bool?, projectOn: Bool) -> String {
-        (sessionSetting ?? projectOn) ? "Auto-approve on" : "Auto-approve off"
-    }
+    /// The word a session shows in its header while it acts without asking.
+    static let headerWord = "Acts without asking"
 }
 
 /// The rules of the runner picker and the "Separate worktree" toggle on the new-session sheet.
@@ -90,9 +100,10 @@ enum GatewaySessionRunnerRules {
     /// The label under a session row and in its header: the runner's name and, for a worktree project, its
     /// branch. Nil unless the gateway lists two or more runners, and nil when there is nothing to say.
     static func sessionLabel(_ session: GatewaySession, project: GatewayProject?, runners: [GatewayRunner]) -> String? {
-        guard !choices(runners).isEmpty else { return nil }
+        let isShell = session.runner.flatMap { id in runners.first { $0.id == id } }?.shellOf != nil
+        guard isShell || !choices(runners).isEmpty else { return nil }
         var parts: [String] = []
-        if let id = session.runner, let name = runners.first(where: { $0.id == id })?.name { parts.append(name) }
+        if let id = session.runner, let name = GatewayRunnerRules.displayName(id, runners: runners) { parts.append(name) }
         if let branch = project?.branch { parts.append(branch) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -119,6 +130,15 @@ struct GatewayNewSessionRunnerState: Equatable {
         GatewaySessionRunnerRules.offersWorktree(project: project, runners: runners, selected: selectedRunner, defaultRunner: defaultRunner)
     }
 
+    /// Why the separate copy cannot be chosen now. Nil when it can, and when this gateway has one agent, so there
+    /// was never a choice.
+    var worktreeExplanation: String? {
+        guard offersRunner, let project, !offersWorktree else { return nil }
+        return project.parentId == nil
+            ? "A separate copy is offered when you pick an agent other than this project's own."
+            : "This project is already a separate copy."
+    }
+
     /// A new project resets the picker to its default and the toggle to off.
     mutating func select(project: GatewayProject?) {
         guard project?.id != self.project?.id else { return }
@@ -137,13 +157,13 @@ struct GatewayNewSessionRunnerState: Equatable {
         worktree = on && offersWorktree
     }
 
-    /// What the sheet sends. A runner is named only when it differs from the project's own. The auto-approve
-    /// choice is independent of the runner (D-128).
-    func choice(autoApprove: GatewayAutoApproveChoice = .useProject) -> GatewayNewSessionChoice {
+    /// What the sheet sends. A runner is named only when it differs from the project's own. The approval choice is
+    /// independent of the runner (D-128).
+    func choice(autoApprove: Bool = false) -> GatewayNewSessionChoice {
         guard offersRunner,
               GatewaySessionRunnerRules.differsFromProject(selected: selectedRunner, project: project, defaultRunner: defaultRunner)
-        else { return GatewayNewSessionChoice(runner: nil, worktree: false, autoApprove: autoApprove.value) }
-        return GatewayNewSessionChoice(runner: selectedRunner, worktree: worktree && offersWorktree, autoApprove: autoApprove.value)
+        else { return GatewayNewSessionChoice(runner: nil, worktree: false, autoApprove: autoApprove) }
+        return GatewayNewSessionChoice(runner: selectedRunner, worktree: worktree && offersWorktree, autoApprove: autoApprove)
     }
 }
 

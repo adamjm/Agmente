@@ -80,6 +80,10 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     @Published private(set) var initializationSummary: String = "Not initialized"
     /// Why the last session create failed. The placeholder is gone by then, so the home shows this as an alert.
     @Published private(set) var sessionCreateError: String?
+    /// The typed first message of a session that could not be created, so the person can copy it (simplify 5).
+    @Published private(set) var unsentFirstMessage: String?
+    /// The typed first message of each session still being created.
+    private var pendingFirstMessages: [String: String] = [:]
 
     /// The default mode ID from the initialize response, applied to new sessions.
     private(set) var defaultModeId: String?
@@ -394,7 +398,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     private var pendingLocalSessionMCPIDs: [String: [String]] = [:]
     /// The runner a new gateway session was started with, by placeholder id. Absent: the project's own runner.
     private var pendingLocalSessionRunners: [String: String] = [:]
-    /// The auto-approve a new gateway session was given on the new-session sheet (D-128). Absent means inherit.
+    /// The approval a new gateway session was given on the new-session sheet (simplify 5). Absent means "Ask me".
     private var pendingLocalSessionAutoApprove: [String: Bool] = [:]
     /// The runner a new session asked for, and the model and mode picked for it (goals plan 23.3). Kept until
     /// `session/new` answers: the answer's models and modes are remembered, and the picks are sent after it.
@@ -884,6 +888,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         let newCwdAdded = pendingLocalSessionNewCwds[placeholderId] ?? false
 
         pendingLocalSessions.remove(placeholderId)
+        pendingFirstMessages.removeValue(forKey: placeholderId)
         pendingNewSessionCwd = nil
         pendingNewSessionPlaceholderId = nil
 
@@ -916,6 +921,9 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if resolvedId != placeholderId {
             removePlaceholderSession(placeholderId, replacedBy: resolvedId)
         }
+
+        // The gateway's list gives the new session its header mark and its approval menu.
+        if isGatewayServer { onGatewayHomeRefresh?() }
 
         // Trigger session refetch if a new working directory was added during creation
         refetchSessionsIfNeeded(newCwdAdded: newCwdAdded)
@@ -1010,8 +1018,8 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if sessionViewModels[sessionId] == nil {
             sessionViewModels[sessionId] = createSessionViewModel(for: sessionId)
         }
-        guard let viewModel = sessionViewModels[sessionId],
-              let message = BuilderDraftPrefill.place(&pendingFirstDraft, serverId: id, into: viewModel.draft) else { return }
+        guard let viewModel = sessionViewModels[sessionId] else { return }
+        guard let message = BuilderDraftPrefill.place(&pendingFirstDraft, serverId: id, into: viewModel.draft) else { return }
         BuilderHandoff.bind(serverId: id, sessionId: sessionId, slug: message.slug)
     }
 
@@ -1236,13 +1244,15 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
 
     /// Create a new session. `mcpEnabledIDs` is the gateway MCP set the new-session sheet chose (D-107).
     /// Nil sends no MCP key, so the gateway uses its defaults. `runner` is a runner id other than the
-    /// project's own; nil (or empty) sends no runner key, so the project's runner is used.
+    /// project's own; nil (or empty) sends no runner key, so the project's runner is used. `firstMessage` is sent
+    /// once when the session can take it now; else it waits in the new session's message box.
     func startNewSession(
         workingDirectory: String?,
         mcpEnabledIDs: [String]?,
         runner: String? = nil,
-        autoApprove: Bool? = nil,
-        controls: RunnerControlChoice? = nil
+        autoApprove: Bool = false,
+        controls: RunnerControlChoice? = nil,
+        firstMessage: String? = nil
     ) {
         // FR-26: a gateway session starts in a registered project. A blank path is never sent as "/".
         if gatewayNewSessionBlocked(isGateway: isGatewayServer, selectedProjectPath: workingDirectory) {
@@ -1280,9 +1290,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         if let runner, !runner.isEmpty {
             pendingLocalSessionRunners[pendingId] = runner
         }
-        if let autoApprove {
-            pendingLocalSessionAutoApprove[pendingId] = autoApprove
-        }
+        pendingLocalSessionAutoApprove[pendingId] = autoApprove
         pendingLocalSessionControlState[pendingId] = PendingSessionControls(
             runnerKey: controls?.runnerId ?? (runner ?? ""),
             choice: controls
@@ -1307,10 +1315,10 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                 self.pendingLocalSessionNewCwds[pendingId] = (self.pendingLocalSessionNewCwds[pendingId] == true) || newCwdAdded
                 let mcpIDs = self.pendingLocalSessionMCPIDs.removeValue(forKey: pendingId)
                 let runner = self.pendingLocalSessionRunners.removeValue(forKey: pendingId)
-                let autoApprove = self.pendingLocalSessionAutoApprove.removeValue(forKey: pendingId)
+                let autoApprove = self.pendingLocalSessionAutoApprove.removeValue(forKey: pendingId) ?? false
                 let payload = ACPSessionCreatePayload(
                     workingDirectory: creationCwd,
-                    mcpServers: self.mcpServersForSession(),
+                    mcpServers: [],
                     meta: await self.gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner, autoApprove: autoApprove)
                 )
 
@@ -1333,8 +1341,14 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
             }
             creatingSessionTasks[pendingId] = task
             appendClosure("Creating new session...")
+            if let firstMessage {
+                // The composer's own path: it shows the message and sends it once the session exists.
+                pendingFirstMessages[pendingId] = firstMessage
+                sendPrompt(promptText: firstMessage, images: [])
+            }
         } else {
             appendClosure("Prepared new session (will be created on first send)")
+            if let firstMessage { currentSessionViewModel?.draft.text = firstMessage }
         }
     }
 
@@ -1422,6 +1436,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
     /// The person has read the session-create failure.
     func dismissSessionCreateError() {
         sessionCreateError = nil
+        unsentFirstMessage = nil
     }
 
     /// Abort a pending session creation and clean up placeholder UI state.
@@ -1436,6 +1451,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
         appendClosure("Failed to create session: \(errorMessage)")
         // The placeholder is removed below, so its transcript cannot show this. The home shows it instead.
         sessionCreateError = errorMessage
+        unsentFirstMessage = pendingFirstMessages.removeValue(forKey: placeholderId)
 
         // Reset in-flight creation bookkeeping so retries start clean.
         creatingSessionTasks[placeholderId]?.cancel()
@@ -1713,10 +1729,10 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
 
                     let mcpIDs = pendingLocalSessionMCPIDs.removeValue(forKey: placeholderId)
                     let runner = pendingLocalSessionRunners.removeValue(forKey: placeholderId)
-                    let autoApprove = pendingLocalSessionAutoApprove.removeValue(forKey: placeholderId)
+                    let autoApprove = pendingLocalSessionAutoApprove.removeValue(forKey: placeholderId) ?? false
                     let payload = ACPSessionCreatePayload(
                         workingDirectory: creationCwd,
-                        mcpServers: self.mcpServersForSession(),
+                        mcpServers: [],
                         meta: await gatewayCreateMeta(forCwd: creationCwd, mcpIDs: mcpIDs, runner: runner, autoApprove: autoApprove)
                     )
 
@@ -1820,7 +1836,7 @@ final class ServerViewModel: ObservableObject, Identifiable, ServerViewModelProt
                     let payload = ACPSessionResumePayload(
                         sessionId: sessionToResume,
                         workingDirectory: resumeCwd,
-                        mcpServers: self.mcpServersForSession()
+                        mcpServers: []
                     )
                     _ = try await service.resumeSession(payload)
                     connectionManager.markSessionMaterialized(sessionToResume)

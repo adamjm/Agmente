@@ -59,16 +59,17 @@ type projectJSON struct {
 	WatchSkip []string `json:"watchSkip,omitempty"`
 	// Runner is the id of the agent this project runs (multi-runner). Fixed at creation.
 	Runner string `json:"runner"`
-	// AutoApprove is true when the gateway answers this project's permission requests itself (D-124).
-	AutoApprove bool `json:"autoApprove"`
 	// ParentID and Branch are set for a worktree project (D-125): the project it was made from and its
 	// git branch. Left out for an ordinary project.
 	ParentID string `json:"parentId,omitempty"`
 	Branch   string `json:"branch,omitempty"`
+	// OwnMCP is true when the project's own .bob/mcp.json lists servers (D-178). Only the list shows it;
+	// left out otherwise.
+	OwnMCP bool `json:"ownMcp,omitempty"`
 }
 
 func toProjectJSON(p store.Project) projectJSON {
-	out := projectJSON{ID: p.ID, Name: p.Name, Path: p.Path, DenyPaths: p.DenyPaths, WatchSkip: p.WatchSkip, Runner: p.Runner, AutoApprove: p.AutoApprove, ParentID: p.ParentID, Branch: p.Branch}
+	out := projectJSON{ID: p.ID, Name: p.Name, Path: p.Path, DenyPaths: p.DenyPaths, WatchSkip: p.WatchSkip, Runner: p.Runner, ParentID: p.ParentID, Branch: p.Branch}
 	if p.Kind == store.KindProductivity {
 		out.Kind = store.KindProductivity
 	}
@@ -88,7 +89,7 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 	if rerr := s.workspaceExtensionRefusal(ctx, who, method, params); rerr != nil {
 		return nil, rerr // before any handler below writes (workspace.go)
 	}
-	if result, rerr, handled := s.serveMCPConfig(ctx, who, method, params); handled {
+	if result, rerr, handled := s.serveMCPServers(ctx, who, method, params); handled { // D-107
 		return result, rerr
 	}
 	if result, rerr, handled := s.serveDeviceKey(ctx, who, method); handled { // D-163
@@ -125,7 +126,9 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 				}
 				s.watchProjectStates(ctx, who.Conn, p.ID)
 			}
-			out = append(out, toProjectJSON(p))
+			pj := toProjectJSON(p)
+			pj.OwnMCP = projectHasOwnMCP(p.Path) // D-178: the project's own .bob/mcp.json lists servers
+			out = append(out, pj)
 		}
 		return map[string]any{"projects": out}, nil
 	case "_acpcode/projects/create":
@@ -150,8 +153,6 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 		return s.addProjectList(ctx, who, params, "denyPaths")
 	case "_acpcode/projects/addWatchSkip":
 		return s.addProjectList(ctx, who, params, "watchSkip")
-	case "_acpcode/projects/setAutoApprove":
-		return s.setAutoApprove(ctx, who, params)
 	case "_acpcode/sessions/setAutoApprove":
 		return s.setSessionAutoApprove(ctx, who, params)
 	case "_acpcode/sessions/index":
@@ -184,8 +185,6 @@ func (s *Server) handleExtension(ctx context.Context, who audit.Who, method stri
 		return s.deleteGitCredential(ctx, who, params)
 	case "_acpcode/git/push":
 		return s.gitPush(ctx, who, params)
-	case "_acpcode/files/url":
-		return s.fileURL(ctx, who, params)
 	default:
 		return nil, &rpcError{Code: rpcMethodNotFound, Message: "Method not found"}
 	}

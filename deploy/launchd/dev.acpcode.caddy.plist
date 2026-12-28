@@ -11,7 +11,7 @@
   The connector's certificate uses the DNS-01 challenge (D-100). The DNS provider's API token is in
   the secrets file, not in this plist. The command loads that file, as the gateway's plist does.
   The file holds NAME=value lines, has mode 600, and lives outside the repo: /Users/you/acpcode/secrets.env.
-  It must contain CADDY_DNS_API_TOKEN=... (docs/MAC-SETUP.md, section 13).
+  It must contain CADDY_DNS_API_TOKEN=... (docs/REFERENCE.md, "Phone access").
 
   Install:
     mkdir -p /Users/you/acpcode/caddy/data /Users/you/acpcode/caddy/config /Users/you/acpcode/state/logs
@@ -25,7 +25,7 @@
   Changing the Caddyfile later: `caddy validate` it, then `caddy reload` (the admin API on localhost),
   which does not drop open connections.
 
-  CONNECTOR_HOST is the public host name of the connector (docs/MAC-SETUP.md, section 13). The
+  CONNECTOR_HOST is the public host name of the connector (docs/REFERENCE.md, "Phone access"). The
   Caddyfile reads it as {$CONNECTOR_HOST}. Caddy must be built with the DNS provider module, with
   xcaddy. The stock Homebrew build does not include it, so point ProgramArguments at that build.
 -->

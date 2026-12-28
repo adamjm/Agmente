@@ -1,10 +1,10 @@
 package server
 
-// The owner's rules for the MCP tools of the productivity workspace (plan 5.2, FR-55, D-140), and the
-// workspace's info for the app's home (plan 5.2 `_acpcode/productivity/info`). Every method here is
-// full token scope only (-32003 otherwise) and exists only with the productivity block (-32601
-// otherwise). Rules are read live by the workspace proxy (storeCatalogue), so a change applies to the
-// next tool call without a restart.
+// The owner's choice for each MCP tool: off, ask or allow (D-178), and the workspace's info for the
+// app's home (plan 5.2 `_acpcode/productivity/info`). Every method here is full token scope only
+// (-32003 otherwise). The rules methods exist whenever the MCP proxy is configured, the info only with
+// the productivity block (-32601 otherwise). The proxy reads the rules on each call (storeCatalogue),
+// so a change applies to the next tool call without a restart.
 //
 // No answer holds a server's URL, command, argument or secret: the list gives the id, name, the
 // admin's sign-in text and the counts only.
@@ -29,40 +29,43 @@ const maxRuleTools = 1000
 // Changed kinds of the _acpcode/productivity/changed notification are in routine_api.go. This file
 // does not send it: no list of sockets that read the rules exists yet, so the app reloads on its own.
 
-// ruleCounts is how many tools of a server run, ask or are off, by the rule a call gets with no
-// routine narrowing (toolrules.Effective).
+// ruleCounts is how many tools of a server are allowed, asked about or off, by what a call gets now
+// (toolrules.Effective), and how many are new: not reviewed as they are now. The app reads these names.
 type ruleCounts struct {
-	Runs int `json:"runs"`
-	Asks int `json:"asks"`
-	Off  int `json:"off"`
+	Allow int `json:"allow"`
+	Ask   int `json:"ask"`
+	Off   int `json:"off"`
+	New   int `json:"new"`
 }
 
-// countRules counts the effective rule of each tool.
+// countRules counts the effective rule of each tool, and the tools not reviewed as they are now.
 func countRules(tools []store.Tool) ruleCounts {
 	var c ruleCounts
 	for _, t := range tools {
 		switch toolrules.Effective(toToolrule(t), "") {
 		case toolrules.RuleRuns:
-			c.Runs++
+			c.Allow++
 		case toolrules.RuleAsks:
-			c.Asks++
+			c.Ask++
 		default:
 			c.Off++
+		}
+		if !toolrules.Reviewed(toToolrule(t)) {
+			c.New++
 		}
 	}
 	return c
 }
 
-// toReviewCount is how many tools the owner has not reviewed as they are now: new tools and changed
-// ones. A tool that acts as off until it is reviewed is counted here.
-func toReviewCount(tools []store.Tool) int {
-	n := 0
-	for _, t := range tools {
-		if t.ReviewedHash == "" || t.ReviewedHash != t.SchemaHash {
-			n++
-		}
+// choiceOf is the one choice the app shows for a tool: what a call gets now (D-178).
+func choiceOf(t store.Tool) string {
+	switch toolrules.Effective(toToolrule(t), "") {
+	case toolrules.RuleRuns:
+		return "allow"
+	case toolrules.RuleAsks:
+		return "ask"
 	}
-	return n
+	return "off"
 }
 
 func toToolrule(t store.Tool) toolrules.Tool {
@@ -72,21 +75,23 @@ func toToolrule(t store.Tool) toolrules.Tool {
 	}
 }
 
-// ruleInput is one tool of a rules/set batch, as the phone sent it.
+// ruleInput is one tool of a rules/set batch, as the phone sent it. The choice is off, ask or allow;
+// allow names its reason (because: reads, or undoable).
 type ruleInput struct {
 	Name         string
-	Rule         string
-	Class        string // "" keeps the stored class
-	Reversible   *bool  // nil keeps the stored flag
-	ReviewedHash string // the schema hash the owner saw; needed for runs and asks
-	hasReviewed  bool   // false is allowed for off only: nothing is newly reviewed
+	Choice       string
+	Because      string
+	ReviewedHash string // the schema hash the owner saw; needed for ask and allow
+	hasReviewed  bool
 }
 
 // buildRuleChanges checks a batch against the stored tools and returns the store's changes. It is
-// all or nothing: the first problem returns its refusal and nothing is returned. The checks here are
-// the ones the owner must see before anything is saved: a send tool cannot be runs (toolrules), a
-// reviewed hash must be the tool's current one (a tool changed since the owner read it is refused),
-// and a name, rule or class must be known.
+// all or nothing: the first problem returns its refusal and nothing is returned. Off is the owner's
+// choice and needs no review; sent with the current hash it also counts as one. Ask and allow need the tool's current hash, so the owner must have seen
+// what they approve (a tool changed since it was read is refused). Allow reads only the reason the
+// owner gives: "reads" stores the tool as a read tool, "undoable" as a change tool, both reversible and
+// runs. A send tool can never be allowed, by any reason, and the phone cannot take send away: that is
+// the host command's job (D-178).
 func buildRuleChanges(stored map[string]store.Tool, in []ruleInput) ([]store.RuleChange, *rpcError) {
 	seen := map[string]bool{}
 	out := make([]store.RuleChange, 0, len(in))
@@ -102,49 +107,45 @@ func buildRuleChanges(stored map[string]store.Tool, in []ruleInput) ([]store.Rul
 			return nil, &rpcError{Code: rpcInvalidParams, Message: "a tool is named twice in one change"}
 		}
 		seen[r.Name] = true
-		switch toolrules.Rule(r.Rule) {
-		case toolrules.RuleRuns, toolrules.RuleAsks, toolrules.RuleOff:
+		switch r.Choice {
+		case "off":
+			reviewed := t.ReviewedHash
+			if r.hasReviewed && r.ReviewedHash == t.SchemaHash {
+				reviewed = t.SchemaHash // the owner saw this definition: it is no longer new
+			}
+			out = append(out, store.RuleChange{Name: r.Name, Rule: store.RuleOff, ReviewedHash: reviewed})
+			continue
+		case "ask", "allow":
 		default:
-			return nil, &rpcError{Code: rpcInvalidParams, Message: "rule must be runs, asks or off"}
+			return nil, &rpcError{Code: rpcInvalidParams, Message: "choice must be off, ask or allow"}
 		}
-		class := t.Class
-		if r.Class != "" {
-			switch toolrules.Class(r.Class) {
-			case toolrules.ClassRead, toolrules.ClassChange, toolrules.ClassSend:
+		class := ""
+		if r.Choice == "allow" {
+			switch r.Because {
+			case "reads":
+				class = store.ClassRead
+			case "undoable":
+				class = store.ClassChange
 			default:
-				return nil, &rpcError{Code: rpcInvalidParams, Message: "class must be read, change or send"}
+				return nil, &rpcError{Code: rpcRefused, Message: "say whether the tool only reads, or whether what it does can be undone", Data: map[string]string{"reason": "needs_reason"}}
 			}
-			class = r.Class
+			if t.Class == store.ClassSend {
+				return nil, &rpcError{Code: rpcRefused, Message: "a send tool cannot be allowed", Data: map[string]string{"reason": "send_cannot_run"}}
+			}
 		}
-		// A class change clears the flag unless the same change states it (the store does the same).
-		reversible := t.Reversible && class == t.Class
-		if r.Reversible != nil {
-			reversible = *r.Reversible
-		}
-		if err := toolrules.ValidateSet(toolrules.Tool{Class: toolrules.Class(class), Reversible: reversible}, toolrules.Rule(r.Rule)); err != nil {
-			if errors.Is(err, toolrules.ErrSendCannotRun) {
-				return nil, &rpcError{Code: rpcRefused, Message: "a send tool cannot be set to runs", Data: map[string]string{"reason": "send_cannot_run"}}
-			}
-			if errors.Is(err, toolrules.ErrIrreversibleRuns) {
-				return nil, &rpcError{Code: rpcRefused, Message: "an irreversible tool cannot be set to runs", Data: map[string]string{"reason": "irreversible_runs"}}
-			}
-			return nil, &rpcError{Code: rpcRefused, Message: "this rule is not allowed for this tool", Data: map[string]string{"reason": "rule_refused"}}
-		}
-		// The gateway never takes the current definition as reviewed: the owner may not have seen it.
-		reviewed := t.ReviewedHash
-		if r.hasReviewed {
-			if r.ReviewedHash != t.SchemaHash {
-				return nil, &rpcError{Code: rpcRefused, Message: "the tool changed since it was read", Data: map[string]string{"reason": "changed"}}
-			}
-			reviewed = r.ReviewedHash
-		} else if toolrules.Rule(r.Rule) != toolrules.RuleOff {
+		if !r.hasReviewed {
 			return nil, &rpcError{Code: rpcRefused, Message: "send the reviewedHash of the definition that was read", Data: map[string]string{"reason": "review_required"}}
 		}
-		// The flag is turned on only for the definition the owner reviewed, also with rule off.
-		if r.Reversible != nil && *r.Reversible && !t.Reversible && reviewed != t.SchemaHash {
-			return nil, &rpcError{Code: rpcRefused, Message: "send the reviewedHash of the definition that was read", Data: map[string]string{"reason": "review_required"}}
+		if r.ReviewedHash != t.SchemaHash {
+			return nil, &rpcError{Code: rpcRefused, Message: "the tool changed since it was read", Data: map[string]string{"reason": "changed"}}
 		}
-		out = append(out, store.RuleChange{Name: r.Name, Rule: r.Rule, Class: r.Class, ReviewedHash: reviewed, Reversible: r.Reversible})
+		change := store.RuleChange{Name: r.Name, Rule: store.RuleAsks, ReviewedHash: t.SchemaHash, Class: class}
+		if r.Choice == "allow" {
+			change.Rule = store.RuleRuns
+			yes := true
+			change.Reversible = &yes
+		}
+		out = append(out, change)
 	}
 	return out, nil
 }
@@ -204,7 +205,6 @@ type rulesServerJSON struct {
 	State      string       `json:"state"` // ok, offline or unknown (never checked)
 	Since      string       `json:"since,omitempty"`
 	Counts     ruleCounts   `json:"counts"`
-	ToReview   int          `json:"toReview"`
 	UsedBy     []routineRef `json:"usedBy"`
 	SignInHelp string       `json:"signInHelp,omitempty"`
 }
@@ -250,7 +250,7 @@ func (s *Server) rulesList(ctx context.Context) (any, *rpcError) {
 		}
 		out = append(out, rulesServerJSON{
 			ID: e.ID, Name: e.Name, State: state, Since: since, Counts: countRules(tools),
-			ToReview: toReviewCount(tools), UsedBy: usedBy, SignInHelp: e.SignInHelp,
+			UsedBy: usedBy, SignInHelp: e.SignInHelp,
 		})
 	}
 	return map[string]any{"servers": out}, nil
@@ -275,19 +275,18 @@ func (s *Server) knownServer(params *jsonv.Value) (string, *rpcError) {
 }
 
 // ruleToolJSON is one tool. Description and InputSchema are the server's own, untrusted text; with
-// the name they are what SchemaHash covers, so the owner can read what they review.
+// the name they are what SchemaHash covers, so the owner can read what they review. Choice is what a
+// call gets now; IsNew is set until the owner has reviewed the definition as it is; CanAllow is false
+// for a send tool, which can only ask (D-178).
 type ruleToolJSON struct {
 	Name        string `json:"name"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	InputSchema string `json:"inputSchema"`
 	SchemaHash  string `json:"schemaHash"`
-	Class       string `json:"class"`
-	Rule        string `json:"rule"`
-	Reversible  bool   `json:"reversible"` // the owner says a call can be undone; false makes runs asks
-	Reviewed    bool   `json:"reviewed"`   // reviewed as it is now
-	Changed     bool   `json:"changed"`    // reviewed before, and the schema has changed since
-	New         bool   `json:"new"`        // never reviewed
+	Choice      string `json:"choice"`
+	IsNew       bool   `json:"isNew"`
+	CanAllow    bool   `json:"canAllow"`
 }
 
 // rulesGet answers _acpcode/mcp/rules/get {serverId}: the server's revision and its tools.
@@ -307,20 +306,19 @@ func (s *Server) rulesGet(ctx context.Context, params *jsonv.Value) (any, *rpcEr
 	out := make([]ruleToolJSON, 0, len(tools))
 	for _, t := range tools {
 		out = append(out, ruleToolJSON{
-			Name: t.Name, Title: t.Title, Class: t.Class, Rule: t.Rule, Reversible: t.Reversible,
-			Description: t.Description, InputSchema: t.InputSchema, SchemaHash: t.SchemaHash,
-			Reviewed: t.ReviewedHash != "" && t.ReviewedHash == t.SchemaHash,
-			Changed:  t.ReviewedHash != "" && t.ReviewedHash != t.SchemaHash,
-			New:      t.ReviewedHash == "",
+			Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema,
+			SchemaHash: t.SchemaHash, Choice: choiceOf(t), IsNew: !toolrules.Reviewed(toToolrule(t)),
+			CanAllow: t.Class != store.ClassSend,
 		})
 	}
 	return map[string]any{"revision": rev, "tools": out}, nil
 }
 
-// rulesSet answers _acpcode/mcp/rules/set {serverId, revision, tools: [{name, rule, class?, reviewedHash?}]}.
-// The batch is saved all or nothing at the revision the owner read. reviewedHash is the schemaHash
-// rules/get returned; it must be the tool's current one, and runs and asks need it. The rule takes
-// effect for the next tool call: the workspace proxy reads the rules from the store on each call.
+// rulesSet answers _acpcode/mcp/rules/set {serverId, revision, tools: [{name, choice, because?, reviewedHash?}]}.
+// choice is off, ask or allow (D-178). allow needs because (reads or undoable); a sending tool can
+// never be allowed. The batch is saved all or nothing at the revision the owner read. reviewedHash is
+// the schemaHash rules/get returned; it must be the tool's current one, and ask and allow need it.
+// The choice takes effect for the next tool call: the proxy reads the rules from the store on each call.
 func (s *Server) rulesSet(ctx context.Context, who audit.Who, method string, params *jsonv.Value) (any, *rpcError) {
 	id, rerr := s.knownServer(params)
 	if rerr != nil {
@@ -352,19 +350,12 @@ func (s *Server) rulesSet(ctx context.Context, who audit.Who, method string, par
 		if r.Name, ok = item.Get("name").StringValue(); !ok {
 			return nil, &rpcError{Code: rpcInvalidParams, Message: "a tool name is required"}
 		}
-		if r.Rule, ok = item.Get("rule").StringValue(); !ok {
-			return nil, &rpcError{Code: rpcInvalidParams, Message: "rule must be runs, asks or off"}
+		if r.Choice, ok = item.Get("choice").StringValue(); !ok {
+			return nil, &rpcError{Code: rpcInvalidParams, Message: "choice must be off, ask or allow"}
 		}
-		if !item.Get("reversible").IsNull() {
-			if item.Get("reversible").Kind != jsonv.Bool {
-				return nil, &rpcError{Code: rpcInvalidParams, Message: "reversible must be true or false"}
-			}
-			v := item.Get("reversible").B
-			r.Reversible = &v
-		}
-		if !item.Get("class").IsNull() {
-			if r.Class, ok = item.Get("class").StringValue(); !ok {
-				return nil, &rpcError{Code: rpcInvalidParams, Message: "class must be read, change or send"}
+		if !item.Get("because").IsNull() {
+			if r.Because, ok = item.Get("because").StringValue(); !ok {
+				return nil, &rpcError{Code: rpcInvalidParams, Message: "because must be reads or undoable"}
 			}
 		}
 		if !item.Get("reviewedHash").IsNull() {
@@ -413,7 +404,7 @@ func staleRevision(current int64) *rpcError {
 }
 
 // productivityInfo answers _acpcode/productivity/info: the workspace, its runners and the counts the
-// app's home shows. openTasks is 0 until the task source exists.
+// app's home shows. openTasks counts the gateway's own open tasks (D-180).
 func (s *Server) productivityInfo(ctx context.Context) (any, *rpcError) {
 	pc := s.cfg.Productivity
 	ws, err := s.store.WorkspaceProject(ctx)
@@ -439,6 +430,14 @@ func (s *Server) productivityInfo(ctx context.Context) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{Code: rpcInternal, Message: "cannot read routines"}
 	}
+	openTasks, err := s.store.CountOpenOwnTasks(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the tasks"}
+	}
+	maps, err := s.agendaMappings(ctx)
+	if err != nil {
+		return nil, &rpcError{Code: rpcInternal, Message: "cannot read the mappings"}
+	}
 	failed := 0
 	for _, r := range routines {
 		runs, err := s.store.RunsByRoutine(ctx, r.ID)
@@ -453,12 +452,13 @@ func (s *Server) productivityInfo(ctx context.Context) (any, *rpcError) {
 	return map[string]any{
 		"workspace":    map[string]string{"projectId": ws.ID, "path": ws.Path},
 		"runner":       pc.Runner,
+		"sources":      designatedSources(maps),
 		"shellRunner":  pc.ShellRunner,
 		"timezone":     pc.Timezone,
 		"workingHours": []string{pc.WorkingStart, pc.WorkingEnd},
 		"counts": map[string]int{
 			"approvals":      open + approvable(pending, time.Now()),
-			"openTasks":      0,
+			"openTasks":      openTasks,
 			"failedRoutines": failed,
 		},
 	}, nil

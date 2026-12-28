@@ -61,7 +61,8 @@ function admin(gw, args, stdin = '') {
       if (code !== 0) reject(new Error(`${args.join(' ')} failed (${code}): ${stderr}`));
       else resolve(stdout);
     });
-    child.stdin.end(stdin);
+    if (stdin) child.stdin.end(stdin);
+    else child.stdin.end(); // a command that reads no input may be gone already
   });
 }
 
@@ -81,12 +82,13 @@ test('a workspace session gets one gateway entry; the proxy lists and runs only 
   const record = await mkdtemp(join(tmpdir(), 'acpcode-ws-rec-'));
   const gw = await startGateway({}, { configFn: productivityConfig, env: { ACPCODE_TEST_RECORD_DIR: record } });
   try {
-    // Register the server, then set the rule: read_mail runs. send_mail is left Off.
+    // Register the server, then set the rules: read_mail runs. A new tool asks (D-178), so send_mail is set Off by the owner.
     const id = JSON.parse(await admin(gw, ['mcp-server', 'put'], JSON.stringify({ name: 'mail', transport: 'http', url: mcp.url, defaultEnabled: true }))).id;
     await admin(gw, ['mcp-server', 'sync', id]);
     const listing = await admin(gw, ['tool-rule', 'list', id]);
     const reviewed = (tool) => listing.split('\n').find((l) => l.includes(`"${tool}"`)).match(/schema=(\S+)/)[1];
     await admin(gw, ['tool-rule', 'set', id, 'read_mail', '--rule', 'runs', '--class', 'read', '--reversible', 'yes', '--reviewed', reviewed('read_mail')]);
+    await admin(gw, ['tool-rule', 'set', id, 'send_mail', '--rule', 'off', '--class', 'change', '--reviewed', reviewed('send_mail')]);
 
     const { ws } = await connect(gw.url, auth());
     const created = await rpc(ws, 'session/new', { cwd: gw.dirs.workspace, mcpServers: [] });
@@ -106,7 +108,10 @@ test('a workspace session gets one gateway entry; the proxy lists and runs only 
 
     // The proxy lists only the reviewed read tool, and runs it.
     const list = await (await postProxy(gwEntry.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json();
-    assert.deepEqual(list.result.tools.map((t) => t.name), ['mail_read_mail']);
+    // The own list's two tools are listed too (D-180); the library tools are the ones checked here.
+    const names = list.result.tools.map((t) => t.name);
+    assert.deepEqual(names.filter((n) => !n.startsWith("gateway_")), ["mail_read_mail"]);
+    assert.deepEqual(names.filter((n) => n.startsWith("gateway_")).sort(), ["gateway_task_add", "gateway_tasks_list"]);
     const ok = await (await postProxy(gwEntry.url, token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mail_read_mail', arguments: {} } })).json();
     assert.equal(ok.result.isError, undefined);
     assert.equal(ok.result.content[0].text, 'mail: hello');

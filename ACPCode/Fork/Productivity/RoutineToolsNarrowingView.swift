@@ -48,16 +48,16 @@ struct RoutineToolsNarrowingView: View {
             Menu {
                 ForEach(RoutineToolRules.stricterChoices(global: row.effective), id: \.self) { rule in
                     Button { Task { await model.narrow(row, to: rule) } } label: {
-                        Label(rule.rawValue, systemImage: rule.routineGlyph)
+                        Label(ProdToolCopy.word(rule), systemImage: rule.routineGlyph)
                     }
                 }
             } label: {
-                Label(row.effective.rawValue, systemImage: row.effective.routineGlyph)
+                Label(ProdToolCopy.word(row.effective), systemImage: row.effective.routineGlyph)
                     .font(ForkType.rowTitle)
                     .forkHitTarget()
             }
             .disabled(model.isSaving || RoutineToolRules.stricterChoices(global: row.effective).isEmpty)
-            .accessibilityLabel("\(row.tool.title), \(row.effective.rawValue)")
+            .accessibilityLabel("\(row.tool.title), \(ProdToolCopy.word(row.effective))")
         }
     }
 }

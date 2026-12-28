@@ -6,6 +6,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -106,7 +107,7 @@ func newAgendaFixture(t *testing.T) *agendaFixture {
 // wire builds the gateway's server and refresher over the fixture's store and upstreams. It holds
 // the in-memory state (the act table among it), so restart calls it again to start with none.
 func (f *agendaFixture) wire() {
-	f.s = &Server{store: f.st, audit: audit.New(f.buf), cfg: &config.Config{StateDir: f.stateDir, Productivity: f.pc}}
+	f.s = &Server{store: f.st, audit: audit.New(f.buf), rand: rand.Reader, cfg: &config.Config{StateDir: f.stateDir, Productivity: f.pc}}
 	f.s.agenda = &refresher{
 		st: f.st, audit: f.s.audit, now: func() time.Time { return f.now }, loc: f.loc, timeout: time.Second, maxAge: 900 * time.Second,
 		resolve: func(_ context.Context, id string) (proposalUpstream, bool) {

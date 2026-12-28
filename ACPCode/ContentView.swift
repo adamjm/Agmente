@@ -9,7 +9,7 @@ struct ContentView: View {
     @StateObject private var model: AppViewModel
     @State private var addServerSheet: AddServerSheet?
     @State private var showingSettings = false
-    @State private var showingMCPServers = false // gateway MCP list (FR-40), opened from the More menu
+    @State private var showingMCPServers = false // the Tools screen, opened from the More menu (simplify 4.2)
     @State private var navigationPath: [NavigationDestination] = []
     @State private var splitSelection: NavigationDestination?
     /// iOS only (D-109): the session drawer. It starts open, so the session list is the first thing shown.
@@ -173,8 +173,23 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showingMCPServers) {
-            if let serverId = model.selectedServerId {
-                GatewayMCPServersSheet(serverId: serverId)
+            NavigationStack {
+                Group {
+                    if let service = model.toolsService() {
+                        ToolsView(service: service, serverId: model.selectedServerId,
+                                  toolChoiceSupported: MCPEntryPoint.supportsToolChoice(model.selectedServerViewModel?.gatewayInfo),
+                                  clientProvider: { [weak model] in model?.selectedGatewayClient() })
+                            // Its models belong to one server: another selection must build the screen again.
+                            .id(model.selectedServerId)
+                    } else {
+                        Text("Connect to the gateway first.").foregroundStyle(ForkColor.textSecondary)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showingMCPServers = false }
+                    }
+                }
             }
         }
 #if os(iOS)
@@ -220,6 +235,8 @@ struct ContentView: View {
             if oldServerId != newServerId {
                 previousServerId = oldServerId
                 pendingProductivityLink = nil // it was about the other server
+                // Its project, approval and text were chosen for the other server.
+                showingNewSessionSheet = false
                 tabs.reset()
                 AreaTabs.store(.code, in: .standard)
                 storedTab = nil
@@ -326,9 +343,18 @@ struct ContentView: View {
             get: { model.selectedServerViewModel?.sessionCreateError != nil },
             set: { if !$0 { model.selectedServerViewModel?.dismissSessionCreateError() } }
         )) {
+#if canImport(UIKit)
+            if let text = model.selectedServerViewModel?.unsentFirstMessage {
+                Button("Copy message") {
+                    UIPasteboard.general.string = text
+                    model.selectedServerViewModel?.dismissSessionCreateError()
+                }
+            }
+#endif
             Button("OK", role: .cancel) { model.selectedServerViewModel?.dismissSessionCreateError() }
         } message: {
-            Text(model.selectedServerViewModel?.sessionCreateError ?? "")
+            let error = model.selectedServerViewModel?.sessionCreateError ?? ""
+            Text(model.selectedServerViewModel?.unsentFirstMessage == nil ? error : "\(error)\n\nYour message was not sent.")
         }
         .alert("Delete Server", isPresented: .init(
             get: { serverToDelete != nil },
@@ -507,6 +533,7 @@ private extension ContentView {
                     guard let serverId = model?.selectedServerId else { return nil }
                     return RunnerControlMemory.offer(serverId: serverId, runnerId: runner)
                 },
+                preparedMessageProjectId: builderRequest.flatMap { $0.serverId == model.selectedServerId ? $0.projectId : nil },
                 onCancel: { showingNewSessionSheet = false },
                 onCreate: { project, mcpIDs, choice in
                     // The message belongs to the Agents project. It is kept while the sheet is open, so a start that
@@ -534,10 +561,6 @@ private extension ContentView {
         }
     }
 
-    func sessionTitle(for sessionId: String) -> String {
-        model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
-    }
-
     @ViewBuilder
     var rootContent: some View {
         if model.selectedServerId == nil {
@@ -558,6 +581,7 @@ private extension ContentView {
                     onOpenLink: { handleDeepLink($0) },
                     onOpenSettings: { showingSettings = true },
                     usesTabBar: usesTabBar,
+                    tabArea: usesTabBar ? (currentTab == .productivity ? .productivity : .code) : nil,
                     onNewSession: startNewSession,
                     onCustomDirectory: openCustomDirectorySheet
                 )
@@ -724,8 +748,10 @@ private extension ContentView {
                 RoutinesView(service: service, openSession: { openFromDrawer(.session($0)) },
                              fileSource: runFileSourceProvider())
             case .tools:
-                ToolsView(service: service, onStart: openStartedSession,
-                          mcpServerId: model.mcpAdminServerId, mcpClient: { [weak model] in model?.selectedGatewayClient() })
+                ToolsView(service: service, serverId: model.selectedServerId,
+                          toolChoiceSupported: MCPEntryPoint.supportsToolChoice(model.selectedServerViewModel?.gatewayInfo),
+                          clientProvider: { [weak model] in model?.selectedGatewayClient() })
+                    .id(model.selectedServerId)
             case .newSession:
                 NewAssistantSessionView(service: service, onStart: openStartedSession)
             }
@@ -747,10 +773,11 @@ private extension ContentView {
         case .today:
             TodayView(service: service, onStartSession: { openStartedSession($0.sessionId) },
                       cache: cache, serverId: service.draftScope, queueURL: queue,
-                      onOpenSession: openStartedSession)
+                      onOpenSession: openStartedSession, onOpenTools: { openLinkedProductivityPage(.tools) })
         case .upcoming:
             UpcomingView(service: service, cache: cache, serverId: service.draftScope,
-                         onStartSession: { openStartedSession($0.sessionId) }, onOpenSession: openStartedSession)
+                         onStartSession: { openStartedSession($0.sessionId) }, onOpenSession: openStartedSession,
+                         onOpenTools: { openLinkedProductivityPage(.tools) })
                 .navigationTitle("Upcoming")
         default:
             TasksView(service: service, cache: cache, serverId: service.draftScope, queueURL: queue)
@@ -785,7 +812,7 @@ private extension ContentView {
     func destinationView(_ destination: NavigationDestination) -> some View {
         switch destination {
         case .session(let sessionId):
-            let title = sessionTitle(for: sessionId)
+            let title = model.sessionDisplayTitle(for: sessionId)
             // Phase 1: Open session in .task to avoid side effects in view body,
             // then conditionally render SessionDetailView with the current session's view model.
             // Use .id() to force re-render when session state changes.
@@ -858,6 +885,10 @@ private extension ContentView {
                 mcpClient: { [weak model] in model?.selectedGatewayClient() },
                 onOpenSession: { sessionId in navigationPath.append(.session(sessionId)) },
                 onCreateSession: { project, mcpIDs, choice in await startSession(in: project, mcpIDs: mcpIDs, choice: choice) },
+                controlOffer: { [weak model] runner in
+                    guard let serverId = model?.selectedServerId else { return nil }
+                    return RunnerControlMemory.offer(serverId: serverId, runnerId: runner)
+                },
                 runners: model.selectedGatewayInfo?.runners ?? [],
                 defaultRunner: model.selectedGatewayInfo?.defaultRunner,
                 onDeleteSession: { session in
@@ -894,10 +925,6 @@ private extension ContentView {
             },
             onInsert: { validated in
                 model.addValidatedServer(validated)
-            },
-            existingServers: model.servers,
-            onUpdateExisting: { id, validated in
-                model.updateServer(id, with: validated)
             }
         )
     }
@@ -988,9 +1015,9 @@ private extension ContentView {
                     Button {
                         showingMCPServers = true
                     } label: {
-                        Label("MCP Servers", systemImage: "puzzlepiece.extension")
+                        Label("Tools", systemImage: "puzzlepiece.extension")
                     }
-                    .accessibilityIdentifier("gatewayMCPServers")
+                    .accessibilityIdentifier("gatewayTools")
                 }
 
                 if let current = model.servers.first(where: { $0.id == model.selectedServerId }) {
@@ -1047,6 +1074,9 @@ private struct SessionListPage: View {
     /// iOS (D-156): the tab bar switches areas, so the area segment and the waiting bar are not shown, also
     /// while the keyboard hides the bar.
     var usesTabBar: Bool = false
+    /// The area of the selected tab, nil without the bar. The tab decides, not `areaModel.area`: that one is reset
+    /// when a server is selected, also at a cold launch, after the stored tab was already restored.
+    var tabArea: AppArea?
     /// New session and its custom directory open the sheet that ContentView owns.
     var onNewSession: () -> Void = {}
     var onCustomDirectory: () -> Void = {}
@@ -1176,7 +1206,7 @@ private struct SessionListPage: View {
         model.selectedServerIsGatewayHome && model.selectedGatewayHasProductivity
     }
 
-    private var area: AppArea { hasProductivityArea ? areaModel.area : .code }
+    private var area: AppArea { hasProductivityArea ? (tabArea ?? areaModel.area) : .code }
 
     private var workspaceIds: Set<String> { AreaRules.workspaceIds(gatewayHome.projects) }
 
@@ -1197,6 +1227,7 @@ private struct SessionListPage: View {
             failedRoutines: areaModel.failedRoutines,
             recent: AreaRules.recentSessions(gatewayHome.sessions, workspace: workspaceIds)
                 .filter { sessionSearchText.isEmpty || ($0.title ?? "").localizedCaseInsensitiveContains(sessionSearchText) },
+            runners: model.selectedGatewayInfo?.runners ?? [],
             open: { navigate(to: .productivity($0)) },
             openSession: { navigate(to: .session($0)) }
         )
@@ -1238,7 +1269,7 @@ private struct SessionListPage: View {
         if let serverViewModel = model.selectedServerViewModel,
            serverViewModel.selectedSessionId == sessionId,
            let sessionViewModel = serverViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -1255,7 +1286,7 @@ private struct SessionListPage: View {
         if let codexViewModel = model.selectedCodexServerViewModel,
            codexViewModel.selectedSessionId == sessionId,
            let sessionViewModel = codexViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -2042,23 +2073,6 @@ private struct SessionRow: View {
     }
 }
 
-private struct SessionCardStyle: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(colorScheme == .dark ? Color(.secondarySystemBackground) : Color.white)
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.05), radius: 10, y: 6)
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color(.systemGray5).opacity(colorScheme == .dark ? 0.4 : 1), lineWidth: colorScheme == .dark ? 0.5 : 1)
-            )
-    }
-}
-
 private struct NewSessionSheet: View {
     @Binding var workingDirectory: String
     let usedWorkingDirectories: [String]
@@ -2344,7 +2358,7 @@ private struct FolderSessionsView: View {
         if let serverViewModel = model.selectedServerViewModel,
            serverViewModel.selectedSessionId == sessionId,
            let sessionViewModel = serverViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -2361,7 +2375,7 @@ private struct FolderSessionsView: View {
         if let codexViewModel = model.selectedCodexServerViewModel,
            codexViewModel.selectedSessionId == sessionId,
            let sessionViewModel = codexViewModel.currentSessionViewModel {
-            let title = model.serverSessionSummaries.first(where: { $0.id == sessionId })?.title ?? "Session"
+            let title = model.sessionDisplayTitle(for: sessionId)
             let payload = SessionWindowPayload(
                 model: model,
                 sessionId: sessionId,
@@ -2533,12 +2547,6 @@ private struct DrawerEntryModifier: ViewModifier {
                 }
             }
 #endif
-    }
-}
-
-extension View {
-    func sessionCardStyle() -> some View {
-        self.modifier(SessionCardStyle())
     }
 }
 

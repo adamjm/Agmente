@@ -99,7 +99,7 @@ func TestLiveSRTToolchains(t *testing.T) {
 	goScript := "cd go && go mod download && go build ./... && go test ./... && echo GO_DONE"
 	goEnv := []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=mod"}
 	// Default settings: Go cannot verify certificates (it asks the macOS trust service). This case
-	// documents that; the next one turns weaker network isolation on, as MAC-SETUP section 14 says.
+	// documents that; the next one turns weaker network isolation on, which Go needs under the sandbox.
 	run("go-default-tls-fails", "go", goEnv, goFiles, goScript+" || echo GO_FAILED", 4*time.Minute, "x509")
 	f.cfg.Runner.WeakerNetworkIsolation = true
 	run("go-weaker-network-isolation", "go", goEnv, goFiles, goScript, 4*time.Minute, "GO_DONE")

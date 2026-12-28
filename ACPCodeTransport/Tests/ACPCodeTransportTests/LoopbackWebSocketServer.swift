@@ -74,10 +74,13 @@ final class LoopbackWebSocketServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "LoopbackWebSocketServer")
     private let script: @Sendable (Client) async throws -> Void
+    private let firstText: String?
     /// Bytes the server has written after the handshake (for memory checks in tests).
     private(set) var port: UInt16 = 0
 
-    init(script: @escaping @Sendable (Client) async throws -> Void) throws {
+    /// `firstText` goes out in the same write as the 101 response, as a server that speaks first can do.
+    init(firstText: String? = nil, script: @escaping @Sendable (Client) async throws -> Void) throws {
+        self.firstText = firstText
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -94,12 +97,12 @@ final class LoopbackWebSocketServer: @unchecked Sendable {
                 default: break
                 }
             }
-            listener.newConnectionHandler = { [script, queue] connection in
+            listener.newConnectionHandler = { [script, firstText, queue] connection in
                 connection.start(queue: queue)
                 Task {
                     let client = Client(connection: connection)
                     do {
-                        try await Self.handshake(client)
+                        try await Self.handshake(client, firstText: firstText)
                         try await script(client)
                     } catch {
                         connection.cancel()
@@ -116,7 +119,7 @@ final class LoopbackWebSocketServer: @unchecked Sendable {
         listener.cancel()
     }
 
-    private static func handshake(_ client: Client) async throws {
+    private static func handshake(_ client: Client, firstText: String?) async throws {
         var request = Data()
         let end = Data([13, 10, 13, 10])
         while request.range(of: end) == nil {
@@ -128,7 +131,12 @@ final class LoopbackWebSocketServer: @unchecked Sendable {
         let key = keyLine.map { String($0.split(separator: ":", maxSplits: 1)[1]).trimmingCharacters(in: .whitespaces) } ?? ""
         let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
-        try await client.sendRaw(Data(response.utf8))
+        var bytes = Data(response.utf8)
+        if let firstText {
+            let payload = Data(firstText.utf8)
+            bytes += Client.frameHeader(opcode: 0x1, length: UInt64(payload.count)) + payload
+        }
+        try await client.sendRaw(bytes)
     }
 }
 

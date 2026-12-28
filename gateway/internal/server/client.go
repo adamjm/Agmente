@@ -8,6 +8,7 @@ import (
 	"github.com/coder/websocket"
 
 	"acpcode/gateway/internal/audit"
+	"acpcode/gateway/internal/config"
 )
 
 // client is one authenticated phone socket (D-025). It owns no agent. Everything sent to it goes
@@ -22,6 +23,7 @@ type clientConn interface {
 }
 
 type client struct {
+	token    *config.Token // the entry the socket was admitted with; nil for the gateway's own clients
 	ws       clientConn
 	who      audit.Who
 	internal bool // the gateway's own call (gatewayCall), not a phone (delete_mark.go)

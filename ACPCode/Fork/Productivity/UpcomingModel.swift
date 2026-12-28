@@ -124,8 +124,8 @@ final class UpcomingModel: ObservableObject {
     /// The strip day the person tapped. Nil means the first day with rows.
     @Published private(set) var selectedDay: Date?
     @Published private(set) var actionError: String?
-    /// False when the gateway has no calendar or task server mapped yet.
-    @Published private(set) var configured = true
+    /// False when no server is used for calendar, so the screen says how to add one.
+    @Published private(set) var calendarInUse = true
     /// The sources that did not answer on the last read, as plain lines.
     @Published private(set) var sourceErrors: [ProdSourceError] = []
     /// False when the gateway does not allow adding tasks from the phone.
@@ -233,7 +233,7 @@ final class UpcomingModel: ObservableObject {
         // The same read gives the checked time, the setup state and which sources did not answer.
         guard let status = try? await service.today(), current == generation else { return }
         checkedAt = status.checkedAt == .distantPast ? nil : status.checkedAt
-        configured = status.configured
+        calendarInUse = status.calendarInUse
         sourceErrors = status.errors
         canAddTask = status.canAddTask
     }

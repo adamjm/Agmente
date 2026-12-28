@@ -246,7 +246,7 @@ final class SettingsExplorationUITests: XCTestCase {
         log("flow1 nav title Settings present=\(app.navigationBars["Settings"].exists)")
         let close = app.buttons["settingsCloseButton"]
         log("flow1 close button exists=\(close.exists) label=\"\(close.label)\" frame=\(close.frame)")
-        for section in ["Connections", "MCP servers", "App", "Developer", "Agent"] {
+        for section in ["Connections", "Tools", "App", "Developer", "Agent"] {
             log("flow1 section label \"\(section)\" visible=\(app.staticTexts[section].exists)")
         }
         log("flow1 settings identifiers: \(app.buttons.allElementsBoundByIndex.map { $0.identifier }.filter { $0.hasPrefix("settings") }.joined(separator: ", "))")
@@ -277,7 +277,7 @@ final class SettingsExplorationUITests: XCTestCase {
         log("flow2 settings reopened after relaunch via: \(entryAfter ?? "NONE")")
         shot("06_settings_after_relaunch_A", app)
         log("flow2 rows after relaunch: \(connectionRows(app).count) dots=\(dotLabels(app)) selectedCheck=\(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Selected'")).count)")
-        log("flow2 agent section visible=\(app.buttons["settingsClaudeConnections"].exists) MCP row=\(app.buttons["settingsMCPServers"].exists)")
+        log("flow2 agent section visible=\(app.buttons["settingsClaudeConnections"].exists) MCP row=\(app.buttons["settingsTools"].exists)")
         closeSettings(app)
     }
 
@@ -420,11 +420,11 @@ final class SettingsExplorationUITests: XCTestCase {
         shot("18_root_A_selected", app)
 
         // Flow 5: MCP servers for the gateway connection.
-        let mcpRow = app.buttons["settingsMCPServers"]
-        XCTAssertTrue(mcpRow.waitForExistence(timeout: 8), "MCP servers row should exist")
+        let mcpRow = app.buttons["settingsTools"]
+        XCTAssertTrue(mcpRow.waitForExistence(timeout: 8), "Tools row should exist")
         log("flow5 MCP row value/label: \"\(mcpRow.label)\"")
         mcpRow.tap()
-        let mcpNav = app.navigationBars["MCP servers"]
+        let mcpNav = app.navigationBars["Tools"]
         log("flow5 MCP screen opened=\(mcpNav.waitForExistence(timeout: 8))")
         shot("19_mcp_list_A", app)
         log("flow5 global entries listed: ui-docs-http=\(app.staticTexts["ui-docs-http"].exists) ui-local-http=\(app.staticTexts["ui-local-http"].exists)")
@@ -447,8 +447,8 @@ final class SettingsExplorationUITests: XCTestCase {
         if combined { popBack(app) } else { app.buttons["Cancel"].firstMatch.tap() }
         log("flow5 editor cancel dismissed=\(waitGone(editorNav))")
         popBack(app)
-        _ = app.buttons["settingsMCPServers"].waitForExistence(timeout: 5)
-        log("flow5 back to Settings root: MCP row value=\"\(app.buttons["settingsMCPServers"].label)\"")
+        _ = app.buttons["settingsTools"].waitForExistence(timeout: 5)
+        log("flow5 back to Settings root: MCP row value=\"\(app.buttons["settingsTools"].label)\"")
 
         // Flow 6: Agent section (gateway only).
         log("flow6 Agent section visible with gateway A selected=\(app.buttons["settingsClaudeConnections"].exists)")
@@ -531,11 +531,11 @@ final class SettingsExplorationUITests: XCTestCase {
         app.buttons["Cancel"].firstMatch.tap()
         log("flow7 add sheet cancel closed=\(waitGone(nameField))")
 
-        if app.buttons["settingsMCPServers"].exists {
-            app.buttons["settingsMCPServers"].tap()
-            _ = app.navigationBars["MCP servers"].waitForExistence(timeout: 8)
+        if app.buttons["settingsTools"].exists {
+            app.buttons["settingsTools"].tap()
+            _ = app.navigationBars["Tools"].waitForExistence(timeout: 8)
             popBack(app)
-            log("flow7 back from MCP screen to root=\(app.buttons["settingsMCPServers"].waitForExistence(timeout: 8))")
+            log("flow7 back from MCP screen to root=\(app.buttons["settingsTools"].waitForExistence(timeout: 8))")
         }
 
         // Open a detail, then close Settings from the detail: the sheet should close and reopen at the root.

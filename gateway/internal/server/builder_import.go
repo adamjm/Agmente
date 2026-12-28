@@ -346,10 +346,17 @@ func (s *Server) applyImport(ctx context.Context, who audit.Who, slug string, p 
 				in.ID = e.ID
 			}
 		}
+		added := in.ID == ""
 		entry, err := txn.Put(in)
 		if err != nil {
 			unlock()
 			return nil, &rpcError{Code: rpcInvalidParams, Message: "a tool's settings are not valid", Data: map[string]any{"reason": "tool_settings"}}
+		}
+		if added { // a tool that was removed before keeps its off and send (D-178)
+			if err := s.store.AdoptMarks(ctx, entry.ID, mcpservers.MarkKeys(entry, mcpservers.Secrets{Args: in.Args})...); err != nil {
+				unlock()
+				return nil, fail("cannot keep the tool rules")
+			}
 		}
 		toolIDs[t.Name] = entry.ID
 		newTools = append(newTools, importedTool{Name: t.Name, EntryID: entry.ID, ToolHash: toolHashes[t.Name]})
@@ -521,6 +528,11 @@ func (s *Server) removeAgentTool(entryID, slug string) error {
 	if dir == "" {
 		unlock()
 		return nil
+	}
+	old, _ := txn.Full(entryID)
+	if err := s.store.ForgetServer(context.Background(), entryID, mcpservers.MarkKeys(old.Entry, old.Secrets)...); err != nil {
+		unlock()
+		return err
 	}
 	if _, err := txn.Delete(entryID); err != nil {
 		unlock()

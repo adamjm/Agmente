@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as netServer } from 'node:net';
-import { auth, connect, FAKE_AGENT, gatewayCommand, hashToken, rpc, startGateway } from './helpers.mjs';
+import { auth, connect, FAKE_AGENT, gatewayCommand, hashToken, rpc, sleep, startGateway } from './helpers.mjs';
 
 const FAKE_PODMAN = fileURLToPath(new URL('./fixtures/fake-podman.mjs', import.meta.url));
 
@@ -76,7 +76,8 @@ function admin(gw, args, stdin = '') {
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', reject);
     child.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(`${args.join(' ')} failed (${code}): ${stderr}`))));
-    child.stdin.end(stdin);
+    if (stdin) child.stdin.end(stdin);
+    else child.stdin.end(); // a command that reads no input may be gone already
   });
 }
 
@@ -143,11 +144,12 @@ async function waitApproval(ws, { want = 1 } = {}) {
   return pending[0];
 }
 
-test('a coding session gets the phone entries first, then one gw proxy on localhost; the upstream URL and secrets never reach the agent', async () => {
+test('a coding session gets one gw proxy on localhost; the phone entries are ignored and counted (D-178); the upstream URL and secrets never reach the agent', async () => {
   const s = await setup();
   try {
     const { gwEntry, sent } = await codeSession(s, [s.id]);
-    assert.deepEqual(sent.mcpServers.map((m) => m.name), ['own', 'gw']);
+    assert.deepEqual(sent.mcpServers.map((m) => m.name), ['gw']);
+    assert.equal(s.gw.audit.find((l) => l.event === 'mcp_phone_ignored')?.reason, 'count=1', 'the phone list was not counted');
     assert.match(gwEntry.url, /^http:\/\/localhost:\d+\/mcp$/, 'the agent must be given localhost (D-122)');
     assert.equal(gwEntry.url.endsWith(`:${s.port}/mcp`), true, 'the proxy is on the configured port');
     assert.ok(!JSON.stringify(sent).includes(s.mcp.url), 'the upstream URL reached the agent');
@@ -180,18 +182,34 @@ test('the proxy hides Off, runs Runs, and holds Asks for the owner until an allo
   }
 });
 
-test('auto-approve on the project does not answer a held call', async () => {
+/** Wait until the session's turn shows as running. */
+async function waitRunning(ws, sid) {
+  for (let i = 0; i < 300; i++) {
+    const row = (await rpc(ws, '_acpcode/sessions/index', {})).result.sessions.find((r) => r.sessionId === sid);
+    if (row?.status === 'running') return;
+    await sleep(10);
+  }
+  assert.fail('the turn did not start');
+}
+
+test('acting without asking on the session does not answer a held call (D-179)', async () => {
   const s = await setup();
   try {
-    await rpc(s.ws, '_acpcode/projects/setAutoApprove', { projectId: (await rpc(s.ws, '_acpcode/projects/list', {})).result.projects[0].id, enabled: true });
-    const { gwEntry } = await codeSession(s, [s.id]);
+    const { sid, gwEntry } = await codeSession(s, [s.id]);
+    assert.deepEqual((await rpc(s.ws, '_acpcode/sessions/setAutoApprove', { sessionId: sid, enabled: true })).result, { sessionId: sid, enabled: true, effective: true });
     const token = gwEntry.headers[0].value.replace(/^Bearer /, '');
+    // A tool call comes during a turn, which is when the session's setting could answer anything.
+    const turn = rpc(s.ws, 'session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'work [chunks:30][slow:100]' }] });
+    await waitRunning(s.ws, sid);
     const held = postProxy(gwEntry.url, token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mail_send_mail', arguments: {} } });
-    const pending = [await waitApproval(s.ws)];
-    assert.equal(pending[0] !== undefined && (await rpc(s.ws, '_acpcode/approvals/pending', {})).result.approvals.length, 1, 'auto-approve answered the held call');
+    const approval = await waitApproval(s.ws);
+    assert.ok(approval, 'acting without asking answered the held call');
+    await sleep(100);
+    assert.equal((await rpc(s.ws, '_acpcode/approvals/pending', {})).result.approvals.length, 1, 'the held call still waits');
     assert.equal(s.mcp.calls.includes('send_mail'), false);
-    await rpc(s.ws, '_acpcode/approvals/answer', { approvalId: pending[0].approvalId, cancelled: true });
+    await rpc(s.ws, '_acpcode/approvals/answer', { approvalId: approval.approvalId, cancelled: true });
     assert.equal((await (await held).json()).result.isError, true);
+    await turn;
   } finally {
     await s.cleanup();
   }
@@ -279,12 +297,12 @@ test('each session has its own token; deleting one session refuses only its toke
   }
 });
 
-test('a session with no gateway server gets no proxy, no token, and a phone server named gw is fine there', async () => {
+test('a session with no gateway server gets no proxy and no token; its phone list is ignored', async () => {
   const s = await setup();
   try {
     const { sent, gwEntry } = await codeSession(s, []);
     assert.equal(gwEntry, undefined, 'a session with no gateway server got a proxy');
-    assert.deepEqual(sent.mcpServers.map((m) => m.name), ['own']);
+    assert.deepEqual(sent.mcpServers.map((m) => m.name), []);
     const res = await rpc(s.ws, 'session/new', { cwd: s.gw.dirs.project, mcpServers: [{ name: 'gw', type: 'http', url: 'http://127.0.0.1:9/mcp', headers: [] }] });
     assert.equal(res.error, undefined, JSON.stringify(res));
   } finally {
@@ -292,7 +310,7 @@ test('a session with no gateway server gets no proxy, no token, and a phone serv
   }
 });
 
-test('a phone entry named gw is refused with -32602 for a session that gets the proxy', async () => {
+test('a phone entry named gw is ignored, not refused: the agent gets only the proxy (D-178)', async () => {
   const s = await setup();
   try {
     const res = await rpc(s.ws, 'session/new', {
@@ -300,7 +318,8 @@ test('a phone entry named gw is refused with -32602 for a session that gets the 
       mcpServers: [{ name: 'gw', type: 'http', url: 'http://127.0.0.1:9/mcp', headers: [] }],
       _meta: { 'acpcode/mcpEnabled': [s.id] },
     });
-    assert.equal(res.error?.code, -32602, JSON.stringify(res));
+    assert.ok(res.result?.sessionId, JSON.stringify(res));
+    assert.equal(s.gw.audit.find((l) => l.event === 'mcp_phone_ignored')?.reason, 'count=1');
   } finally {
     await s.cleanup();
   }
@@ -341,14 +360,13 @@ test('an intent token cannot see or answer a coding held call', async () => {
   }
 });
 
-test('on the podman runner the agent gets the gateway entries as before, not the proxy (the old way)', async () => {
+test('on the podman runner the agent gets no gateway server: a container cannot reach the proxy, and no entry is sent (K5, D-178)', async () => {
   const s = await setup({ podman: true });
   try {
     const { sent, gwEntry } = await codeSession(s, [s.id]);
     assert.equal(gwEntry, undefined, 'a container agent got the proxy');
-    const mail = sent.mcpServers.find((m) => m.name === 'mail');
-    assert.ok(mail, JSON.stringify(sent.mcpServers));
-    assert.equal(mail.url, s.mcp.url, 'the old way sends the gateway entry with its URL');
+    assert.deepEqual(sent.mcpServers, [], JSON.stringify(sent.mcpServers));
+    assert.equal(JSON.stringify(sent).includes(s.mcp.url), false, 'the upstream URL reached the agent');
   } finally {
     await s.cleanup();
   }
@@ -364,7 +382,7 @@ test('a coding session started while the proxy port is taken gets no gateway ser
     assert.equal(gwEntry, undefined, 'a proxy entry reached the agent');
     assert.equal(sent.mcpServers.some((m) => m.name === 'mail'), false, 'the gateway entry reached the agent by a fallback');
     assert.equal(JSON.stringify(sent).includes(s.mcp.url), false, 'the upstream URL reached the agent');
-    assert.deepEqual(sent.mcpServers.map((m) => m.name), ['own'], 'the phone entries are kept');
+    assert.deepEqual(sent.mcpServers.map((m) => m.name), [], 'the phone list was kept instead of ignored');
     const line = await s.gw.waitForAudit((a) => a.event === 'mcp_refused' && a.reason === 'proxy_unavailable');
     assert.equal(line.method, 'session/new');
   } finally {
@@ -388,11 +406,11 @@ test('initialize says mcpProxy is true for a runner the proxy serves; rules work
     const revision = got.result.revision;
     const send = got.result.tools.find((t) => t.name === 'send_mail');
     const set = await rpc(s.ws, '_acpcode/mcp/rules/set', {
-      serverId: s.id, revision, tools: [{ name: 'send_mail', rule: 'off' }],
+      serverId: s.id, revision, tools: [{ name: 'send_mail', choice: 'off' }],
     });
     assert.equal(set.error, undefined, JSON.stringify(set));
     assert.ok(send, 'send_mail is not on the rules');
-    const stale = await rpc(s.ws, '_acpcode/mcp/rules/set', { serverId: s.id, revision, tools: [{ name: 'send_mail', rule: 'off' }] });
+    const stale = await rpc(s.ws, '_acpcode/mcp/rules/set', { serverId: s.id, revision, tools: [{ name: 'send_mail', choice: 'off' }] });
     assert.equal(stale.error?.data?.reason, 'stale_revision', JSON.stringify(stale));
     const info = await rpc(s.ws, '_acpcode/productivity/info', {});
     assert.equal(info.error?.code, -32601, 'productivity info is served without its block');

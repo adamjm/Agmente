@@ -43,10 +43,11 @@ struct ProductivityRoutinesTests {
             try await base.addTask(title: title, clientId: clientId)
         }
         func completeTask(id: String) async throws { try await base.completeTask(id: id) }
-        func servers() async throws -> [ProdServer] { try await base.servers() }
+        func toolsServers() async throws -> [ToolsServer] { try await base.toolsServers() }
         func saveRules(serverId: String, tools: [ProdTool]) async throws {
             try await base.saveRules(serverId: serverId, tools: tools)
         }
+        func setDefault(serverId: String, enabled: Bool) async throws -> Bool { enabled }
         func startSession(serverIds: [String], shell: Bool) async throws -> String {
             try await base.startSession(serverIds: serverIds, shell: shell)
         }

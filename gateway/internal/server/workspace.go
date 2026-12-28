@@ -37,10 +37,9 @@ const workspaceReason = "productivity"
 
 // workspaceWrites are the extension methods refused for the workspace, with the parameter that names
 // their project or session: they write into its folder or home, send its content out, or give its
-// sessions MCP servers. The auto-approve methods refuse it themselves (autoapprove.go). The other
+// sessions MCP servers. sessions/setAutoApprove refuses to turn it on there itself (autoapprove.go). The other
 // methods that name a project only read, or only tighten the gateway's own lists.
 var workspaceWrites = map[string]string{
-	"_acpcode/mcp/set":                "projectId",
 	"_acpcode/mcp/servers/setEnabled": "sessionId",
 	"_acpcode/skills/put":             "projectId",
 	"_acpcode/skills/delete":          "projectId",
@@ -147,12 +146,19 @@ func (s *Server) projectIsWorkspace(ctx context.Context, projectID string) (bool
 	return p != nil && p.Kind == store.KindProductivity, nil
 }
 
+// localAccess reports whether a runner may reach localhost: its own allowLocalBinding, or the
+// version 2 ports-only setting of its agent (D-175). A forgotten bool therefore fails closed.
+func localAccess(cfg *config.Config, runner string) bool {
+	a, ok := cfg.Agent(runner)
+	return cfg.RunnerOf(runner).AllowLocalBinding || (ok && a.PortsOnly)
+}
+
 // workspaceRunnerAllowed reports whether a runner may run in the workspace: the configured omp
 // runners and the productivity.runners list (D-164), each under srt with local binding. The block
 // must be on (D-138). Whether its harness is proved is checked separately (harness_gate.go).
 func (s *Server) workspaceRunnerAllowed(runner string) bool {
 	pc := s.cfg.Productivity
-	if pc == nil || runner == "" || s.cfg.RunnerOf(runner).Kind != "srt" || !s.cfg.RunnerOf(runner).AllowLocalBinding {
+	if pc == nil || runner == "" || s.cfg.RunnerOf(runner).Kind != "srt" || !localAccess(s.cfg, runner) {
 		return false
 	}
 	return runner == pc.Runner || runner == pc.ShellRunner || slices.Contains(pc.Runners, runner)
@@ -210,15 +216,9 @@ func (s *Server) workspaceGate(ctx context.Context, who audit.Who, a *projectAge
 	if rerr := s.workspaceHarnessRefusal(ctx, a.id, a.runnerName()); rerr != nil {
 		return refuse(reasonHarnessNotProved, rerr)
 	}
-	// Phone MCP entries are refused until the gateway proxy is the only server (FR-53). An empty list
-	// is no entry, so it passes.
-	if list := params.Get("mcpServers"); !list.IsNull() && !(list.Kind == jsonv.Array && len(list.Arr) == 0) {
-		rerr := invalidParams("the productivity workspace takes no phone MCP servers")
-		rerr.Data = map[string]string{"reason": "phone_servers"}
-		return refuse("mcp", rerr)
-	}
-	// Auto-approve cannot be set in the workspace, at creation either (D-142).
-	if v := metaAutoApprove(params); !v.IsNull() {
+	// Acting without asking cannot be on in the workspace, at creation either (D-142). An app sends
+	// false for every session it makes, so only true is refused (D-179).
+	if v := metaAutoApprove(params); v != nil && v.Kind == jsonv.Bool && v.B {
 		return refuse("auto_approve", forbidden(method))
 	}
 	stripHarnessParams(params) // the phone's _meta never configures the harness

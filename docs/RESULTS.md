@@ -2545,3 +2545,58 @@ The setup command's model settings went to the Productivity workspace only, whil
 - `node --test scripts/test/testflight.test.mjs`: 12 of 12 pass (T-139). They use a fake Apple API, a fake `xcodebuild` and a throwaway key.
 - A real Release archive with `CURRENT_PROJECT_VERSION=77` on the command line: the app and its extension both had 77, `PrivacyInfo.xcprivacy` was in the app, and the signature was valid.
 - Not tested: a real key, signing by Apple while the Mac is locked, an upload, Apple's check of the privacy manifest, SSH. BLOCKED: T-140 needs the owner's API key and app entry.
+
+## 2026-12-27: one simple configuration, phase 30
+
+### 30.1 Local ports (T-141, D-175)
+
+`SRT_BIN=… OMP_BIN=… BUN_DIR=… node gateway/scripts/probe-local-ports.mjs`: real omp 19.8.11 under real `srt` 0.0.83, a scripted model and a fake gateway server on this Mac.
+
+| Agent | Mode | Turn with a gateway tool | Two other listeners |
+| --- | --- | --- | --- |
+| omp | all local ports | works | reached (200, 200) |
+| omp | its two ports only | works | refused (403, 403) |
+| Bob, Claude Code | - | not run: not installed on this Mac | - |
+
+So omp and unknown agents get named ports; Bob and Claude Code keep all local ports. The probe has no scripted model for those two yet. The review found that a bare `localhost` in an agent's own host list still opened every port; it is now dropped, and a live test tries ten ways around it. Not fixed: if another process already holds the proxy's port, the agent can reach that process there.
+
+### 30.8 Final review of phase 30 (2026-12-28)
+
+**Defects found and fixed**
+
+| Severity | Defect | Test that failed first |
+| --- | --- | --- |
+| High | An agent could name another project's session: write updates, a title or usage into it, ask for a form in it, or answer `session/new` with its id and take it over (D-183) | `session-owner.test.mjs`, 6 tests |
+| Medium | After a crash, `devices remove` and `revoke-token` sent SIGHUP to whatever program had the old pid, which stops most programs, and left the phone's key in place | `TestAReusedPidIsNotSignalled` (without the fix: "signal: hangup") |
+| Medium | An agent could send phones the gateway's own `_acpcode/*` notifications | `session-owner.test.mjs` |
+| Medium | After a cold launch on the Productivity tab, the drawer showed the Code list, with no way to Tasks. Older than this phase | `SimplifyEndToEndUITests.test3OwnTaskList` |
+| Low | The first screen promised the pair command on "the next screen" (it is two taps away); REFERENCE said that `hosts` fixes `listen EPERM` (it does not) | - |
+
+**Checks**
+
+- `scripts/check.sh`: exit 0. Wire tests 592 of 592, release script tests 12 of 12, Swift packages with no failure. Run again on the final tree with the same result.
+- `ACPCodeTests`, iPhone 17 Pro simulator, after the last change: 1,427 XCTest (1 skipped: needs a device) and 444 Swift Testing, 0 failures.
+- `go test -race -count=1 ./internal/server ./internal/setup`: ok (111 s, 6 s).
+- `ACPCODE_TEST_SRT=<srt 0.0.83> go test ./internal/server -run 'SRT|Srt|Ports|Localhost|Sandbox'`: ok. `TestLiveSRTToolchains` was skipped (it needs a second variable).
+- `node gateway/scripts/probe-local-ports.mjs`: the same table as 30.1.
+- Upgrade: a gateway built from `main` made a config, a project set to act alone, a session set to act alone, a tool each on allow, ask, off and never set, and an enrolled key. The new `setup --yes` converted it and the new gateway opened the same folder. Schema 27, integrity ok; both phones connected; the key was kept; the choices were allow, ask, off and new (ask); the session that acted alone asked the phone.
+- `SimplifyEndToEndUITests` (new, skipped unless its variable is set): 4 of 4 in one run on a new app and a gateway made by `setup`, through TLS with a throwaway certificate. It used a fake agent, a fake MCP server, a stand-in for `srt` and the simulator's Face ID. It pairs with matching digits; allows a request in a session; turns on "Act without asking" and gets no question; adds, finishes and undoes a task on the gateway's list; sets a tool to Allow, Off and Ask; and uses a server for tasks after its preview. The audit log had one automatic approval and one signed source, and the server saw only `list_tasks`.
+- `doctor` and `devices remove` on that gateway: the only fault was the throwaway certificate. The phone's socket closed, and its next try got 401.
+
+**Tests**
+
+| Test | Result |
+| --- | --- |
+| T-141 | PASS for omp. Bob and Claude Code: not run, not installed here; they keep all local ports |
+| T-142, T-143, T-144 | PASS. The login item was only written to test folders |
+| T-145 | PASS |
+| T-146 | PASS in unit tests and the simulator, with a typed code. Not run: a camera, a device |
+| T-147, T-148 | PASS. T-148 with fake container tools |
+| T-149 | PASS |
+| T-150 | PASS. On screen: Tools, the three choices, the session choice. Moving the phone's list and the shell switch: unit tests only |
+| T-151, T-152 | PASS |
+| T-153 | PASS |
+
+**Not run:** a real phone, a real camera, real Face ID and Secure Enclave, Caddy with a client certificate, Bob, Claude Code, a real model, real containers, the login item under launchd, the owner's own config and database, iPad and VoiceOver on the changed screens.
+
+**Left:** one agent process holds all sessions of its project and runner, so it can still name the wrong one of its own (D-183).

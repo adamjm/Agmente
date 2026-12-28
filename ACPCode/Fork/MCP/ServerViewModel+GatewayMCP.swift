@@ -7,7 +7,7 @@ import Foundation
 extension ServerViewModel {
     /// The `_meta` of a session/new: the start mode (FR-34), the MCP key when a set was chosen, and the runner
     /// key when a runner other than the project's own was chosen.
-    func gatewayCreateMeta(forCwd cwd: String, mcpIDs: [String]?, runner: String? = nil, autoApprove: Bool? = nil) async -> [String: ACP.Value] {
+    func gatewayCreateMeta(forCwd cwd: String, mcpIDs: [String]?, runner: String? = nil, autoApprove: Bool = false) async -> [String: ACP.Value] {
         let start = await gatewayStartMeta(forCwd: cwd)
         let mcp = GatewayMCPChoice.sessionNewMeta(isGateway: isGatewayServer, enabledIDs: mcpIDs)
         let runnerMeta = GatewayRunnerMeta.sessionNewMeta(isGateway: isGatewayServer, runner: runner)

@@ -188,7 +188,7 @@ final class GatewayProductivityServiceTests: XCTestCase {
         let caller = FakeWorkspaceCaller()
         caller.on("_acpcode/mcp/rules/list") { _ in throw GatewayProductivityError.notAvailable }
         await assertFails({ $0 == .unavailable }) {
-            _ = try await makeService(caller).servers()
+            _ = try await makeService(caller).toolsServers().map(\.server)
         }
     }
 
@@ -271,10 +271,10 @@ final class GatewayProductivityServiceTests: XCTestCase {
             .object([
                 "revision": .int(revision),
                 "tools": .array([
-                    .object(["name": .string("read_mail"), "title": .string("Read mail"), "class": .string("read"),
-                             "rule": .string("off"), "schemaHash": .string("h-read"), "reviewed": .bool(true)]),
-                    .object(["name": .string("send_mail"), "title": .string("Send mail"), "class": .string("send"),
-                             "rule": .string("off"), "schemaHash": .string("h-send"), "reviewed": .bool(false), "new": .bool(true)]),
+                    .object(["name": .string("read_mail"), "title": .string("Read mail"), "choice": .string("off"),
+                             "canAllow": .bool(true), "schemaHash": .string("h-read"), "isNew": .bool(false)]),
+                    .object(["name": .string("send_mail"), "title": .string("Send mail"), "choice": .string("off"),
+                             "canAllow": .bool(false), "schemaHash": .string("h-send"), "isNew": .bool(true)]),
                 ]),
             ])
         }
@@ -285,24 +285,26 @@ final class GatewayProductivityServiceTests: XCTestCase {
     func testRuleSaveSendsTheRevisionAndTheHashTheOwnerRead() async throws {
         let caller = serversRead(revision: 4)
         let service = makeService(caller)
-        let servers = try await service.servers()
+        let servers = try await service.toolsServers().map(\.server)
         XCTAssertEqual(servers.first?.toReview, 1)
         let read = try XCTUnwrap(servers.first?.tools.first { $0.name == "read_mail" })
         var picked = read
         picked.rule = .runs
+        picked.allowReason = .reads
         try await service.saveRules(serverId: "srv1", tools: [picked])
         let sent = caller.params(of: "_acpcode/mcp/rules/set").first.flatMap { $0 }
         XCTAssertEqual(sent?["revision"]?.intValue, 4)
         let change = sent?["tools"]?.arrayValue?.first
         XCTAssertEqual(change?["name"]?.stringValue, "read_mail")
-        XCTAssertEqual(change?["rule"]?.stringValue, "runs")
+        XCTAssertEqual(change?["choice"]?.stringValue, "allow")
+        XCTAssertEqual(change?["because"]?.stringValue, "reads")
         XCTAssertEqual(change?["reviewedHash"]?.stringValue, "h-read")
     }
 
     func testASendToolCannotBeSavedAsRunsAndNothingIsSent() async throws {
         let caller = serversRead()
         let service = makeService(caller)
-        let read = try await service.servers()
+        let read = try await service.toolsServers().map(\.server)
         var picked = try XCTUnwrap(read.first?.tools.first { $0.name == "send_mail" })
         picked.rule = .runs
         await assertFails({ if case .refused = $0 { return true } else { return false } }) {
@@ -314,22 +316,22 @@ final class GatewayProductivityServiceTests: XCTestCase {
     func testANewToolAcceptedAsOffIsMarkedReviewedWithTheHashShown() async throws {
         let caller = serversRead()
         let service = makeService(caller)
-        let tools = try await service.servers().first?.tools ?? []
+        let tools = try await service.toolsServers().map(\.server).first?.tools ?? []
         try await service.saveRules(serverId: "srv1", tools: tools)
         let changes = caller.params(of: "_acpcode/mcp/rules/set").first.flatMap { $0 }?["tools"]?.arrayValue
         XCTAssertEqual(changes?.map { $0["name"]?.stringValue }, ["send_mail"])
-        XCTAssertEqual(changes?.first?["rule"]?.stringValue, "off")
+        XCTAssertEqual(changes?.first?["choice"]?.stringValue, "off")
         XCTAssertEqual(changes?.first?["reviewedHash"]?.stringValue, "h-send")
     }
 
     func testAScreenOlderThanTheLastReadCannotSave() async throws {
         let caller = serversRead(revision: 4)
         let service = makeService(caller)
-        var shown = try await service.servers().first?.tools ?? []
+        var shown = try await service.toolsServers().map(\.server).first?.tools ?? []
         shown[0].rule = .runs
         let newer = serversRead(revision: 5)
         caller.on("_acpcode/mcp/rules/get") { _ in try newer.gatewayCallNow("_acpcode/mcp/rules/get") }
-        _ = try await service.servers()
+        _ = try await service.toolsServers().map(\.server)
         await assertFails({ $0 == .staleVersion }) {
             try await service.saveRules(serverId: "srv1", tools: shown)
         }
@@ -345,10 +347,115 @@ final class GatewayProductivityServiceTests: XCTestCase {
         XCTAssertNotNil(proposal.blockReason)
     }
 
+    private var rulesSet: String { "_acpcode/mcp/rules/set" }
+
+    private func readMail(_ service: GatewayProductivityService) async throws -> ProdTool {
+        let servers = try await service.toolsServers().map(\.server)
+        return try XCTUnwrap(servers.first?.tools.first { $0.name == "read_mail" })
+    }
+
+    func testAllowWithoutAReasonIsRefusedOnThePhone() async throws {
+        let caller = serversRead()
+        let service = makeService(caller)
+        var picked = try await readMail(service)
+        picked.rule = .runs
+        await assertFails({ if case .refused = $0 { return true } else { return false } }) {
+            try await service.saveRules(serverId: "srv1", tools: [picked])
+        }
+        XCTAssertTrue(caller.params(of: rulesSet).isEmpty)
+    }
+
+    func testAToolTheGatewayDoesNotOfferForAllowIsNeverSentAsAllow() async throws {
+        let caller = serversRead()
+        let service = makeService(caller)
+        let servers = try await service.toolsServers().map(\.server)
+        var picked = try XCTUnwrap(servers.first?.tools.first { $0.name == "send_mail" })
+        picked.rule = .runs
+        picked.allowReason = .reads
+        await assertFails({ if case .refused = $0 { return true } else { return false } }) {
+            try await service.saveRules(serverId: "srv1", tools: [picked])
+        }
+        XCTAssertTrue(caller.params(of: rulesSet).isEmpty)
+    }
+
+    func testAHashThatIsNotTheOneShownSendsNothing() async throws {
+        let caller = serversRead()
+        let service = makeService(caller)
+        var picked = try await readMail(service)
+        picked.rule = .asks
+        picked.schemaHash = "h-other"
+        await assertFails({ $0 == .staleVersion }) {
+            try await service.saveRules(serverId: "srv1", tools: [picked])
+        }
+        XCTAssertTrue(caller.params(of: rulesSet).isEmpty)
+    }
+
+    func testOffOnAReviewedToolSendsNoHashAndAnUnchangedChoiceSendsNothing() async throws {
+        let caller = serversRead()
+        let service = makeService(caller)
+        var picked = try await readMail(service)
+        try await service.saveRules(serverId: "srv1", tools: [picked])
+        XCTAssertTrue(caller.params(of: rulesSet).isEmpty, "off stays off: nothing to send")
+        picked.rule = .asks
+        try await service.saveRules(serverId: "srv1", tools: [picked])
+        picked.rule = .off
+        picked.revision = 5
+        try await service.saveRules(serverId: "srv1", tools: [picked])
+        let off = caller.params(of: rulesSet).last.flatMap { $0 }?["tools"]?.arrayValue?.first
+        XCTAssertEqual(off?["choice"]?.stringValue, "off")
+        XCTAssertNil(off?["reviewedHash"])
+    }
+
+    func testARefusedSaveSaysWhyAndAChangedToolIsNamedAsChanged() async throws {
+        for (refusal, expected) in [
+            (GatewayProductivityError.changed, ProductivityError.changed),
+            (.staleRevision(current: 9), .staleVersion),
+            (.needsReason, .refused(GatewayProductivityError.needsReason.message)),
+        ] {
+            let caller = serversRead()
+            caller.on(rulesSet) { _ in throw refusal }
+            let service = makeService(caller)
+            var picked = try await readMail(service)
+            picked.rule = .asks
+            await assertFails({ $0 == expected }) {
+                try await service.saveRules(serverId: "srv1", tools: [picked])
+            }
+        }
+    }
+
+    func testAConnectionThatChangedSavesNothing() async throws {
+        let caller = serversRead()
+        var current = true
+        let service = makeService(caller, isCurrent: { current })
+        var picked = try await readMail(service)
+        picked.rule = .asks
+        current = false // the person selected another server with this screen still open
+        await assertFails({ if case .refused = $0 { return true } else { return false } }) {
+            try await service.saveRules(serverId: "srv1", tools: [picked])
+        }
+        await assertFails({ if case .refused = $0 { return true } else { return false } }) {
+            _ = try await service.setDefault(serverId: "srv1", enabled: true)
+        }
+        XCTAssertFalse(caller.methods.contains(rulesSet))
+        XCTAssertFalse(caller.methods.contains("_acpcode/mcp/servers/setDefault"))
+    }
+
+    func testAnActRefusalForAnIrreversibleToolNamesTheFix() async {
+        let caller = FakeWorkspaceCaller()
+        caller.on("_acpcode/productivity/act") { _ in
+            throw GatewayProductivityError.rpc(code: -32001, message: "irreversible", reason: "irreversible")
+        }
+        let text = "Set the tool to Allow in Tools to use it."
+        await assertFails({ $0 == .refused(text) }) {
+            _ = try await makeService(caller).addTask(title: "Call", clientId: UUID())
+        }
+        XCTAssertFalse(productivityCanRetrySameId(ProductivityError.refused(text)))
+    }
+
     func testSavingAServerTheOwnerHasNotReadSendsNothing() async {
         let caller = serversRead()
         await assertFails({ $0 == .staleVersion }) {
-            try await makeService(caller).saveRules(serverId: "unknown", tools: [ProdTool(name: "read_mail", title: "Read", toolClass: .read, rule: .runs)])
+            try await makeService(caller).saveRules(serverId: "unknown", tools: [ProdTool(name: "read_mail", title: "Read", rule: .runs, canAllow: true)])
         }
         XCTAssertTrue(caller.params(of: "_acpcode/mcp/rules/set").isEmpty)
     }

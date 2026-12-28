@@ -13,7 +13,7 @@ final class ChatPersistenceThrottleTests: XCTestCase {
         let manager = ACPClientManager(defaults: defaults, shouldStartNetworkMonitoring: false)
         let model = AppViewModel(storage: storage, defaults: defaults, connectionManager: manager, shouldStartNetworkMonitoring: false, shouldConnectOnStartup: false)
         let serverId = UUID()
-        storage.saveServer(ACPServerConfiguration(
+        try! storage.saveServer(ACPServerConfiguration(
             id: serverId, name: "Local", scheme: "ws", host: "localhost:1234", token: "",
             cfAccessClientId: "", cfAccessClientSecret: "", workingDirectory: "/tmp", serverType: .acp
         ))

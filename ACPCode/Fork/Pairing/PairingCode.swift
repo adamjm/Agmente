@@ -1,29 +1,31 @@
 import Foundation
 
-/// A pairing code from the gateway's `pair` command: `acpcode-pair:1?u=<url>&t=<token>&n=<name>` (PLAN 27.1,
-/// FR-104, D-041).
+/// A pairing code from the gateway's `pair` command: `acpcode-pair:2?u=<url>&s=<secret>&n=<name>` (stage 3 of
+/// the simplification plan, D-177, FR-104, D-041).
 ///
 /// The code is read only from the app's own scanner or its paste field. A link that opens the app never
-/// reaches this parser (`DeepLink.isPairingCodeLink`). The parser is strict: version 1 only, exactly the
-/// keys `u`, `t` and `n` (each at most once), one percent-decoding, a `wss://` address with no path, user,
-/// query or fragment, a token of the gateway's format, and a name of 1 to 64 bytes with no control or
-/// format characters. Anything else is refused with one plain sentence.
+/// reaches this parser (`DeepLink.isPairingCodeLink`). The parser is strict: version 2 only, exactly the keys
+/// `u`, `s` and `n` (each at most once), one percent-decoding, a `wss://` address with no path, user, query or
+/// fragment, a secret of the gateway's format, and a name of 1 to 64 bytes with no control or format
+/// characters. A version 1 code is refused with a sentence that asks for a newer gateway. Anything else is
+/// refused with one plain sentence.
 ///
-/// The token is never part of a description, a message or a log line.
+/// The secret is good for one pairing only. It is never part of a description, a message or a log line.
 struct PairingCode: Equatable, CustomStringConvertible {
     static let scheme = "acpcode-pair"
     /// The whole code, after trimming, may be this long in bytes at most.
     static let maxBytes = 2048
     /// The gateway makes 32 random bytes and encodes them as unpadded base64url: 43 characters.
-    static let tokenLength = 43
+    static let secretLength = 43
     static let maxNameBytes = 64
 
     /// The address as the Address field holds it: `host` or `host:port`, with no scheme.
     let host: String
-    let token: String
+    /// The one-time secret. It is sent as the Bearer token of the pairing socket, and nowhere else.
+    let secret: String
     let name: String?
 
-    /// Says which server it is, never the token.
+    /// Says which server it is, never the secret.
     var description: String { "pairing code for \(host)" }
 
     static func parse(_ text: String) -> Result<PairingCode, PairingCodeError> {
@@ -34,7 +36,9 @@ struct PairingCode: Equatable, CustomStringConvertible {
         let prefix = scheme + ":"
         guard trimmed.lowercased().hasPrefix(prefix) else { return .failure(.notPairingCode) }
         let rest = String(trimmed.dropFirst(prefix.count))
-        guard rest.hasPrefix("1?") else {
+        guard rest.hasPrefix("2?") else {
+            // Version 1 codes carried the token the old way. Their gateway must be updated first.
+            if rest.hasPrefix("1?") { return .failure(.gatewayTooOld) }
             // A digit run followed by "?" is a version this app does not read. Anything else is not a code.
             let digits = rest.prefix { $0.isASCII && $0.isNumber }
             let isOtherVersion = !digits.isEmpty && rest.dropFirst(digits.count).hasPrefix("?")
@@ -46,28 +50,28 @@ struct PairingCode: Equatable, CustomStringConvertible {
         var values: [String: String] = [:]
         for part in rest.dropFirst(2).split(separator: "&", omittingEmptySubsequences: false) {
             let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            guard pair.count == 2, ["u", "t", "n"].contains(String(pair[0])), values[String(pair[0])] == nil,
+            guard pair.count == 2, ["u", "s", "n"].contains(String(pair[0])), values[String(pair[0])] == nil,
                   !pair[1].isEmpty
             else { return .failure(.badFields) }
             // One percent-decoding. A malformed escape or bytes that are not UTF-8 make the code unreadable.
             guard let decoded = String(pair[1]).removingPercentEncoding else { return .failure(.badFields) }
             values[String(pair[0])] = decoded
         }
-        guard let rawAddress = values["u"], let token = values["t"] else { return .failure(.badFields) }
+        guard let rawAddress = values["u"], let secret = values["s"] else { return .failure(.badFields) }
 
         let host: String
         switch parseAddress(rawAddress) {
         case .success(let value): host = value
         case .failure(let error): return .failure(error)
         }
-        guard isValidToken(token) else { return .failure(.badToken) }
+        guard isValidSecret(secret) else { return .failure(.badSecret) }
 
         var name: String?
         if let rawName = values["n"] {
             guard isValidName(rawName) else { return .failure(.badName) }
             name = rawName
         }
-        return .success(PairingCode(host: host, token: token, name: name))
+        return .success(PairingCode(host: host, secret: secret, name: name))
     }
 
     /// `wss://host[:port]` with an optional `/`. Returns `host[:port]`.
@@ -100,9 +104,9 @@ struct PairingCode: Equatable, CustomStringConvertible {
         return host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
     }
 
-    /// 43 characters of the base64url alphabet.
-    static func isValidToken(_ token: String) -> Bool {
-        token.utf8.count == tokenLength && token.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    /// 43 characters of the base64url alphabet, which is 32 random bytes with no padding.
+    static func isValidSecret(_ secret: String) -> Bool {
+        secret.utf8.count == secretLength && secret.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
 
     /// 1 to 64 bytes, and no control, format, line or paragraph separator character. Bidirectional
@@ -122,20 +126,22 @@ struct PairingCode: Equatable, CustomStringConvertible {
 enum PairingCodeError: Error, Equatable {
     case tooLong
     case notPairingCode
+    case gatewayTooOld
     case unsupportedVersion
     case badFields
     case badAddress
-    case badToken
+    case badSecret
     case badName
 
     var message: String {
         switch self {
         case .tooLong: return "This code is too long to be a pairing code."
         case .notPairingCode: return "This is not an ACP Code pairing code."
+        case .gatewayTooOld: return "This pairing code needs a newer gateway: update the gateway, then run pair again on your Mac."
         case .unsupportedVersion: return "This pairing code needs a newer version of ACP Code."
         case .badFields: return "This pairing code is damaged or incomplete."
         case .badAddress: return "The address in this pairing code is not a secure address this app can use."
-        case .badToken: return "The access token in this pairing code is not valid."
+        case .badSecret: return "The secret in this pairing code is not valid."
         case .badName: return "The name in this pairing code is not valid."
         }
     }

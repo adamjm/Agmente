@@ -149,5 +149,6 @@ func (s *Server) reloadRevoked() error {
 func (s *Server) ReloadOnSIGHUP(sigs <-chan os.Signal) {
 	for range sigs {
 		_ = s.reloadRevoked()
+		_ = s.reloadDevices()
 	}
 }

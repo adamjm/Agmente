@@ -89,15 +89,20 @@ func decider(who audit.Who) string {
 // resolveProposalUpstream finds the proxy's upstream for one gateway server. It is the same client
 // the proxy uses for that server's tools, so the rules and the secrets are the gateway's own.
 func (s *Server) resolveProposalUpstream(_ context.Context, serverID string) (proposalUpstream, bool) {
+	if serverID == ownServerID {
+		return ownUpstream{s: s}, true // the own list has no client: its tools run in the gateway (D-180)
+	}
 	w := s.wsMCP
 	if w == nil {
 		return nil, false
 	}
-	servers, kept := w.servers([]string{serverID})
-	if len(kept) != 1 || len(servers) != 1 || servers[0].Upstream == nil {
-		return nil, false
+	servers, _ := w.servers([]string{serverID})
+	for _, sv := range servers {
+		if sv.ID == serverID && sv.Upstream != nil {
+			return sv.Upstream, true
+		}
 	}
-	return servers[0].Upstream, true
+	return nil, false
 }
 
 // toolFor returns the catalogue row of a stored proposal's tool, or nil when the server has none.
@@ -201,8 +206,9 @@ func (e *proposalExecutor) approveOne(ctx context.Context, it approveItem) itemR
 		return refusedBy(err)
 	}
 
-	// The server must be up and define the tool as the owner reviewed it. A changed definition is
-	// Off until it is reviewed again (D-140). Listing tools is not a call to the tool.
+	// The server must be up and define the tool as it was when the call was proposed: a tool that
+	// changed since does not run, also when its new definition is reviewed (D-141). Listing tools is
+	// not a call to the tool.
 	up, ok := e.resolve(ctx, p.ServerID)
 	if !ok {
 		return refused("server_offline")
@@ -222,8 +228,14 @@ func (e *proposalExecutor) approveOne(ctx context.Context, it approveItem) itemR
 	if err := proposals.CanApprove(p.Proposal, it.hash, now, rule); err != nil {
 		return refusedBy(err)
 	}
-	// A tool with a catalogue row is here, because the rule above was not Off.
-	if tool == nil || !sameDefinition(live, *tool) {
+	// A tool with a catalogue row is here, because the rule above was not Off. A new tool asks
+	// (D-178), so the owner's approval of the arguments is what lets it run. A proposal stored before
+	// the definition was recorded needs the reviewed definition.
+	want := p.SchemaHash
+	if tool != nil && want == "" && tool.ReviewedHash == tool.SchemaHash {
+		want = tool.SchemaHash
+	}
+	if tool == nil || !sameDefinition(live, p.Tool, want) {
 		return refused("rule_off")
 	}
 
@@ -279,7 +291,8 @@ func (e *proposalExecutor) ruleFor(ctx context.Context, p proposals.Proposal) (s
 	if err != nil {
 		return off, tool, err
 	}
-	if routine == nil || !slices.Contains(routine.ServerIDs, p.ServerID) {
+	// The own list is in every run and is no server a routine picks (D-180).
+	if routine == nil || (p.ServerID != ownServerID && !slices.Contains(routine.ServerIDs, p.ServerID)) {
 		return off, tool, nil
 	}
 	narrow := toolrules.Rule(routine.Narrow[p.ServerID+"/"+p.Tool])
@@ -294,16 +307,16 @@ func toRulesTool(t store.Tool) toolrules.Tool {
 	}
 }
 
-// sameDefinition reports whether the server's live list still holds this tool with the hash the
-// owner reviewed. A tool that is missing, or has another hash, is not the reviewed one.
-func sameDefinition(live []mcpclient.Tool, tool store.Tool) bool {
+// sameDefinition reports whether the server's live list still holds the tool name with the hash
+// want. A tool that is missing, or has another hash, is not the same one; no hash matches nothing.
+func sameDefinition(live []mcpclient.Tool, name, want string) bool {
 	inputs, err := upstream.ToolInputs(live)
 	if err != nil {
 		return false
 	}
 	for _, in := range inputs {
-		if in.Name == tool.Name {
-			return tool.SchemaHash != "" && in.SchemaHash == tool.SchemaHash && tool.ReviewedHash == tool.SchemaHash
+		if in.Name == name {
+			return want != "" && in.SchemaHash == want
 		}
 	}
 	return false

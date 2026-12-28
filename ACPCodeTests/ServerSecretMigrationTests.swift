@@ -74,7 +74,7 @@ final class ServerSecretMigrationTests: XCTestCase {
         let storage = SessionStorage(container: controller.container, keychain: keychain)
         let id = UUID()
         defer { try? keychain.deleteAll(serverId: id) }
-        storage.saveServer(ACPServerConfiguration(
+        try! storage.saveServer(ACPServerConfiguration(
             id: id, name: "new", scheme: "wss", host: "gateway.example.com",
             token: "new-token", cfAccessClientId: "", cfAccessClientSecret: "",
             workingDirectory: "/", serverType: .acp

@@ -30,8 +30,9 @@ final class ServerLifecycleController {
         storage.fetchServers()
     }
 
-    func persistServer(_ server: ACPServerConfiguration) {
-        storage.saveServer(server)
+    /// Saves the server. Throws when it cannot be saved, so a pairing can say so (simplify stage 3).
+    func persistServer(_ server: ACPServerConfiguration) throws {
+        try storage.saveServer(server)
     }
 
     func enqueuePendingDisconnect(_ serverId: UUID) {

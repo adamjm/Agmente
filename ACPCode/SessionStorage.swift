@@ -50,7 +50,13 @@ final class SessionStorage {
         return request
     }
     
-    init(container: NSPersistentContainer, keychain: KeychainStore = .shared, identities: ClientIdentityStore = .shared) {
+    /// Runs before a server is committed. The simulator's Keychain and Core Data do not fail on their own, so tests
+    /// pass one that throws.
+    private let beforeServerCommit: () throws -> Void
+
+    init(container: NSPersistentContainer, keychain: KeychainStore = .shared, identities: ClientIdentityStore = .shared,
+         beforeServerCommit: @escaping () throws -> Void = {}) {
+        self.beforeServerCommit = beforeServerCommit
         self.container = container
         self.keychain = keychain
         self.identities = identities
@@ -79,6 +85,11 @@ final class SessionStorage {
         sessionsCacheLock.unlock()
     }
 
+    /// Why a server could not be saved, when the store itself refused it.
+    enum StorageFailure: Error, Equatable {
+        case cannotInsertServer
+    }
+
     /// Every write in this class saves through here, so a write always clears the session cache.
     private func saveViewContext() throws {
         invalidateSessionsCache()
@@ -86,10 +97,11 @@ final class SessionStorage {
     }
 
     /// In-memory store for tests and previews. Uses its own Keychain service so it never touches real secrets.
-    static func inMemory() -> SessionStorage {
+    static func inMemory(beforeServerCommit: @escaping () throws -> Void = {}) -> SessionStorage {
         let controller = PersistenceController(inMemory: true)
         let scope = "com.acpcode.inmemory.\(UUID().uuidString)"
-        return SessionStorage(container: controller.container, keychain: KeychainStore(service: scope), identities: ClientIdentityStore(labelPrefix: scope))
+        return SessionStorage(container: controller.container, keychain: KeychainStore(service: scope),
+                              identities: ClientIdentityStore(labelPrefix: scope), beforeServerCommit: beforeServerCommit)
     }
 
     /// Secret for a server: the Keychain first, then a Core Data value that could not be migrated yet.
@@ -131,51 +143,66 @@ final class SessionStorage {
         }
     }
     
-    /// Save or update a server configuration.
-    func saveServer(_ server: ACPServerConfiguration) {
+    /// Saves a server, its secrets included. Every failure is thrown, and leaves the server as it was, so a caller
+    /// that must not report success (a pairing, simplify stage 3) can undo what it made. A caller that keeps going
+    /// can write `try?`.
+    func saveServer(_ server: ACPServerConfiguration) throws {
+        let fields: [(KeychainStore.Field, String)] = [
+            (.token, server.token),
+            (.cfAccessClientId, server.cfAccessClientId),
+            (.cfAccessClientSecret, server.cfAccessClientSecret),
+        ]
+        // Read first: if the old values cannot be read, nothing is changed.
+        let before = try fields.map { field, _ in (field, try keychain.get(serverId: server.id, field: field)) }
+        do {
+            try writeServer(server, secrets: fields)
+        } catch {
+            // A half-made record would go out with the next save, and a new token would stay for a server that did
+            // not change.
+            viewContext.rollback()
+            for (field, value) in before { try? keychain.set(value ?? "", serverId: server.id, field: field) }
+            throw error
+        }
+    }
+
+    private func writeServer(_ server: ACPServerConfiguration, secrets: [(KeychainStore.Field, String)]) throws {
         let request = NSFetchRequest<StoredServer>(entityName: "StoredServer")
         request.predicate = NSPredicate(format: "id == %@", server.id as CVarArg)
-        
-        do {
-            let results = try viewContext.fetch(request)
-            let stored: StoredServer
-            if let existing = results.first {
-                stored = existing
-            } else {
-                guard let newServer = insertStoredServer() else { return }
-                stored = newServer
-                stored.id = server.id
-            }
-            
-            stored.name = server.name
-            stored.scheme = server.scheme
-            stored.host = server.host
-            // Secrets go to the Keychain; Core Data keeps nil (FR-10).
-            for (field, value) in [
-                (KeychainStore.Field.token, server.token),
-                (.cfAccessClientId, server.cfAccessClientId),
-                (.cfAccessClientSecret, server.cfAccessClientSecret),
-            ] {
-                try? keychain.set(value, serverId: server.id, field: field)
-                ServerSecretMigration.setValue(nil, on: stored, field)
-            }
-            stored.serverType = server.serverType.rawValue
-            stored.localOnly = server.localOnly
-            stored.spkiPins = server.spkiPins.isEmpty ? nil : server.spkiPins
-            let sanitizedWorkingDirectory = Self.normalizedWorkingDirectory(server.workingDirectory)
-            // The model requires a value; a blank one is stored as "", or the whole save fails.
-            stored.workingDirectory = sanitizedWorkingDirectory ?? ""
 
-            // Keep the working directory history in sync with the server's configured default.
-            var usedDirectories = (stored.usedWorkingDirectories as? [String]) ?? []
-            if let sanitizedWorkingDirectory, !usedDirectories.contains(sanitizedWorkingDirectory) {
-                usedDirectories.insert(sanitizedWorkingDirectory, at: 0)
-            }
-            stored.usedWorkingDirectories = usedDirectories as NSArray
-
-            try saveViewContext()
-        } catch {
+        let results = try viewContext.fetch(request)
+        let stored: StoredServer
+        if let existing = results.first {
+            stored = existing
+        } else {
+            guard let newServer = insertStoredServer() else { throw StorageFailure.cannotInsertServer }
+            stored = newServer
+            stored.id = server.id
         }
+
+        stored.name = server.name
+        stored.scheme = server.scheme
+        stored.host = server.host
+        // Secrets go to the Keychain; Core Data keeps nil (FR-10).
+        for (field, value) in secrets {
+            try keychain.set(value, serverId: server.id, field: field)
+            ServerSecretMigration.setValue(nil, on: stored, field)
+        }
+        stored.serverType = server.serverType.rawValue
+        stored.localOnly = server.localOnly
+        stored.spkiPins = server.spkiPins.isEmpty ? nil : server.spkiPins
+        let sanitizedWorkingDirectory = Self.normalizedWorkingDirectory(server.workingDirectory)
+        // The model requires a value; a blank one is stored as "", or the whole save fails.
+        stored.workingDirectory = sanitizedWorkingDirectory ?? ""
+
+        // Keep the working directory history in sync with the server's configured default.
+        var usedDirectories = (stored.usedWorkingDirectories as? [String]) ?? []
+        if let sanitizedWorkingDirectory, !usedDirectories.contains(sanitizedWorkingDirectory) {
+            usedDirectories.insert(sanitizedWorkingDirectory, at: 0)
+        }
+        stored.usedWorkingDirectories = usedDirectories as NSArray
+
+        try beforeServerCommit()
+        try saveViewContext()
     }
 
     /// Trims whitespace from a working directory. Returns `nil` when the result is empty so we don't
@@ -198,7 +225,7 @@ final class SessionStorage {
             }
             try? keychain.deleteAll(serverId: id)
             try? identities.delete(serverId: id)
-            try? MCPServersModel.deleteStoredData(serverId: id)
+            try? LegacyPhoneMCPStore.deleteStoredData(serverId: id)
             ProductivityCache.forgetServer(id)
             // The approval key and its pins belong to this server only (D-161).
             DeviceApprovalPins.remove(serverId: id)

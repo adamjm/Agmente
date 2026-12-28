@@ -102,10 +102,10 @@ All findings come from the review doc and from code at the versions below. Sourc
 | FR-35 | The app shows a clear error when the agent needs authentication. | Should | 4 |
 | FR-36 | "Delete session" calls `session/delete` when the agent advertises it. | Could | 4 |
 | FR-37 | The app renders inbound `image`, `resource` (image blob) and `resource_link` (image URI) content with ImageIO downsampling and a MIME allow-list. | Must | 5 |
-| FR-38 | The gateway issues short-lived signed URLs for project files. It refuses paths outside the project root, including through symlinks. | Must | 5 |
+| FR-38 | Replaced by FR-86 (D-176): the files host and signed URLs are removed. The gateway issues short-lived signed URLs for project files. It refuses paths outside the project root, including through symlinks. | Must | 5 |
 | FR-39 | The app shows agent HTML in a sandboxed `WKWebView`: non-persistent data store, injected CSP, a content rule list that blocks network loads, navigation locked to the preview scheme, scripts off by default. | Must | 5 |
-| FR-40 | The app keeps a list of client-owned MCP servers only the phone knows (HTTP, with headers in the Keychain), and sends its enabled entries on the next `session/new` or `session/resume` when the agent advertises `mcpCapabilities.http`. The gateway's own list is not in the app (FR-41, D-107). | Should | 6 |
-| FR-41 | Two parts. (a) The gateway exposes Bob's MCP config: list servers and set `disabled` and `alwaysAllow` in `mcp.json` (D-084, D-089). (b) The gateway owns a global list of MCP servers (D-107) that the Mac admin edits with `acpcode-gateway mcp-server`. The phone lists it with no secret, command or query, and picks servers per session by id. The gateway resolves the ids, sends the entries to the agent in the session request, stores each session's set, and refuses a change while a turn is open. The gateway never writes an MCP server into a file (D-084). | Should | 6 |
+| FR-40 | Replaced by FR-118 (D-178): the phone owns no MCP list. The app keeps a list of client-owned MCP servers only the phone knows (HTTP, with headers in the Keychain), and sends its enabled entries on the next `session/new` or `session/resume` when the agent advertises `mcpCapabilities.http`. The gateway's own list is not in the app (FR-41, D-107). | Should | 6 |
+| FR-41 | Replaced by FR-118 and FR-119 (D-178). Two parts. (a) The gateway exposes Bob's MCP config: list servers and set `disabled` and `alwaysAllow` in `mcp.json` (D-084, D-089). (b) The gateway owns a global list of MCP servers (D-107) that the Mac admin edits with `acpcode-gateway mcp-server`. The phone lists it with no secret, command or query, and picks servers per session by id. The gateway resolves the ids, sends the entries to the agent in the session request, stores each session's set, and refuses a change while a turn is open. The gateway never writes an MCP server into a file (D-084). | Should | 6 |
 | FR-42 | The gateway acts as one aggregating MCP server that filters `tools/list` and `tools/call` by per-tool toggles. | Could | 6 |
 | FR-43 | The gateway exposes skills: list, put and delete, with name validation, a size cap and atomic writes. The app requires Face ID to save a skill. | Should | 6 |
 | FR-44 | The app supports ACP elicitation forms. | Should | 6 |
@@ -119,7 +119,7 @@ All findings come from the review doc and from code at the versions below. Sourc
 | FR-52 | The gateway has at most one productivity workspace project, runs only the configured `omp` runners in it, and only under `srt`. | Must | 10 |
 | FR-53 | A workspace session receives one MCP server, the gateway proxy. Server URLs, commands and secrets never reach the agent or the phone. Phone MCP entries are refused there. | Must | 10 |
 | FR-54 | The proxy requires a per-session token and listens on loopback only. | Must | 10 |
-| FR-55 | Each tool is Runs, Asks or Off. A new or changed tool is Off. Off tools are not listed and a call to one is refused. | Must | 10 |
+| FR-55 | Partly replaced by FR-119 (D-178): a new or changed tool asks, and is not Off. Each tool is Runs, Asks or Off. A new or changed tool is Off. Off tools are not listed and a call to one is refused. | Must | 10 |
 | FR-56 | An Asks call in a live session is held until the owner answers; no answer runs nothing. | Must | 12 |
 | FR-57 | An Asks call in a routine run is stored with its exact arguments and executed at most once, only after approval of those arguments. It expires otherwise. | Must | 12 |
 | FR-58 | A rehearsal executes no tool that is not classed `read`, and its records can never execute. | Must | 12 |
@@ -168,14 +168,25 @@ All findings come from the review doc and from code at the versions below. Sourc
 | FR-101 | An agent version holds up to 8 skills. | Should | 25 |
 | FR-102 | Each runner may have its own isolation kind, and the app shows it. | Must | 26 |
 | FR-103 | The workspace runs a harness other than omp only with a current probe record in which every cell passed. | Must | 26 |
-| FR-104 | The owner pairs a phone by scanning a code. An opened link never adds a server. | Should | 27 |
+| FR-104 | Replaced by FR-116 and FR-117 (D-177). The owner pairs a phone by scanning a code. An opened link never adds a server. | Should | 27 |
 | FR-105 | The app has one new-session sheet, one approvals inbox and one badge component, and a status dot means status only. | Should | 27 |
-| FR-106 | A host command turns the productivity area on: it finds the programs, makes the workspace, adds the runners and the block, and checks the result before it writes. It shows the change, asks, and keeps a backup. | Should | 28 |
+| FR-106 | Replaced by FR-114 (D-176). A host command turns the productivity area on: it finds the programs, makes the workspace, adds the runners and the block, and checks the result before it writes. It shows the change, asks, and keeps a backup. | Should | 28 |
 | FR-107 | The setup never prints, stores or takes a key as an argument, and no socket method can run it or change the config. | Must | 28 |
 | FR-108 | The gateway gives the workspace's omp agents the saved model settings at each start. | Should | 28 |
 | FR-109 | The app says when Productivity is off on a gateway, how to turn it on, and lets the person hide the tab. | Should | 28 |
 | FR-110 | A host command builds the app, signs it with an App Store Connect API key and sends it to TestFlight, with no sign-in in Xcode and with the screen locked. It uploads only when told to. | Should | 29 |
 | FR-111 | The API key is never printed, never an argument and never in the repository, and only its owner can read it. | Must | 29 |
+| FR-112 | An agent under `srt` reaches only the local ports it needs, where its probe has passed. The gateway decides this, not the person. | Must | 30 |
+| FR-113 | The config needs only the projects folder and the agents. Programs, devices and known hosts are not in it. | Must | 30 |
+| FR-114 | `setup` writes the config and converts an old one. It shows the result, asks, keeps a backup, and leaves the old file working if anything fails. What it cannot convert, it refuses by name. | Must | 30 |
+| FR-115 | `doctor` says in one line per check what is wrong and how to fix it. | Must | 30 |
+| FR-116 | `pair` connects a phone and enrols its key in one action, with no restart, only after a person at the Mac confirms six digits that both screens show. | Must | 30 |
+| FR-117 | A pairing code alone gives no access, works once and expires after 5 minutes. A key offered with no `pair` running is refused. | Must | 30 |
+| FR-118 | MCP servers live on the gateway only. No agent receives a server's address or secret, whatever its isolation. | Must | 30 |
+| FR-119 | A tool is Off, Ask or Allow. No path sets Allow for a tool that sends, or without the owner's reason that it reads or can be undone. A new or changed tool asks. | Must | 30 |
+| FR-120 | Acting without asking is a setting of one session. It is never remembered, and no project has it. | Must | 30 |
+| FR-121 | The gateway has its own task list, which works with no MCP server. | Must | 30 |
+| FR-122 | A server is used for tasks or the calendar after the owner saw a sample of what is read and signed it. No mapping file is needed. | Must | 30 |
 
 ### 4.2 Non-functional
 
@@ -214,8 +225,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Key rules:
 
 - Only Caddy faces the internet. The gateway listens on loopback. Mutual TLS at Caddy and a bearer token at the gateway (D-003).
 - The phone speaks ACP to the gateway, plus `_acpcode/*` extension methods (D-002).
-- Each project runs in its own container. Bob and git run there, never in the gateway process (D-008).
-- The gateway never approves a tool call (D-009).
+- Each project's agent runs in its own container, or under the sandbox `srt` (the default, D-122). Bob and git run there, never in the gateway process (D-008).
+- The gateway never approves a tool call on its own (D-009). The two exceptions are the owner's standing choices: a session set to act without asking (D-128, D-179), and a tool set to Allow, which the proxy runs (D-140, D-178).
 
 ## 6. Interfaces
 
@@ -231,14 +242,14 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Key rules:
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `_acpcode/projects/list` | — | `{ projects: [{ id, name, path, defaultMode, runner, autoApprove }] }` (`runner` is the project's default agent, D-116, D-125; `autoApprove` is false unless the owner switched it on, D-124) (`denyPaths`, `watchSkip`, `parentId` and `branch` are added to a project only when not empty; `parentId` and `branch` mark a worktree project, D-125) |
+| `_acpcode/projects/list` | — | `{ projects: [{ id, name, path, defaultMode, runner }] }`. `runner` is the project's default agent (D-116, D-125). `denyPaths`, `watchSkip`, `parentId` and `branch` are added only when not empty (D-125). `ownMcp: true` marks a project whose `.bob/mcp.json` holds servers (D-178). `autoApprove` is gone (D-179) |
 | `_acpcode/projects/create` | `{ name, path, runner?, defaultMode?, denyPaths?, watchSkip?, createFolder?, gitInit?, gitRemote?, credentialId? }` | `{ project, git? }` (`denyPaths`: additions to the secret deny-list, D-050; `watchSkip`: folders the git watcher leaves out, D-065; `gitInit`, `gitRemote` (https, allow-listed host) and `credentialId` need `createFolder: true` and run `git init -b main` and `git remote add origin` in the new folder, D-105; `git` is `{initialized, remote, branch, unborn}` and only present when `gitInit` is set; each returned only when not empty) |
 | `_acpcode/projects/addDenyPaths` | `{ projectId, denyPaths }` | `{ project }`: adds to the deny-list; never removes; same rules as create; 32 in total (D-066) |
 | `_acpcode/projects/addWatchSkip` | `{ projectId, watchSkip }` | `{ project }`: adds to the watcher's skip list; never removes; same rules as create; 32 in total (D-066) |
-| `_acpcode/projects/setAutoApprove` | `{ projectId, enabled }` | `{ project }`: `enabled` must be a boolean. With it on, the gateway answers this project's permission requests with an allow option (`allow_once`, else `allow_always`) and the phones are not asked; `approval_answered` carries `answeredBy: "auto"`. Off by default; full scope only (D-124) |
-| `_acpcode/projects/createWorktree` | `{ projectId, runner? }` | `{ project }`: the new child project `{ id, name, path, defaultMode, runner, autoApprove, parentId, branch }`. `path` is the parent's path plus `-<runner>-<8 hex>`; `branch` is `acpcode/<runner>/<8 hex>`, from the parent's current HEAD; `runner` is the one chosen, else the parent's; `name` is `<parent name> (<runner name>)`. `-32602` when the project is not a git repository with a commit, is itself a worktree project, the runner is not configured, or the folder cannot be made. The caller then sends `session/new` with `cwd` set to the child's path (FR-48, D-125) |
-| `_acpcode/sessions/setAutoApprove` | `{ sessionId, enabled }`: `enabled` is `true`, `false` or `null` (inherit) | `{ sessionId, enabled, effective }`: `enabled` is the stored tri-state, `effective` the value that applies to the next request. Overrides the project's switch for one session. Other types are `-32602`; an unknown session is `-32602` with `data.reason: "unknown_session"`. Full scope only (`-32003` otherwise). Audit `session_updated` (D-128, amends D-124) |
-| `_acpcode/sessions/index` | `{ projectId? }` | `{ sessions: [{ sessionId, projectId, title, status, lastActivity, headSeq, unread, usage?, stalled, lastEventAt, runner?, autoApprove? }] }` (`autoApprove` is the session's stored setting, true or false, omitted for inherit; D-128) (`runner` is the session's recorded runner, else its project's runner, omitted when none, FR-50, D-125; D-030; `stalled` and `lastEventAt` D-106: `stalled` is true for a running turn with no event for `limits.stallSeconds` and no open approval, a flag only; `lastEventAt` is the stored `lastActivity`, the time of the session's last logged event, so it does not change across a restart) |
+| `_acpcode/projects/setAutoApprove` | — | Removed (D-179): method not found (`-32601`). A project has no switch for acting without asking; only a session does (`_acpcode/sessions/setAutoApprove`) |
+| `_acpcode/projects/createWorktree` | `{ projectId, runner? }` | `{ project }`: the new child project `{ id, name, path, defaultMode, runner, parentId, branch }`. `path` is the parent's path plus `-<runner>-<8 hex>`; `branch` is `acpcode/<runner>/<8 hex>`, from the parent's current HEAD; `runner` is the one chosen, else the parent's; `name` is `<parent name> (<runner name>)`. `-32602` when the project is not a git repository with a commit, is itself a worktree project, the runner is not configured, or the folder cannot be made. The caller then sends `session/new` with `cwd` set to the child's path (FR-48, D-125) |
+| `_acpcode/sessions/setAutoApprove` | `{ sessionId, enabled }`: `enabled` is `true` or `false`; `null` means `false` (D-179) | `{ sessionId, enabled, effective }`, the last two always the same. The session acts without asking only while this is `true`, and nothing is carried to another session. It cannot be turned on in the productivity workspace (D-142). Full scope only (`-32003` otherwise). Other types are `-32602`; an unknown session is `-32602` with `data.reason: "unknown_session"`. Audit `session_updated` (D-128, amended by D-179) |
+| `_acpcode/sessions/index` | `{ projectId? }` | `{ sessions: [{ sessionId, projectId, title, status, lastActivity, headSeq, unread, usage?, stalled, lastEventAt, runner?, autoApprove }] }` (`autoApprove` is always `true` or `false` (D-179)) (`runner` is the session's recorded runner, else its project's runner, omitted when none, FR-50, D-125; D-030; `stalled` and `lastEventAt` D-106: `stalled` is true for a running turn with no event for `limits.stallSeconds` and no open approval, a flag only; `lastEventAt` is the stored `lastActivity`, the time of the session's last logged event, so it does not change across a restart) |
 | `_acpcode/sessions/read` | `{ sessionId, seq }` | `{ lastSeenSeq }`: the identity's read marker, which only moves forward (D-030) |
 | `_acpcode/sessions/stop` | `{ sessionId, scope: "turn" \| "agent", force? }` (scope defaults to `turn`; `force` is for scope `agent`) | `{ outcome, stoppedSessions: [sessionId] }`, `outcome` one of `not_running`, `cancelled` (turn only: the prompt ended as cancelled within 10 s), `still_running` (turn only: no end within 10 s; nothing else done), `stopped` (agent: the agent is terminated, its container removed by name, each open prompt ended as stopped, open approvals cancelled). Scope `agent` with another session running in the project and no `force` is `-32001` with `data: {reason: "busy_elsewhere", otherSessions: [{sessionId, status}]}` and changes nothing. Unknown session: `-32602` with `data.reason: "unknown_session"`. Removal failure: `-32000` with `data.reason: "remove_failed"`. A repeated stop is `not_running`, with no error. The gateway never stops a turn on its own. (D-106) |
 | `_acpcode/sessions/delete` | `{ sessionId }` | `{ deleted: true, agent: bool }`. Removes the session, its events and its read markers, so it leaves the index of every device. When the agent has the session open it is sent `session/delete` first (5 s at most); `agent` is true when it accepted. A refusal or silence from the agent does not stop the removal. A session with a turn running or an approval open is `-32001` and stays. Unknown session: `-32602` with `data.reason: "unknown_session"`. It starts no agent. (D-127) |
@@ -256,15 +267,16 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Key rules:
 | `_acpcode/git/push` | `{ projectId, credentialId, branch?, confirm: true, allowSecretFiles? }` | `{ pushed, branch, commit, remote }`: four one-off containers, only the push has network; refused when a remote is off the allow-list or a file looks like a secret (D-105) |
 | `_acpcode/git/changed` (notification) | `{ projectId, hash }` | — (sent to sockets that called `git/status` for the project, D-037) |
 | `_acpcode/push/register`, `_acpcode/push/unregister` | `{ deviceToken, environment }` (`sandbox` or `production`), none | `{}` (D-052; the token is kept per identity and device) |
-| `_acpcode/files/url` | `{ projectId, path }` | `{ url, expiresAt }`: `url` is `https://<files.host>/f/<token>`; `path` is relative to the project and must pass D-063; refusals are `-32602`, a disabled feature `-32000` (D-061, D-062) |
+| `_acpcode/files/url` | — | Removed (D-176): the files host and its signed URLs are gone. Files are read with `files/list` and `files/read` (D-166) |
 | `_acpcode/files/upload` | `{ projectId, path, contentBase64 }`: `path` is one file name; the decoded file is at most 10 MiB (D-115, raised by D-117) | `{ path, bytes }`; refusals are `-32602` with fixed text, and nothing is written; `-32000` while another upload to the project is in flight |
 | `_acpcode/files/stat` | `{ projectId, path }` | `{ exists }`, plus `size` and `sha256` for a regular file the upload would accept (D-115) |
 | `_acpcode/files/list` (extension `files2`) | `{ projectId, path?, cursor? }` | `{ path, entries: [{ name, kind, size, modified, hidden? }], nextCursor?, truncated? }`: one level, 500 a page. `.git` is left out; a secret name has `hidden: true` and no size (FR-86, D-166) |
 | `_acpcode/files/read` (extension `files2`) | `{ projectId, path, offset?, length?, etag? }`: `length` at most 262144 | `{ contentBase64, offset, size, etag, eof, mime, modified }`. `-32001` `reason: "changed"` when the file is not the one `etag` names. At most 100 MiB; never a secret file |
 | `_acpcode/artifacts/list` (extension `files2`) | `{ sessionId }` or `{ runId }` | `{ projectId, artifacts: [{ path, size, modified, turn }], truncated? }`: files changed during one of the session's turns, newest first, at most 500 (FR-87) |
-| `_acpcode/mcp/list` | `{ projectId }` | `{ servers }` (D-084, D-085) |
-| `_acpcode/mcp/set` | `{ projectId, name, disabled, alwaysAllow?, source? }`: `alwaysAllow` allowed per D-089; `source` is `project` or `home`, and when left out the project's file is tried first | `{ servers }`: changes `disabled` and `alwaysAllow` of a server already in the file only (D-084, D-085, D-086) |
+| `_acpcode/mcp/list` | — | Removed (D-178): the phone owns no MCP list, and the gateway does not edit a project's `mcp.json` |
+| `_acpcode/mcp/set` | — | Removed (D-178) |
 | `_acpcode/mcp/servers/list` | — | `{ servers: [{ id, name, transport, url?, defaultEnabled }] }`: the gateway's own list (D-107); no secret, command, argument or header name; a URL with a query or credentials is shown as scheme and host |
+| `_acpcode/mcp/servers/setDefault` | `{ id, enabled }` | `{ id, defaultEnabled }`: whether the server is given to new sessions. Full scope, with no signature: tool choices still decide what runs (D-178). Changes nothing else of the entry |
 | `_acpcode/mcp/servers/put`, `_acpcode/mcp/servers/delete` (extension `mcpAdmin`) | `put`: `{ entry, signature }`, `entry` is the JSON text of one entry; `delete`: `{ id, signature }`. `signature` is `{ nonce, expires, sig }` by the calling device's enrolled key (D-161, D-163) | `put`: `{ id }`. A secret left out is kept only while the URL or command is unchanged. `sandbox: "none"` is `host_only`. Before D-163 both were `admin_only` |
 | `_acpcode/mcp/servers/test` | `{ id }` | `{ ok, tools: [{ name, description }], error? }`: `initialize` and `tools/list` only, 20 s, one at a time (FR-96) |
 | `_acpcode/device/key` | — | `{ enrolled, device, fingerprint? }` for the calling device |
@@ -277,32 +289,60 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Key rules:
 | `_acpcode/productivity/today`, `_acpcode/productivity/tasks` | — | Today's events, tasks and flags, or the task sections, built from the cache of mapped `read`+`runs` tools, without a model (FR-63, D-145, D-155). Each source carries an error code when it could not be read. `configured: false` when no server has a mapping. Full scope only; method not found without the `productivity` block. Events and tasks may carry `assistantNote {text, runId, created, by: "assistant"}`. On `tasks`, `{cursor?}`: with no cursor Later is whole; `""` returns its first 20; `nextCursor` (opaque) is absent on the last page; a cursor the gateway could not issue is `-32602` |
 | `_acpcode/productivity/upcoming` | `{ days? }` | the next days with their events, due tasks and routines. `worthPlanning`: at most 5 of those tasks with reason `missing_preparation` (with `assistantNote`) or `no_time_set_aside`. Events and tasks may carry `missingPreparation {text, runId, created, by: "assistant"}` and the flag `missing_preparation`; proposal summaries may carry `tentative {serverId, kind, itemId}` |
 | `_acpcode/productivity/refresh` | — | reads the servers again; `-32001` `reason: "too_soon"` when asked again at once |
-| `_acpcode/productivity/act` | `{ action: "task_add", title, due?, clientId }` or `{ action: "task_done", serverId, itemId, clientId? }` | one upstream call per tap through the server's mapping. Refused `-32001` (`irreversible`, `rule_off`, `no_mapping`, `server_offline`) or `-32602` (`unknown_item`); `-32603` (`no_reply`, `tool_error`, `bad_reply`) when the call was made and did not succeed. A `task_add` result may have an empty `id` until the next read. A `clientId` is remembered for 7 days across restarts; reused for a different request it is `-32602` `client_id_reused` (D-157). An error with no upstream call carries `data.reason` `not_sent`, or `in_progress` while the same `clientId` is being handled |
+| `_acpcode/productivity/act` | `{ action: "task_add", title, due?, clientId }` or `{ action: "task_done", serverId, itemId, clientId? }` | `{ item }`. A server whose mapping can add a task takes new tasks, else the gateway keeps them itself (`serverId: "gateway"`, D-180). For a server it is one upstream call per tap through its mapping. Refused `-32001` (`irreversible`, `rule_off`, `no_mapping`, `server_offline`) or `-32602` (`unknown_item`); `-32603` (`no_reply`, `tool_error`, `bad_reply`) when the call was made and did not succeed. A `task_add` result may have an empty `id` until the next read. A `clientId` is remembered for 7 days across restarts; reused for a different request it is `-32602` `client_id_reused` (D-157). An error with no upstream call carries `data.reason` `not_sent`, or `in_progress` while the same `clientId` is being handled |
+| `_acpcode/productivity/act` with `{ action: "task_undo", serverId: "gateway", itemId, clientId? }` | `{ item }`: reopens a finished task on the gateway's own list (D-180). A task on another server is not undone here |
+| `_acpcode/productivity/source/propose` | `{ serverId, kind: "tasks" \| "events", tool? }` | `{ tool, needsAllow, mapping, mappingHash, sample: [{title, start?, due?}] (at most 5), problems, writes: {task_add, task_done} }`. Stores nothing. It calls a reading tool only when the owner has set it to Allow because it reads. One at a time, 20 s (D-180) |
+| `_acpcode/productivity/source/set` | `{ serverId, kind, mapping, signature }`: `signature` is the device key's, action `source_set`, over the SHA-256 of `<serverId>\n<kind>\n<mapping>` | `{ sources }`. Refused while `problems` is not empty. Stores the mapping and refreshes it (D-180) |
+| `_acpcode/productivity/source/clear` | `{ serverId, kind }`, no signature | `{ sources }`. Only takes a source away (D-180) |
+| `_acpcode/productivity/info` | — | Adds `sources: { tasks, events }`, each a server id or null. A server that can add a task takes new tasks in place of the gateway's own list; the gateway's own tasks stay visible (D-180) |
 | `_acpcode/productivity/plan` | `{ serverId, itemId }` or `{ noteId }` | `{ sessionId }`: a session in the workspace, on the runner without shell, asked to plan one task. In it every tool that is not class `read` is held for approval, also after a reload (D-162). One start at a time, one per task per minute, 10 per hour (`-32001` `too_soon`); `-32015` with `data.sessionId` when the session exists and the prompt was not sent; full scope only |
-| `_acpcode/mcp/rules/get`, `set` (the `reversible` field) | each tool `reversible?: bool` | Every tool in `get` has `reversible`. In `set`, absent keeps the stored value, and a class change clears it. Turning it on needs `reviewedHash` for an unreviewed definition. `runs` on an irreversible tool is `-32001` `irreversible_runs` (D-160) |
+| `_acpcode/mcp/rules/list`, `get`, `set` | `list`: none. `get`: `{ serverId }`. `set`: `{ serverId, revision, tools: [{ name, choice: "off" \| "ask" \| "allow", because?: "reads" \| "undoable", reviewedHash? }] }`, saved all or nothing. `ask` and `allow` need `reviewedHash` (`review_required`, `changed`); `allow` needs `because` (`needs_reason`) and is refused for a tool of class `send` (`send_cannot_run`); an old `revision` is `stale_revision`. `ask` keeps the tool's class and reversibility (D-178) | `list`: `{ servers }`, each with counts of `allow`, `ask`, `off` and `new`. `get`: `{ revision, tools }`, each with `choice`, `isNew`, `canAllow`, `name`, `title`, `description`, `inputSchema` and `schemaHash`. `set`: `{ revision }`. The extension `toolChoice` is present whenever the proxy is configured |
 | `_acpcode/productivity/changed` (notification) | `{ what }`: `items`, `proposals`, `routines` or `rules` | No content. Sent to full-scope sockets that read a productivity method, coalesced to one send per kind per 500 ms |
 
 Shapes are a draft. Each phase confirms them in its plan notes and records changes in DECISIONS.md.
 
+Pairing is not a method. A phone opens `/pair` with the pairing secret as its bearer token, and the Mac's control socket (`<stateDir>/control.sock`) serves the `pair` command (FR-116, FR-117, D-177).
+
 ### 6.3 Gateway config file
 
-JSON, path from `--config`. Example: `gateway/config.example.json`; the Mac example is `gateway/config.mac.example.json`. Keys: `listen` (`host`, `port`), `trustProxy`, `tokens` (`id`, `identity`, `sha256`), `agent` (`command`, `envPassthrough`) or `runners` (a map of runner id to `command`, `envPassthrough`, optional `name`, `image`, `secretsFile`, `allowedDomains` and `allowRead`; D-116, D-126), `projects.roots`, `stateDir` (absolute; the database and project homes, D-024), `runner` (`kind` `podman` with `image` and optional `podman`, `containerUid`, `containerGid` (D-051), or `apple` (D-079) with `image` (full name, for example `localhost/acpcode-bob:2.0.9`), optional `container` (absolute path to the Apple `container` CLI; default `container`), optional `dns` (an IP address of a nameserver, for the container; D-080, D-081), and optional `containerUid`/`containerGid` (D-051; the apple runner sets the user with `-u`), or `host` with `allowHost: true` for tests, D-025), `limits` (`maxMessageBytes`, `maxAgentsPerIdentity` (accepted, unused since D-025), `maxAgentsTotal`, `maxConnectionsPerIdentity`, `authFailuresPerWindow`, `authWindowSeconds`, `lockoutSeconds`, `approvalTimeoutSeconds` (NFR-10, D-031), `idleSeconds` (NFR-10, D-032), `stallSeconds` (default 600, D-106: a running turn with no event for this long is flagged `stalled`; it is not cancelled)), `push` (optional; delivery is off when absent, D-053, D-055), `git` (optional, D-105: `hosts`, the allow-list of hosts that a git remote and a git credential may name; default `["github.com"]`), `files` (optional, D-061: `host` (required, the files host name), `ttlSeconds` (1 to 300, default 300, NFR-12), `maxBytes` (default 20 MiB), `secretFile` (optional absolute path to a key file, mode 0600 or stricter, at least 32 bytes; no key in the config). Absent means signed file URLs are off).
+The file a person writes is version 2 (D-176). It is `~/.acpcode/config.json`, or the file `--config` names. Setup writes it, and `gateway/config.example.json` is its example. Unknown keys are refused by name, at every level.
 
-Added by phases 23 to 26: `mcpProxyPort` (a loopback port for the MCP proxy of coding sessions when there is no `productivity` block, D-168); `builder` (`path` of the Agents project, absolute `node` and `python` programs, all optional, D-165); `runners.<id>.runner` (that runner's own isolation block, D-167); `productivity.runners` (extra workspace runners, each needing a current probe record, D-164); `limits.eventRetentionDays` (0 is off and the default, else 7 to 3650, FR-93).
+| Key | Type | Rule |
+| --- | --- | --- |
+| `version` | 2 | Missing or 1 is the old format (below) |
+| `projects` | absolute path | The one folder that holds projects (a root) |
+| `address` | `host` or `host:port` | Optional. No scheme or path. Set means a proxy stands in front, so `trustProxy` is on. `pair` puts it in the code |
+| `agents` | object, 1 to 16 | Ordered; the first is the default. Ids `bob`, `claude` and `assistant` are known; any other id needs `command` |
+| `agents.<id>.secrets` | absolute path | A file of `NAME=value` lines, mode 600 or stricter. Only the names the agent may receive reach it. The config holds the path, never a value |
+| `agents.<id>.model` | `http` or `https` address | `assistant` only. The model name and the key's variable name are kept in `<stateDir>/productivity/omp` |
+| `agents.<id>.hosts` | list of `host` or `localhost:PORT` | Added to the agent's known hosts. A bare `localhost` is refused (D-175) |
+| `agents.<id>.isolation` | `"container"` | Podman on Linux, Apple `container` on a Mac. Absent is the sandbox (`srt`) |
+| `agents.<id>.command` | list | Required for an id the gateway does not know; refused for `bob`, `claude` and `assistant` |
+| `advanced` | object | Optional, below. Setup never writes it |
 
-The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `teamId` (10 characters each), `topic` (the app's bundle id), and optional `sandboxURL` and `productionURL` (https, host only). Config holds no key material. The gateway refuses to start when the key file is readable by group or others, or does not parse. Two keys are for tests only: `caFile` (a PEM CA trusted for APNs requests) and the URL overrides, which point the wire suite at a fake APNs server (D-055). Deployments leave them out.
+`advanced` (all optional): `push`, `connector`, `git`, `limits`, `builder` (each as before, with the same checks); `stateDir` (absolute; default `state` beside the config); `moreProjects` (more roots, none of them the home folder or above it); `productivity` (`workspace`, `timezone`, `workingHours`, `earlyBefore`, `refreshSeconds`, `proposalRetentionDays`, `runners`); `ports` (`listen`, default 8788, and `proxy`, default 8790, which is also `mcpProxyPort`); `container` (`image`, `dns`, `uid`, `gid`); `agents.<id>` (`name`, `env`, `read`, `image`); `testHost` (true only in tests: agents run with no sandbox).
+
+Fixed, not in the file: the listen host `127.0.0.1`. Defaults, changed under `advanced`: the machine's time zone, working hours 09:00 to 17:00, early before 08:00, refresh 900 s, proposal retention 7 days, and the limits.
+
+Not in the file: the program paths (`<stateDir>/programs.json`, mode 600, written by setup) and the phones (`<stateDir>/devices.json`, mode 600, hashes only). Setup writes both.
+
+`advanced.push`: `keyFile` (absolute path of the APNs `.p8`; refused when readable by group or others), `keyId` and `teamId` (10 characters each), `topic` (the app's bundle id), and optional `sandboxURL` and `productionURL` (https, host only). `caFile` and the URL overrides are for the wire tests only.
+
+`advanced.connector`: `enabled`, `port` (8789), `publicOrigin` (`https://host:port`), `allowedOrigins`, `pairingTimeoutSeconds`, and `limits`. Dry run checks each value (D-095, D-100, D-101).
+
+**The old form** (version 1, or no `version`), read for one release (D-181). Its keys were `listen`, `trustProxy`, `tokens`, `agent` or `runners`, `runner`, `projects.roots`, `stateDir`, `productivity`, `files`, `limits`, and the others. `config.Load` turns it into the tree of this version and runs the same checks. `setup` converts it with a preview and a backup (`config.json.backup-<UTC>`, mode 600). The `files` block is ignored and named in an audit line (`config_ignored`); `setup` names every key it does not carry.
 
 ### 6.4 Gateway CLI
 
-- `acpcode-gateway --config <file>`: run.
-- `acpcode-gateway --config <file> --dry-run`: validate config, print a summary, exit.
-- `acpcode-gateway new-token <id> <identity>`: print a new token once and its config entry.
-- `acpcode-gateway --config <file> mcp-server list|put|delete [id]`: the Mac admin's edit of the gateway's MCP server list (D-107). `put` reads one JSON entry on stdin; secrets go to `mcp-secrets.json`, never to stdout.
-- `acpcode-gateway --config <file> mcp-server mapping put <id>` / `mapping delete <id>`: which tool of a server gives events, tasks or messages, and how to add or finish a task (D-145, D-155). `put` reads JSON on stdin; the mapping is stored under `<stateDir>/productivity/mappings`.
-- `acpcode-gateway --config <file> enrol-device <device-id>` (public key in PEM on stdin; prints the gateway id), `device-key list`, `device-key revoke <device-id>` (D-161). Only on the host; no socket method.
-- `acpcode-gateway pair <device-id> <identity> --url wss://host[:port] [--name <text>] [--force]`: make a token and show it as a QR code for the app, with the config entry to add. The code is the token, so off a terminal it is refused without `--force` (FR-104).
-- `acpcode-gateway --config <file> harness probe|list <runner>`: prove a Claude Code runner for the productivity workspace in its sandbox against a scripted model, and show the records (FR-103, D-164). It never uses the runner's secrets.
-- `acpcode-gateway --config <file> productivity setup [flags]` and `productivity status`: turn the productivity area on, and say what is missing (FR-106, D-172). Flags: `docs/design/productivity-setup-plan.md` section 3.
+- `acpcode-gateway [--config <file>]`: run the gateway. With no command this is what happens.
+- `acpcode-gateway [--config <file>] --dry-run`: check the config, print a summary, exit.
+- `acpcode-gateway setup [flags]`: find the agents and write or convert the config (FR-114). It asks for what no flag gives; `--yes` writes without the last question; `--dry-run` writes nothing. Flags: `--projects`, `--agents bob,claude,assistant`, `--claude-secrets`, `--bob-secrets`, `--assistant-secrets`, `--model-url`, `--model`, `--model-key-env`, `--address`, `--login-item yes|no`, `--config`, `--dry-run`, `--yes`. A flag takes a path or a name, never a key.
+- `acpcode-gateway [--config <file>] pair [--name <text>] [--force]`: show one code for one phone, then six digits to check and `yes` at the Mac (FR-116, FR-117, D-177). It talks to the running gateway over the control socket. It refuses when its output or input is not a terminal, unless `--force`.
+- `acpcode-gateway [--config <file>] doctor`: one line per check, `ok` or what is wrong and how to fix it. Exit 0 when all are ok (FR-115).
+- `acpcode-gateway [--config <file>] devices [list]` and `devices remove <id> [--yes]`: list the paired phones, or remove one. The running gateway reloads at once and closes its connections.
+- `acpcode-gateway help`: lists the four commands above.
+- Not listed, kept for the Mac admin and for tests: `new-token <device-id> <identity>` (a token and an entry for the old format's `tokens` list), `revoke-token`, `enrol-device`, `device-key list|revoke` (D-161), `mcp-server list|put|delete|sync` and `mcp-server mapping put|delete`, `tool-rule list|set`, `routine list|put`, and `harness probe|list` (FR-103, D-164).
+- Removed: `productivity setup`, `productivity status` (their work is in `setup` and `doctor`), and the old `pair <device-id> <identity> --url` (D-177).
 - The binary is built to `gateway/bin/acpcode-gateway` (D-021). The Node gateway was removed (D-022).
 
 ## 7. Test plan
@@ -449,6 +489,19 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 | T-138 | App: a gateway that reports on, off and nothing; hide the tab; turn it on | Today; the setup screen; no tab; hidden for that server only; shown again | FR-109 |
 | T-139 | The release script against a fake Apple API and a fake `xcodebuild`: key install, each refusal, build numbers, uncommitted files, an upload without `--yes`, a refused build | Nothing is uploaded unless told; the key appears in no output or argument | FR-110, FR-111 |
 | T-140 | A release with the real key while the Mac is locked, installed on the iPhone over the internet | The phone shows the new build number and keeps its servers | FR-110 |
+| T-141 | Real `srt` with the ports setting: the allowed port, another port, `::1`, a listen; a turn of each installed agent with and without a gateway tool | Only the allowed port; a recorded table; agents not installed say so | FR-112 |
+| T-142 | Convert the three old examples and compare the loaded configs; convert one that cannot be expressed | Same commands, hosts and folders; refused by name | FR-113, FR-114 |
+| T-143 | `setup` declined, a dry run, a changed or linked file, a failure at each write | The old file still works; nothing left behind; no secret or hash shown | FR-114 |
+| T-144 | `setup` on a clean machine, then start the gateway; `doctor` with each fault | Starts; one line names each fault and its fix | FR-114, FR-115 |
+| T-145 | Pair: a good run; a copied code with no yes; a second offer; a wrong and an expired code; a key with no `pair` running; the secret used for a normal connection | Connected and enrolled with no restart; every other case gives nothing | FR-116, FR-117 |
+| T-146 | App: pair with matching digits, each refusal, a failure while saving, an opened link | Saved whole or not at all; a link starts nothing | FR-116, FR-117 |
+| T-147 | Set Allow for a sending tool, and with no reason, by app, CLI, routine and stored row; a new and a changed tool in each kind of session | Refused; asks or is recorded, never runs | FR-119 |
+| T-148 | Phone entries in a session request; a container agent with gateway servers | Not forwarded, audited; no address or secret in the agent's log | FR-118 |
+| T-149 | Upgrade a database with a project and sessions set to act alone; call the removed method | All ask; method not found | FR-120 |
+| T-150 | App: Tools, the three choices, moving the phone's list, the session choice, Options, the shell switch | As the build contract says; nothing is preselected | FR-119, FR-120 |
+| T-151 | Add, see and finish a task on a new install with no server; an agent adds one | Works; the agent's asks first | FR-121 |
+| T-152 | Propose and set a source for a good, a prose and a not allowed tool; a bad signature; changed bytes | Sample shown; plain reason; refused; nothing stored | FR-122 |
+| T-153 | Count the example's values, the keys, the listed commands and the example files | 5, 8 and `advanced`, 4, 1 | FR-113 |
 
 ## 8. Risks and open questions
 
@@ -471,7 +524,7 @@ The `push` block: `keyFile` (absolute path to the APNs `.p8` key), `keyId` and `
 - Apple Developer Program membership: device builds, Keychain sharing, APNs key (`.p8`).
 - IBM Bob licence and `BOB_API_KEY` (phase 4 onward). Review the licence with `bob --show-license acp`.
 - A Linux host with Docker or Podman, a DNS name, Caddy 2 with a client CA for mutual TLS.
-- A Mac with Apple silicon and the Apple `container` CLI 1.7.0 (D-079), for the `apple` runner. See docs/MAC-SETUP.md.
+- A Mac with Apple silicon and the Apple `container` CLI 1.7.0 (D-079), for the `apple` runner. See docs/REFERENCE.md.
 - Go 1.26 or later for the gateway, with two dependencies: `github.com/coder/websocket` (D-021) and `modernc.org/sqlite` (D-023).
 - Node.js 22.13 or later for the wire test suite (it reads `gateway.db` with `node:sqlite`, D-027) and the fake agent (one npm dependency, `ws`), and for Bob.
 

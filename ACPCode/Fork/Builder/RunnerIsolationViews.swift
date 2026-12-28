@@ -4,10 +4,12 @@ import ACPClient
 /// A runner's name with its isolation level in words (D-167). An unknown level shows only the name.
 struct RunnerIsolationLabel: View {
     let runner: GatewayRunner
+    /// Shown instead of the runner's own name, when the caller has a plainer one.
+    var title: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(runner.name)
+            Text(title ?? runner.name)
             if let level = GatewayIsolationLevel(wire: runner.isolation) {
                 Text(level.label)
                     .font(ForkType.rowMeta)

@@ -15,7 +15,7 @@ enum GatewayAgendaMapping {
     }
 
     /// "YYYY-MM-DD" as midnight in `zone`.
-    static func day(_ text: String, zone: TimeZone) -> Date? {
+    nonisolated static func day(_ text: String, zone: TimeZone) -> Date? {
         formatter("yyyy-MM-dd", zone).date(from: text)
     }
 
@@ -134,7 +134,9 @@ enum GatewayAgendaMapping {
             tasks: value.tasks.map { task($0, section: .today, zone: zone, now: now) },
             errors: sourceErrors(value.sources).sorted { $0.source < $1.source },
             configured: value.configured,
-            canAddTask: value.canAddTask
+            canAddTask: value.canAddTask,
+            // A server used for calendar is listed even before its first read.
+            calendarInUse: value.sources.contains { $0.kind == "events" }
         )
     }
 
@@ -153,12 +155,33 @@ enum GatewayAgendaMapping {
 
     static func tasks(_ value: GatewayAgendaTasks, now: Date) -> [ProdTask] {
         let zone = zone(value.timezone)
-        return value.sections.flatMap { group in
+        let mapped = value.sections.flatMap { group in
             group.tasks.map { task($0, section: section(group.id), zone: zone, now: now) }
+        }
+        return namingSources(mapped, sources: value.sources)
+    }
+
+    /// Names each task's source when the answer holds both the gateway's own list and a server's tasks. With one kind
+    /// only, no name is shown, because one list needs no label.
+    static func namingSources(_ tasks: [ProdTask], sources: [GatewayAgendaSource]) -> [ProdTask] {
+        let own = tasks.filter { AgendaSourceRules.isOwnTask($0.id) }.count
+        guard own > 0, own < tasks.count else { return tasks }
+        let names = Dictionary(sources.filter { $0.kind == "tasks" }.map { ($0.serverId, $0.name) },
+                               uniquingKeysWith: { first, _ in first })
+        return tasks.map { task in
+            var named = task
+            if AgendaSourceRules.isOwnTask(task.id) {
+                named.sourceName = AgendaSourceRules.ownListName
+            } else {
+                let serverId = String(task.id.prefix { $0 != "/" })
+                let name = names[serverId] ?? ""
+                named.sourceName = name.isEmpty ? "Server" : name
+            }
+            return named
         }
     }
 
-    private static func formatter(_ format: String, _ zone: TimeZone) -> DateFormatter {
+    private nonisolated static func formatter(_ format: String, _ zone: TimeZone) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)

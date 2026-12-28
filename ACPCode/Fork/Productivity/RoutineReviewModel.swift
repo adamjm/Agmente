@@ -192,7 +192,7 @@ final class RoutineReviewModel: ObservableObject {
         if routine == nil { phase = .loading }
         do {
             let loaded = try await service.routine(id: routineId)
-            let all = try await service.servers()
+            let all = try await service.toolsServers().map(\.server)
             routine = loaded
             servers = all
             phase = .ready
